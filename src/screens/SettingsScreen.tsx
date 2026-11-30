@@ -27,6 +27,7 @@ import {
   getFloatingHeaderOffset,
 } from '../components/FloatingTabHeader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDuoLayout } from '../hooks/useDuoLayout';
 import { usePocketAccountSummary } from '../hooks/usePocketAccountSummary';
 import { ScalePressable } from '../components/Motion';
 import RuntimeLogViewer from '../components/RuntimeLogViewer';
@@ -200,7 +201,8 @@ export default function SettingsScreen() {
   const navigation = useNavigation<SettingsNavProp>();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
-  const headerOffset = getFloatingHeaderOffset(insets.top);
+  const duo = useDuoLayout();
+  const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
   const settings = useSettingsStore((state) => state.settings);
   const setSettings = useSettingsStore((state) => state.setSettings);
   const showToast = useUiStore((state) => state.showToast);
@@ -671,11 +673,11 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { paddingBottom: 112, paddingHorizontal: 16 },
   headerTitle: {
-    fontSize: 16,
-    lineHeight: 20,
+    fontSize: Platform.OS === 'ios' ? 25 : 16,
+    lineHeight: Platform.OS === 'ios' ? 31 : 20,
     fontFamily: fontFamily.system,
-    fontWeight: '700',
-    letterSpacing: -0.2,
+    fontWeight: Platform.OS === 'ios' ? '800' : '700',
+    letterSpacing: Platform.OS === 'ios' ? -0.4 : -0.2,
     includeFontPadding: false,
     textAlignVertical: 'center',
     ...Platform.select({ android: { paddingTop: 1 }, default: null }),

@@ -19,6 +19,7 @@ import { RouteProp, useFocusEffect, useNavigation, useRoute } from '@react-navig
 import { StackNavigationProp } from '@react-navigation/stack';
 import MemberPicker from '../components/MemberPicker';
 import ScreenHeader from '../components/ScreenHeader';
+import { FloatingHeaderAction } from '../components/FloatingTabHeader';
 import { HeaderAction } from '../components/HeaderAction';
 import { Pill } from '../components/Pill';
 import { Button } from '../components/Button';
@@ -1215,10 +1216,19 @@ export default function FlipScreen() {
       <ScreenHeader
         title={t('翻牌统计')}
         right={
-          <HeaderAction
-            label={t('发送翻牌')}
-            onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
-          />
+          Platform.OS === 'ios' ? (
+            <FloatingHeaderAction
+              icon="send-outline"
+              iconColor={palette.tint}
+              accessibilityLabel={t('发送翻牌')}
+              onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
+            />
+          ) : (
+            <HeaderAction
+              label={t('发送翻牌')}
+              onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
+            />
+          )
         }
       />
       {status ? (

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FlatList,
   Keyboard,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -11,6 +12,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassSurface } from './GlassSurface';
 import { useLiveBarrage, type UseLiveBarrageResult } from '../hooks/useLiveBarrage';
 import { BarrageItem } from '../services/pocketNim/types';
@@ -196,75 +198,141 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
     [itemColor],
   );
 
+  const useIosPocketGlass = pocket && Platform.OS === 'ios';
+
   const inputRow = (
     <View style={[styles.inputRow, pocket && styles.pocketInputRow]}>
-      <View style={{ flex: 1 }}>
-        <TextInput
-          style={[
-            styles.input,
-            { color: tone.primary, backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
-            pocket && styles.pocketInput,
-          ]}
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={
-            ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
-          }
-          placeholderTextColor={tone.tertiary}
-
-          editable={!sending}
-          onFocus={() => {
-            if (!ready) {
-              try {
-                retry();
-              } catch {}
+      {useIosPocketGlass ? (
+        <LiquidGlassView
+          variant="regular"
+          interactive
+          borderRadius={22}
+          tintColor="rgba(16,17,22,0.36)"
+          style={[{ flex: 1 }, styles.pocketGlassInputWrap]}
+        >
+          <TextInput
+            style={[
+              styles.input,
+              { color: tone.primary, backgroundColor: 'transparent', borderColor: 'transparent' },
+              styles.pocketInput,
+              styles.pocketGlassInput,
+            ]}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={
+              ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
             }
-          }}
-          maxLength={60}
-          returnKeyType="send"
-          onSubmitEditing={handleSend}
-        />
-        {draft ? (
-          <Text style={[styles.counter, { color: tone.tertiary }]}>{draft.length}/60</Text>
-        ) : null}
-      </View>
-      <TouchableOpacity
-        onPress={handleSend}
-        disabled={!ready || sending || !draft.trim()}
-        activeOpacity={0.85}
-        style={[
-          styles.sendBtn,
-          pocket && styles.pocketSendBtn,
-          {
-            backgroundColor:
-              ready && draft.trim() && !sending
-                ? palette.tint
-                : pocket
-                  ? 'rgba(20,20,24,0.48)'
-                  : tone.fieldBg,
-          },
-        ]}
-      >
-        {sending ? (
-          <Text
-            style={[styles.sendText, { color: pocket ? 'rgba(255,255,255,0.75)' : tone.tertiary }]}
-          >
-            ··
-          </Text>
-        ) : (
-          <MaterialCommunityIcons
-            name="send"
-            size={pocket ? 18 : 16}
-            color={
-              ready && draft.trim()
-                ? palette.onTint
-                : pocket
-                  ? 'rgba(255,255,255,0.55)'
-                  : tone.tertiary
-            }
+            placeholderTextColor="rgba(255,255,255,0.74)"
+            editable={!sending}
+            onFocus={() => {
+              if (!ready) {
+                try {
+                  retry();
+                } catch {}
+              }
+            }}
+            maxLength={60}
+            returnKeyType="send"
+            onSubmitEditing={handleSend}
           />
-        )}
-      </TouchableOpacity>
+          {draft ? (
+            <Text style={[styles.counter, { color: tone.tertiary }]}>{draft.length}/60</Text>
+          ) : null}
+        </LiquidGlassView>
+      ) : (
+        <View style={{ flex: 1 }}>
+          <TextInput
+            style={[
+              styles.input,
+              { color: tone.primary, backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
+              pocket && styles.pocketInput,
+            ]}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={
+              ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
+            }
+            placeholderTextColor={tone.tertiary}
+            editable={!sending}
+            onFocus={() => {
+              if (!ready) {
+                try {
+                  retry();
+                } catch {}
+              }
+            }}
+            maxLength={60}
+            returnKeyType="send"
+            onSubmitEditing={handleSend}
+          />
+          {draft ? (
+            <Text style={[styles.counter, { color: tone.tertiary }]}>{draft.length}/60</Text>
+          ) : null}
+        </View>
+      )}
+      {useIosPocketGlass ? (
+        <TouchableOpacity
+          onPress={handleSend}
+          disabled={!ready || sending || !draft.trim()}
+          activeOpacity={0.85}
+        >
+          <LiquidGlassView
+            variant="regular"
+            interactive
+            borderRadius={22}
+            tintColor={ready && draft.trim() && !sending ? palette.tint : 'rgba(16,17,22,0.36)'}
+            style={[styles.sendBtn, styles.pocketSendBtn, styles.pocketGlassSendWrap]}
+          >
+            {sending ? (
+              <Text style={[styles.sendText, { color: 'rgba(255,255,255,0.85)' }]}>··</Text>
+            ) : (
+              <MaterialCommunityIcons
+                name="send"
+                size={19}
+                color={ready && draft.trim() ? '#fff' : 'rgba(255,255,255,0.75)'}
+              />
+            )}
+          </LiquidGlassView>
+        </TouchableOpacity>
+      ) : (
+        <TouchableOpacity
+          onPress={handleSend}
+          disabled={!ready || sending || !draft.trim()}
+          activeOpacity={0.85}
+          style={[
+            styles.sendBtn,
+            pocket && styles.pocketSendBtn,
+            {
+              backgroundColor:
+                ready && draft.trim() && !sending
+                  ? palette.tint
+                  : pocket
+                    ? 'rgba(20,20,24,0.48)'
+                    : tone.fieldBg,
+            },
+          ]}
+        >
+          {sending ? (
+            <Text
+              style={[styles.sendText, { color: pocket ? 'rgba(255,255,255,0.75)' : tone.tertiary }]}
+            >
+              ··
+            </Text>
+          ) : (
+            <MaterialCommunityIcons
+              name="send"
+              size={pocket ? 18 : 16}
+              color={
+                ready && draft.trim()
+                  ? palette.onTint
+                  : pocket
+                    ? 'rgba(255,255,255,0.55)'
+                    : tone.tertiary
+              }
+            />
+          )}
+        </TouchableOpacity>
+      )}
     </View>
   );
 
@@ -426,6 +494,16 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontFamily: fontFamily.system,
   },
+  pocketGlassInputWrap: {
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  pocketGlassInput: {
+    backgroundColor: 'transparent',
+  },
+  pocketGlassSendWrap: {
+    overflow: 'hidden',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -477,9 +555,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pocketSendBtn: {
-    height: 42,
-    width: 42,
-    borderRadius: 21,
+    height: 44,
+    width: 44,
+    borderRadius: 22,
   },
   counter: {
     position: 'absolute',

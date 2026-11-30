@@ -6,6 +6,22 @@ import { useVoicePlayerStore } from '../store/voicePlayerStore';
 import { trackIdentityKey, useMusicPlayerStore } from '../store/musicPlayerStore';
 import { MusicEngine } from '../services/musicPlayer';
 import { claimAudioFocus, registerAudioHandler, releaseAudioFocus } from '../services/audioFocus';
+import {
+  isNativeVoicePlayerAvailable,
+  nativeVoicePause,
+  nativeVoicePlay,
+  nativeVoiceResume,
+  nativeVoiceSeek,
+  nativeVoiceSetRate,
+  nativeVoiceStop,
+  subscribeNativeVoiceEvents,
+} from '../native/NativeVoicePlayer';
+
+const VOICE_HEADERS = {
+  'User-Agent': USER_AGENT,
+  Referer: 'https://h5.48.cn/',
+  Origin: 'https://h5.48.cn',
+} as const;
 
 export function VoiceAudioHost() {
   const url = useVoicePlayerStore((s) => s.url);
@@ -16,18 +32,41 @@ export function VoiceAudioHost() {
   const seekTarget = useVoicePlayerStore((s) => s.seekTarget);
   const retrySeq = useVoicePlayerStore((s) => s.retrySeq);
 
+  const useNativeIos = isNativeVoicePlayerAvailable();
   const videoRef = useRef<any>(null);
   const handledSeekRef = useRef(0);
   const loadedKeyRef = useRef('');
+  const activeNativeKeyRef = useRef('');
   const pausedMusicKeyRef = useRef<string | null>(null);
   const mountKey = url ? `${url}#${retrySeq}` : '';
 
   useEffect(() => {
     return registerAudioHandler('voice', () => {
       pausedMusicKeyRef.current = null;
+      if (useNativeIos) nativeVoiceStop();
       useVoicePlayerStore.getState().stop();
     });
-  }, []);
+  }, [useNativeIos]);
+
+  useEffect(() => {
+    if (!useNativeIos) return undefined;
+    return subscribeNativeVoiceEvents((ev) => {
+      const st = useVoicePlayerStore.getState();
+      if (ev.type === 'loaded') {
+        loadedKeyRef.current = activeNativeKeyRef.current;
+        st.onLoaded(ev.url, Number(ev.duration) || 0);
+      } else if (ev.type === 'progress') {
+        st.onProgress(ev.url, Number(ev.position) || 0);
+      } else if (ev.type === 'buffering') {
+        st.onBuffering(ev.url, !!ev.buffering);
+      } else if (ev.type === 'ended') {
+        st.onEnded(ev.url);
+      } else if (ev.type === 'error') {
+        pausedMusicKeyRef.current = null;
+        st.onError(ev.url, ev.message || 'playback error');
+      }
+    });
+  }, [useNativeIos]);
 
   useEffect(() => {
     if (!playing || !url) {
@@ -65,31 +104,61 @@ export function VoiceAudioHost() {
     }
   }, [url]);
 
+  // Native iOS voice playback lifecycle
+  useEffect(() => {
+    if (!useNativeIos) return;
+    if (!url) {
+      activeNativeKeyRef.current = '';
+      nativeVoiceStop();
+      return;
+    }
+    if (playing) {
+      if (activeNativeKeyRef.current !== mountKey) {
+        activeNativeKeyRef.current = mountKey;
+        const st = useVoicePlayerStore.getState();
+        const initialSeek = st.seekSeq > handledSeekRef.current ? st.seekTarget : st.position;
+        handledSeekRef.current = st.seekSeq;
+        nativeVoicePlay(url, VOICE_HEADERS, initialSeek > 0.1 ? initialSeek : 0, rate);
+      } else {
+        nativeVoiceResume();
+      }
+    } else if (activeNativeKeyRef.current === mountKey) {
+      nativeVoicePause();
+    }
+  }, [useNativeIos, url, mountKey, playing, rate]);
+
+  useEffect(() => {
+    if (!useNativeIos || !url) return;
+    nativeVoiceSetRate(rate);
+  }, [useNativeIos, url, rate]);
+
   useEffect(() => {
     if (!url || !seekSeq || seekSeq === handledSeekRef.current) return;
+    if (useNativeIos) {
+      if (activeNativeKeyRef.current !== mountKey) return;
+      handledSeekRef.current = seekSeq;
+      nativeVoiceSeek(seekTarget);
+      return;
+    }
     if (loadedKeyRef.current !== mountKey) return;
     handledSeekRef.current = seekSeq;
     try {
       videoRef.current?.seek?.(seekTarget);
     } catch {}
-  }, [url, mountKey, seekSeq, seekTarget]);
+  }, [useNativeIos, url, mountKey, seekSeq, seekTarget]);
 
   const source = useMemo(
     () =>
       url
         ? {
             uri: url,
-            headers: {
-              'User-Agent': USER_AGENT,
-              Referer: 'https://h5.48.cn/',
-              Origin: 'https://h5.48.cn',
-            },
+            headers: VOICE_HEADERS,
           }
         : undefined,
     [url],
   );
 
-  if (!url || !source) return null;
+  if (useNativeIos || !url || !source) return null;
 
   return (
     <Video

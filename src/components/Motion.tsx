@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import {
   Animated,
   Easing,
+  Platform,
   Pressable,
   PressableProps,
   StyleProp,
@@ -77,8 +78,8 @@ interface ScalePressableProps extends Omit<TouchableOpacityProps, 'style'> {
 }
 
 export function ScalePressable({
-  pressedScale = 0.97,
-  activeOpacity = 0.9,
+  pressedScale = Platform.OS === 'ios' ? 0.97 : 0.97,
+  activeOpacity = Platform.OS === 'ios' ? 1 : 0.9,
   onPressIn,
   onPressOut,
   style,
@@ -88,10 +89,18 @@ export function ScalePressable({
 }: ScalePressableProps) {
   const pressProgress = useSharedValue(0);
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: 1 - (1 - activeOpacity) * pressProgress.value,
-    transform: [{ scale: 1 - (1 - pressedScale) * pressProgress.value }],
-  }));
+  // On iOS 26/27, never animate ancestor opacity < 1 during press — offscreen group opacity
+  // breaks live UIGlassEffect(interactive: true) optical refraction & specular bloom.
+  const animatedStyle = useAnimatedStyle(() => {
+    const scale = 1 - (1 - pressedScale) * pressProgress.value;
+    if (Platform.OS === 'ios') {
+      return { transform: [{ scale }] };
+    }
+    return {
+      opacity: 1 - (1 - activeOpacity) * pressProgress.value,
+      transform: [{ scale }],
+    };
+  });
 
   return (
     <AnimatedPressable
@@ -99,12 +108,18 @@ export function ScalePressable({
       disabled={disabled}
       onPressIn={(event) => {
         if (!disabled) {
-          pressProgress.value = withTiming(1, { duration: 60 });
+          pressProgress.value =
+            Platform.OS === 'ios'
+              ? withSpring(1, { damping: 16, stiffness: 460, mass: 0.55 })
+              : withTiming(1, { duration: 60 });
         }
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
-        pressProgress.value = withSpring(0, { damping: 18, stiffness: 320, mass: 0.7 });
+        pressProgress.value =
+          Platform.OS === 'ios'
+            ? withSpring(0, { damping: 11, stiffness: 360, mass: 0.6 })
+            : withSpring(0, { damping: 18, stiffness: 320, mass: 0.7 });
         onPressOut?.(event);
       }}
       style={[style, animatedStyle]}

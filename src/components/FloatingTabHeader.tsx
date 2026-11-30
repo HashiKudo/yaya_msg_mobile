@@ -1,8 +1,16 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { LiquidGlassContainer } from 'react-native-liquid-glassmorphism';
 import { useIsFocused } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Reanimated, {
   Easing,
@@ -10,8 +18,16 @@ import Reanimated, {
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { fontFamily, usePalette } from '../theme';
-import { removeTopDockEntry, setTopDockEntry } from './DockPortal';
+import {
+  removeTopDockEntry,
+  removeVerticalToolbarEntry,
+  setTopDockEntry,
+  setVerticalToolbarEntry,
+  useBottomDockVisible,
+  VerticalBarActionContext,
+} from './DockPortal';
 import { GlassSurface } from './GlassSurface';
 import { ScalePressable } from './Motion';
 import { NetworkImage } from './NetworkImage';
@@ -20,7 +36,12 @@ import { AVATAR_THUMB_WIDTH } from '../utils/imageThumb';
 export const FLOATING_BAR_HEIGHT = 44;
 
 export function getFloatingHeaderOffset(insetTop: number): number {
-  return insetTop + 62;
+  return insetTop + 64;
+}
+
+export function useFloatingHeaderOffset(): number {
+  const { topBarInsets } = useDuoLayout();
+  return getFloatingHeaderOffset(topBarInsets.top);
 }
 
 interface FloatingTabHeaderProps {
@@ -48,8 +69,20 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
   style,
 }: FloatingTabHeaderProps) {
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const { topBarInsets, railPlacement } = duo;
+  const isVerticalBar = railPlacement !== 'bottom';
   const isFocused = useIsFocused();
+  const topPadLeft = Math.max(
+    stageInsets.left > 0 ? stageInsets.left + 12 : 12,
+    topBarInsets.left > 0 ? topBarInsets.left + 8 : 12,
+  );
+  const topPadRight = Math.max(
+    stageInsets.right > 0 ? stageInsets.right + 12 : 12,
+    topBarInsets.right > 0 ? topBarInsets.right + 8 : 12,
+  );
   const portalId = useId();
   const useFrosted = frostedOnly || !isFocused || hidden;
   const isDark = palette.name === 'dark';
@@ -76,43 +109,69 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
     opacity: dockOpacity.value,
   }));
 
-  const headerNode = useMemo(
-    () =>
-      isFocused ? (
-        <Reanimated.View
-          pointerEvents={visible ? 'box-none' : 'none'}
-          accessibilityElementsHidden={!visible}
-          importantForAccessibility={visible ? 'yes' : 'no-hide-descendants'}
-          style={[styles.overlay, { height: insets.top + 68 }, overlayAnimStyle, style]}
-        >
-          <LinearGradient
-            pointerEvents="none"
-            colors={scrimColors}
-            locations={[0, 0.58, 1]}
-            style={[styles.scrim, { height: insets.top + 18 }]}
-          />
-          <View pointerEvents="box-none" style={[styles.row, { paddingTop: insets.top + 8 }]}>
+  const headerInner = (
+    <>
+      <LinearGradient
+        pointerEvents="none"
+        colors={scrimColors}
+        locations={[0, 0.58, 1]}
+        style={[styles.scrim, { height: topBarInsets.top + 18 }]}
+      />
+      {(() => {
+        const rowNode = (
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.row,
+              {
+                paddingTop: topBarInsets.top + 8,
+                paddingLeft: topPadLeft,
+                paddingRight: topPadRight,
+              },
+            ]}
+          >
             {leftIsland ? (
               <View style={styles.islandShadow}>{leftIsland}</View>
             ) : left ? (
               onLeftPress ? (
-                <ScalePressable
-                  onPress={onLeftPress}
-                  pressedScale={0.96}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={leftAccessibilityLabel}
-                  style={[styles.leftPressWrap, styles.islandShadow]}
-                >
-                  <GlassSurface
-                    role="bar"
-                    radius={FLOATING_BAR_HEIGHT / 2}
-                    frostedOnly={useFrosted}
-                    style={styles.leftGlass}
+                Platform.OS === 'ios' ? (
+                  <Pressable
+                    onPress={onLeftPress}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={leftAccessibilityLabel}
+                    style={[styles.leftPressWrap, styles.islandShadow]}
                   >
-                    {left}
-                  </GlassSurface>
-                </ScalePressable>
+                    <GlassSurface
+                      role="bar"
+                      radius={FLOATING_BAR_HEIGHT / 2}
+                      frostedOnly={useFrosted}
+                      style={styles.leftGlass}
+                    >
+                      {left}
+                    </GlassSurface>
+                  </Pressable>
+                ) : (
+                  <ScalePressable
+                    onPress={onLeftPress}
+                    pressedScale={0.94}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={leftAccessibilityLabel}
+                    style={[styles.leftPressWrap, styles.islandShadow]}
+                  >
+                    <GlassSurface
+                      role="bar"
+                      radius={FLOATING_BAR_HEIGHT / 2}
+                      frostedOnly={useFrosted}
+                      style={styles.leftGlass}
+                    >
+                      {left}
+                    </GlassSurface>
+                  </ScalePressable>
+                )
+              ) : Platform.OS === 'ios' ? (
+                <View style={styles.plainTitleWrap}>{left}</View>
               ) : (
                 <GlassSurface
                   role="bar"
@@ -127,7 +186,7 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
               <View />
             )}
 
-            {right ? (
+            {right && !isVerticalBar ? (
               <GlassSurface
                 role="bar"
                 radius={FLOATING_BAR_HEIGHT / 2}
@@ -138,12 +197,47 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
               </GlassSurface>
             ) : null}
           </View>
+        );
+        return Platform.OS === 'ios' ? (
+          <LiquidGlassContainer spacing={12}>{rowNode}</LiquidGlassContainer>
+        ) : (
+          rowNode
+        );
+      })()}
+    </>
+  );
+
+  // On iOS, mount inside a plain View (no Reanimated opacity transition) so native
+  // LiquidGlassView UIGlassEffect never loses its backdrop on tab/orientation switches.
+  const headerNode = useMemo(
+    () =>
+      Platform.OS === 'ios' ? (
+        visible ? (
+          <View
+            pointerEvents="box-none"
+            style={[styles.overlay, { height: topBarInsets.top + 68 }, style]}
+          >
+            {headerInner}
+          </View>
+        ) : null
+      ) : isFocused ? (
+        <Reanimated.View
+          pointerEvents={visible ? 'box-none' : 'none'}
+          accessibilityElementsHidden={!visible}
+          importantForAccessibility={visible ? 'yes' : 'no-hide-descendants'}
+          style={[styles.overlay, { height: topBarInsets.top + 68 }, overlayAnimStyle, style]}
+        >
+          {headerInner}
         </Reanimated.View>
       ) : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       isFocused,
       visible,
-      insets.top,
+      isVerticalBar,
+      topBarInsets.top,
+      topPadLeft,
+      topPadRight,
       overlayAnimStyle,
       style,
       scrimColors,
@@ -158,16 +252,34 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
 
   const wasMountedRef = useRef(false);
   useLayoutEffect(() => {
-    if (isFocused && headerNode) {
+    const shouldMountTop = (Platform.OS === 'ios' ? visible : isFocused) && !!headerNode;
+    if (shouldMountTop && headerNode) {
       wasMountedRef.current = true;
       setTopDockEntry(portalId, headerNode);
     } else if (wasMountedRef.current) {
       wasMountedRef.current = false;
       removeTopDockEntry(portalId);
     }
-  }, [isFocused, portalId, headerNode]);
+  }, [isFocused, visible, portalId, headerNode]);
 
-  useLayoutEffect(() => () => removeTopDockEntry(portalId), [portalId]);
+  const wasVerticalMountedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (isVerticalBar && visible && right) {
+      wasVerticalMountedRef.current = true;
+      setVerticalToolbarEntry(portalId, right);
+    } else if (wasVerticalMountedRef.current) {
+      wasVerticalMountedRef.current = false;
+      removeVerticalToolbarEntry(portalId);
+    }
+  }, [isVerticalBar, visible, right, portalId]);
+
+  useLayoutEffect(
+    () => () => {
+      removeTopDockEntry(portalId);
+      removeVerticalToolbarEntry(portalId);
+    },
+    [portalId],
+  );
 
   return null;
 });
@@ -194,6 +306,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
   avatarUri,
 }: FloatingHeaderActionProps) {
   const palette = usePalette();
+  const verticalBarAction = useContext(VerticalBarActionContext);
   const [avatarFailed, setAvatarFailed] = useState(false);
   useEffect(() => {
     setAvatarFailed(false);
@@ -201,6 +314,79 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
   const showNumber = typeof badge === 'number' && badge > 0;
   const showDot = badge === true;
   const showAvatar = !!avatarUri && !avatarFailed;
+  const inVerticalBar = verticalBarAction !== null;
+  const btnSize = verticalBarAction?.size ?? 36;
+  const avatarSize = Math.max(26, btnSize - 6);
+
+  if (Platform.OS === 'ios') {
+    const circleRadius = (inVerticalBar ? btnSize : 36) / 2;
+    // Crisp native active highlight inside parent LiquidGlassView (no nested tinted glass bloom/smear).
+    const activeBg =
+      palette.name === 'dark' ? 'rgba(255,111,145,0.22)' : 'rgba(255,111,145,0.14)';
+    const innerIcon = (
+      <>
+        {showAvatar ? (
+          <NetworkImage
+            source={{ uri: avatarUri }}
+            style={[
+              styles.actionAvatar,
+              inVerticalBar
+                ? {
+                    width: avatarSize,
+                    height: avatarSize,
+                    borderRadius: avatarSize / 2,
+                  }
+                : null,
+              { borderColor: palette.tint },
+            ]}
+            thumbnail={AVATAR_THUMB_WIDTH}
+            fallback={false}
+            onError={() => setAvatarFailed(true)}
+          />
+        ) : (
+          <MaterialCommunityIcons
+            name={icon}
+            size={inVerticalBar ? (verticalBarAction?.iconSize ?? 24) : 19}
+            color={active ? palette.tint : (iconColor ?? palette.label)}
+          />
+        )}
+        {showNumber ? (
+          <View style={[styles.badgePill, { backgroundColor: palette.danger }]}>
+            <Text style={styles.badgeText}>{badge > 99 ? '99+' : String(badge)}</Text>
+          </View>
+        ) : showDot ? (
+          <View
+            style={[
+              styles.badgeDot,
+              { backgroundColor: palette.tint, borderColor: palette.surfaceElevated },
+            ]}
+          />
+        ) : null}
+      </>
+    );
+    return (
+      <Pressable
+        onPress={onPress}
+        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ selected: active }}
+        style={[
+          styles.actionBtn,
+          inVerticalBar
+            ? {
+                width: btnSize,
+                height: btnSize,
+                borderRadius: circleRadius,
+              }
+            : null,
+          active ? { backgroundColor: activeBg } : null,
+        ]}
+      >
+        {innerIcon}
+      </Pressable>
+    );
+  }
 
   return (
     <ScalePressable
@@ -212,19 +398,38 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
       accessibilityState={{ selected: active }}
       style={[
         styles.actionBtn,
+        inVerticalBar
+          ? {
+              width: btnSize,
+              height: btnSize,
+              borderRadius: btnSize / 2,
+            }
+          : null,
         {
           backgroundColor: active
             ? palette.tint
-            : palette.name === 'light'
-              ? 'rgba(255,255,255,0.72)'
-              : 'rgba(255,255,255,0.12)',
+            : inVerticalBar
+              ? 'transparent'
+              : palette.name === 'light'
+                ? 'rgba(255,255,255,0.72)'
+                : 'rgba(255,255,255,0.12)',
         },
       ]}
     >
       {showAvatar ? (
         <NetworkImage
           source={{ uri: avatarUri }}
-          style={[styles.actionAvatar, { borderColor: active ? palette.onTint : palette.tint }]}
+          style={[
+            styles.actionAvatar,
+            inVerticalBar
+              ? {
+                  width: avatarSize,
+                  height: avatarSize,
+                  borderRadius: avatarSize / 2,
+                }
+              : null,
+            { borderColor: active ? palette.onTint : palette.tint },
+          ]}
           thumbnail={AVATAR_THUMB_WIDTH}
           fallback={false}
           onError={() => setAvatarFailed(true)}
@@ -232,7 +437,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
       ) : (
         <MaterialCommunityIcons
           name={icon}
-          size={19}
+          size={inVerticalBar ? 21 : 19}
           color={active ? palette.onTint : (iconColor ?? palette.label)}
         />
       )}
@@ -298,12 +503,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexShrink: 1,
   },
+  plainTitleWrap: {
+    minHeight: FLOATING_BAR_HEIGHT,
+    paddingHorizontal: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 1,
+  },
   rightGlass: {
     height: FLOATING_BAR_HEIGHT,
     paddingHorizontal: 4,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
   },
   actionBtn: {
     width: 36,

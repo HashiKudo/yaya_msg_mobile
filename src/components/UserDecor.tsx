@@ -32,7 +32,15 @@ export function levelBadgeNumber(level?: number | string): number {
   return n > 30 ? 30 : n;
 }
 
-function LevelChip({ level, size }: { level?: number | string; size: number }) {
+function LevelChip({
+  level,
+  size,
+  onColoredPill = false,
+}: {
+  level?: number | string;
+  size: number;
+  onColoredPill?: boolean;
+}) {
   const n = levelBadgeNumber(level);
   if (!n) return null;
   return (
@@ -42,8 +50,8 @@ function LevelChip({ level, size }: { level?: number | string; size: number }) {
         paddingHorizontal: size * 0.5,
         borderRadius: size * 0.75,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: 'rgba(255,111,145,0.55)',
-        backgroundColor: 'rgba(255,111,145,0.12)',
+        borderColor: onColoredPill ? 'rgba(255,255,255,0.42)' : 'rgba(255,111,145,0.55)',
+        backgroundColor: onColoredPill ? 'rgba(255,255,255,0.22)' : 'rgba(255,111,145,0.12)',
         alignItems: 'center',
         justifyContent: 'center',
       }}
@@ -52,7 +60,7 @@ function LevelChip({ level, size }: { level?: number | string; size: number }) {
         style={{
           fontSize: size * 0.85,
           fontWeight: '800',
-          color: '#ff6f91',
+          color: onColoredPill ? '#FFFFFF' : '#ff6f91',
           lineHeight: size * 1.1,
         }}
       >
@@ -91,7 +99,15 @@ export function TeamLogoImage({
   );
 }
 
-export function UserDecorRow({ decor, size = 14 }: { decor?: UserDecor | null; size?: number }) {
+export function UserDecorRow({
+  decor,
+  size = 14,
+  onColoredPill = false,
+}: {
+  decor?: UserDecor | null;
+  size?: number;
+  onColoredPill?: boolean;
+}) {
   if (!decor) return null;
   const isMember = !!decor.isStar || [2, 3, 4, 5].includes(Number(decor.roleId));
   const teamLogo = absDecorUrl(String(decor.teamLogo || ''));
@@ -108,7 +124,7 @@ export function UserDecorRow({ decor, size = 14 }: { decor?: UserDecor | null; s
   if (!n) return null;
   return (
     <View style={styles.row}>
-      <LevelChip level={n} size={size} />
+      <LevelChip level={n} size={size} onColoredPill={onColoredPill} />
     </View>
   );
 }

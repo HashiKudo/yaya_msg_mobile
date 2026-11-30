@@ -79,7 +79,8 @@ async function tryExportToPublicDownloads(
   localUri: string,
   name: string,
 ): Promise<{ publicUri?: string; exportError?: string }> {
-  if (Platform.OS !== 'android') return {};
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') return {};
+  if (!NativeModules.PublicDownloads?.saveToDownloads) return {};
   try {
     return { publicUri: await exportToPublicDownloads(localUri, name) };
   } catch (error: any) {
@@ -88,7 +89,11 @@ async function tryExportToPublicDownloads(
 }
 
 async function deletePublicCopy(uri?: string) {
-  if (Platform.OS !== 'android' || !uri || !NativeModules.PublicDownloads?.deletePublicDownload)
+  if (
+    (Platform.OS !== 'android' && Platform.OS !== 'ios') ||
+    !uri ||
+    !NativeModules.PublicDownloads?.deletePublicDownload
+  )
     return;
   await NativeModules.PublicDownloads.deletePublicDownload(uri).catch(() => undefined);
 }
@@ -463,7 +468,7 @@ export async function resolvePlayableUri(url: string): Promise<string | null> {
 
 export async function openDownloadItem(item: DownloadItem) {
   if (
-    Platform.OS === 'android' &&
+    (Platform.OS === 'android' || Platform.OS === 'ios') &&
     item.publicUri &&
     NativeModules.PublicDownloads?.openPublicDownload
   ) {
@@ -549,7 +554,7 @@ export async function openDownloadItem(item: DownloadItem) {
 }
 
 export async function exportExistingDownload(item: DownloadItem): Promise<DownloadItem> {
-  if (Platform.OS !== 'android') return item;
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') return item;
   if (!item.localUri) throw new Error('应用内下载文件已不存在，请重新下载');
   const info = await FileSystem.getInfoAsync(item.localUri).catch(() => null);
   if (!info?.exists || (info.size || 0) <= 0) throw new Error('应用内下载文件不存在或为空');

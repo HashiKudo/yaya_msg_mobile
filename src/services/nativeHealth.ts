@@ -17,6 +17,18 @@ const REQUIRED_MODULES: Array<{ name: string; purpose: string; optional?: boolea
   { name: 'SecureVault', purpose: '凭据加密仓（缺失=凭据退回明文）' },
 ];
 
+const IOS_REQUIRED_MODULES: Array<{ name: string; purpose: string; optional?: boolean }> = [
+  { name: 'DuoLayoutModule', purpose: 'iPhone Duo 布局/铰链传感' },
+  { name: 'SecureVault', purpose: '凭据 Keychain AES-GCM 加密仓' },
+  { name: 'MediaProbe', purpose: 'AVURLAsset 音视频时长探测' },
+  { name: 'BiliLoginModule', purpose: 'B站扫码登录 ticket 换 cookie' },
+  { name: 'PublicDownloads', purpose: '导出到 iOS 文件 App（牙牙消息目录）', optional: true },
+  { name: 'RadioExoModule', purpose: 'AVPlayer 音乐后台播放与锁屏控制' },
+  { name: 'RadioServiceModule', purpose: '电台锁屏播放信息与远程控制' },
+  { name: 'PocketNimQChat', purpose: '房间消息圈组（Network.framework）' },
+  { name: 'PocketNimChatroom', purpose: '直播弹幕聊天室（Network.framework）' },
+];
+
 export type NativeModuleReport = {
   missing: string[];
   missingRequired: string[];
@@ -30,13 +42,19 @@ export function getNativeModuleReport(): NativeModuleReport | null {
 }
 
 export function checkNativeModules(): NativeModuleReport {
-  if (Platform.OS !== 'android') {
+  const list =
+    Platform.OS === 'android'
+      ? REQUIRED_MODULES
+      : Platform.OS === 'ios'
+        ? IOS_REQUIRED_MODULES
+        : null;
+  if (!list) {
     lastReport = { missing: [], missingRequired: [] };
     return lastReport;
   }
   const missing: string[] = [];
   const missingRequired: string[] = [];
-  for (const m of REQUIRED_MODULES) {
+  for (const m of list) {
     const present = !!(NativeModules as any)?.[m.name];
     if (!present) {
       missing.push(`${m.name}(${m.purpose})`);
@@ -45,7 +63,7 @@ export function checkNativeModules(): NativeModuleReport {
   }
   lastReport = { missing, missingRequired };
   if (missing.length === 0) {
-    logInfo(`[native.check] 原生模块齐全（${REQUIRED_MODULES.length} 个）`, 'native');
+    logInfo(`[native.check] 原生模块齐全（${list.length} 个）`, 'native');
   } else if (missingRequired.length) {
     logWarn(
       `[native.check] 缺失必需原生模块 ${missingRequired.length} 个：${missing.join(' / ')}（功能会静默失效）`,

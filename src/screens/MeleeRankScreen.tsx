@@ -4,6 +4,7 @@ import { NetworkImage } from '../components/NetworkImage';
 
 import {
   InteractionManager,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -12,8 +13,10 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 import ScreenHeader from '../components/ScreenHeader';
-import { GlassSegmented } from '../components/GlassSegmented';
+import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
 import MemberPicker from '../components/MemberPicker';
 import pocketApi from '../api/pocket48';
 import { useI18n } from '../i18n';
@@ -63,6 +66,9 @@ async function withTransientRetry<T>(fn: () => Promise<T>, attempts = 3): Promis
 
 export default function MeleeRankScreen() {
   const navigation = useNavigation<any>();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const palette = usePalette();
   const { t } = useI18n();
   const [mode, setMode] = useState<ViewMode>('week');
@@ -341,19 +347,50 @@ export default function MeleeRankScreen() {
         />
       )}
 
-      {weeks.length > 0 && (
-        <PerfFlatList
-          horizontal
-          data={weeks}
-          keyExtractor={(item) => String(item.weekRankId)}
-          renderItem={renderWeekChip}
-          style={styles.weekList}
-          contentContainerStyle={styles.weekListContent}
-          showsHorizontalScrollIndicator={false}
-
-          removeClippedSubviews={false}
-        />
-      )}
+      {weeks.length > 0 &&
+        (Platform.OS === 'ios' ? (
+          <View
+            style={[
+              styles.iosWeekBleedWrap,
+              {
+                marginLeft: -stageInsets.left,
+                marginRight: -stageInsets.right,
+              },
+            ]}
+          >
+            <GlassSegmentedScroll
+              options={weeks.map((w) => ({
+                key: String(w.weekRankId),
+                label: w.weekRankName,
+              }))}
+              value={String(selectedWeek?.weekRankId || '')}
+              onChange={(key) => {
+                const next = weeks.find((w) => String(w.weekRankId) === key);
+                if (!next || selectedWeek?.weekRankId === next.weekRankId) return;
+                moreReqIdRef.current += 1;
+                setLoadingMore(false);
+                setSelectedWeek(next);
+              }}
+              height={36}
+              labelFontSize={13}
+              contentContainerStyle={{
+                paddingLeft: 16 + stageInsets.left,
+                paddingRight: 16 + stageInsets.right,
+              }}
+            />
+          </View>
+        ) : (
+          <PerfFlatList
+            horizontal
+            data={weeks}
+            keyExtractor={(item) => String(item.weekRankId)}
+            renderItem={renderWeekChip}
+            style={styles.weekList}
+            contentContainerStyle={styles.weekListContent}
+            showsHorizontalScrollIndicator={false}
+            removeClippedSubviews={false}
+          />
+        ))}
 
       {error ? (
         <ErrorState
@@ -809,6 +846,7 @@ const styles = StyleSheet.create({
 
   weekList: { height: 44, marginBottom: 6 },
   weekListContent: { paddingHorizontal: 16, alignItems: 'center', gap: 8 },
+  iosWeekBleedWrap: { marginBottom: 10 },
 
   weekChipWrap: {
     height: WEEK_CHIP_H,

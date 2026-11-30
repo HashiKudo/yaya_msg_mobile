@@ -3,6 +3,7 @@ import {
   Animated,
   DeviceEventEmitter,
   PanResponder,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -13,6 +14,7 @@ import { useNavigation } from '@react-navigation/native';
 import Video, { ViewType } from 'react-native-video';
 import { WebView } from 'react-native-webview';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useMiniPlayerStore } from '../store/miniPlayerStore';
 import { USER_AGENT } from '../constants';
 import { usePalette, fontFamily } from '../theme';
@@ -26,6 +28,10 @@ import {
   startRadioForeground,
   stopRadioForeground,
 } from '../native/LivePlayer';
+import {
+  NativeLiveAudioHost,
+  isNativeLiveAudioSupportedUrl,
+} from '../native/NativeLiveAudio';
 import { isNativeExoActive } from '../native/RadioExo';
 import {
   getActiveAudioOwner,
@@ -37,7 +43,9 @@ import { ensureNotificationPermission } from '../utils/notifications';
 import { isRtmpUrl } from '../player/resolve/streamResolver';
 import { getPlayerHtml } from './media/player';
 import { SquircleView } from './SquircleView';
+import { NetworkImage } from './NetworkImage';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 
 const W = 180;
 
@@ -47,6 +55,8 @@ const MINI_VIDEO_RADIUS = 22;
 
 const CAPSULE_W = 180;
 const CAPSULE_H = 44;
+const IOS_CAPSULE_W = 228;
+const IOS_CAPSULE_H = 52;
 
 const SCALE_SMALL = 0.74;
 const SCALE_LARGE = 1.18;
@@ -63,9 +73,30 @@ export function MiniPlayer() {
   const palette = usePalette();
   const { width: winW, height: winH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const minTop = Math.max(12, insets.top + 6);
+  const duo = useDuoLayout();
+  const stageInsets = computeDuoStageInsets(duo);
+  const capsuleW = Platform.OS === 'ios' ? IOS_CAPSULE_W : CAPSULE_W;
+  const capsuleH = Platform.OS === 'ios' ? IOS_CAPSULE_H : CAPSULE_H;
+  const stageLeft = Platform.OS === 'ios' ? Math.max(10, stageInsets.left + 8) : 6;
+  const stageRight = Platform.OS === 'ios' ? Math.max(10, stageInsets.right + 8) : 6;
+  const minTop =
+    Platform.OS === 'ios'
+      ? Math.max(12, duo.topBarInsets.top + 8)
+      : Math.max(12, insets.top + 6);
+  const minBottom =
+    Platform.OS === 'ios'
+      ? duo.railPlacement === 'bottom'
+        ? Math.max(88, duo.bottomBarInsets.bottom + 76)
+        : Math.max(18, duo.safeInsets.bottom + 12)
+      : 6;
+  const stageLeftRef = useRef(stageLeft);
+  const stageRightRef = useRef(stageRight);
   const minTopRef = useRef(minTop);
+  const minBottomRef = useRef(minBottom);
+  stageLeftRef.current = stageLeft;
+  stageRightRef.current = stageRight;
   minTopRef.current = minTop;
+  minBottomRef.current = minBottom;
   const info = useMiniPlayerStore((s) => s.info);
   const visible = useMiniPlayerStore((s) => s.visible);
   const playing = useMiniPlayerStore((s) => s.playing);
@@ -83,6 +114,8 @@ export function MiniPlayer() {
   const [controlsVisible, setControlsVisible] = useState(true);
 
   const [errorMsg, setErrorMsg] = useState('');
+  const [capsuleBuffering, setCapsuleBuffering] = useState(false);
+  const [capsuleRetryNonce, setCapsuleRetryNonce] = useState(0);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const lastTapAt = useRef(0);
@@ -104,14 +137,29 @@ export function MiniPlayer() {
   useEffect(() => {
     if (visible) {
       setErrorMsg('');
+      setCapsuleBuffering(Boolean(info?.audioOnly));
       seekedRef.current = false;
+      if (Platform.OS === 'ios' && info?.audioOnly && winW >= 240 && winH >= 320) {
+        const usableW = Math.max(capsuleW, winW - stageLeftRef.current - stageRightRef.current);
+        const initX = Math.max(
+          stageLeftRef.current,
+          Math.min(
+            winW - stageRightRef.current - capsuleW,
+            Math.round(stageLeftRef.current + (usableW - capsuleW) / 2),
+          ),
+        );
+        const initY = Math.max(minTopRef.current, winH - capsuleH - minBottomRef.current - 6);
+        basePos.current = { x: initX, y: initY };
+        pos.setValue({ x: initX, y: initY });
+      }
     }
     showControls();
     return () => {
       if (hideTimer.current) clearTimeout(hideTimer.current);
       lastTapAt.current = 0;
     };
-  }, [showControls, visible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showControls, visible, info?.audioOnly]);
 
   const navNonceRef = useRef(Date.now());
 
@@ -159,11 +207,11 @@ export function MiniPlayer() {
         onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4,
         onPanResponderMove: (_e, g) => {
           if (info?.audioOnly) {
-            const cx = Math.max(6, Math.min(winW - CAPSULE_W - 6, basePos.current.x + g.dx));
-            const cy = Math.max(
-              minTopRef.current,
-              Math.min(winH - CAPSULE_H - 6, basePos.current.y + g.dy),
-            );
+            const minX = stageLeftRef.current;
+            const maxX = Math.max(minX, winW - stageRightRef.current - capsuleW);
+            const maxY = Math.max(minTopRef.current, winH - capsuleH - minBottomRef.current);
+            const cx = Math.max(minX, Math.min(maxX, basePos.current.x + g.dx));
+            const cy = Math.max(minTopRef.current, Math.min(maxY, basePos.current.y + g.dy));
             pos.setValue({ x: cx, y: cy });
             return;
           }
@@ -195,11 +243,11 @@ export function MiniPlayer() {
           }
 
           if (info?.audioOnly) {
-            const cx = Math.max(6, Math.min(winW - CAPSULE_W - 6, basePos.current.x + g.dx));
-            const cy = Math.max(
-              minTopRef.current,
-              Math.min(winH - CAPSULE_H - 6, basePos.current.y + g.dy),
-            );
+            const minX = stageLeftRef.current;
+            const maxX = Math.max(minX, winW - stageRightRef.current - capsuleW);
+            const maxY = Math.max(minTopRef.current, winH - capsuleH - minBottomRef.current);
+            const cx = Math.max(minX, Math.min(maxX, basePos.current.x + g.dx));
+            const cy = Math.max(minTopRef.current, Math.min(maxY, basePos.current.y + g.dy));
             basePos.current = { x: cx, y: cy };
             Animated.spring(pos, {
               toValue: { x: cx, y: cy },
@@ -314,6 +362,9 @@ export function MiniPlayer() {
     !!info?.url &&
     (isRtmpUrl(lowerUrl) || lowerUrl.includes('.flv')) &&
     !!LiveExoView;
+  const useNativeIosLiveAudio = Boolean(
+    info?.audioOnly && isNativeLiveAudioSupportedUrl(info?.url),
+  );
   const NativeLiveView = (LiveExoView || null) as React.ComponentType<{
     style?: any;
     url: string;
@@ -471,15 +522,55 @@ export function MiniPlayer() {
     }
   };
 
+  const handleCapsuleRetry = useCallback(() => {
+    setErrorMsg('');
+    setCapsuleBuffering(true);
+    radioRetryUsedRef.current = false;
+    useMiniPlayerStore.getState().setPlaying(true);
+    const rr = useMiniPlayerStore.getState().info?.radioRefresh;
+    if (rr) {
+      void fetchMemberRadioStream(rr.member, rr.mode)
+        .then((res) => {
+          if (res.url) {
+            useMiniPlayerStore.getState().updateUrl(res.url);
+          }
+          setCapsuleRetryNonce((n) => n + 1);
+        })
+        .catch(() => {
+          setCapsuleRetryNonce((n) => n + 1);
+        });
+      return;
+    }
+    setCapsuleRetryNonce((n) => n + 1);
+  }, []);
+
   useEffect(() => {
     if (pipCover || winW < 240 || winH < 320) return;
-    const maxX = Math.max(6, winW - boxW - 6);
-    const maxY = Math.max(minTop, winH - boxHNow - 6);
-    const bx = Math.min(Math.max(6, basePos.current.x), maxX);
+    const activeW = info?.audioOnly ? capsuleW : boxW;
+    const activeH = info?.audioOnly ? capsuleH : boxHNow;
+    const minX = info?.audioOnly ? stageLeft : 6;
+    const maxX = Math.max(minX, winW - activeW - (info?.audioOnly ? stageRight : 6));
+    const maxY = Math.max(minTop, winH - activeH - (info?.audioOnly ? minBottom : 6));
+    const bx = Math.min(Math.max(minX, basePos.current.x), maxX);
     const by = Math.min(Math.max(minTop, basePos.current.y), maxY);
     basePos.current = { x: bx, y: by };
     pos.setValue({ x: bx, y: by });
-  }, [pipCover, scale, boxW, boxHNow, winW, winH, minTop, pos]);
+  }, [
+    pipCover,
+    scale,
+    boxW,
+    boxHNow,
+    capsuleW,
+    capsuleH,
+    info?.audioOnly,
+    stageLeft,
+    stageRight,
+    minBottom,
+    winW,
+    winH,
+    minTop,
+    pos,
+  ]);
 
   useEffect(() => {
     const liveFixed = !!info?.isLive && !info?.audioOnly;
@@ -520,6 +611,176 @@ export function MiniPlayer() {
   }, [info?.url, info?.aspectW, info?.aspectH, info?.isLandscape]);
 
   if (!visible || !info) return null;
+
+  const isIosGlassCapsule = Platform.OS === 'ios' && Boolean(info.audioOnly) && !pipCover;
+
+  if (isIosGlassCapsule) {
+    const statusLabel = errorMsg
+      ? t('播放失败，请重试')
+      : capsuleBuffering && playing
+        ? t('已连接，正在缓冲...')
+        : playing
+          ? t('上麦中')
+          : t('暂停');
+    const dotColor = errorMsg
+      ? palette.danger
+      : capsuleBuffering && playing
+        ? '#FF9F0A'
+        : playing
+          ? palette.tint
+          : palette.labelSecondary;
+
+    return (
+      <>
+        {useNativeIosLiveAudio ? (
+          <NativeLiveAudioHost
+            url={info.url}
+            retryNonce={capsuleRetryNonce}
+            paused={!playing}
+            muted={false}
+            onBuffering={(buffering) => setCapsuleBuffering(buffering)}
+            onPlaying={() => {
+              setErrorMsg('');
+              setCapsuleBuffering(false);
+            }}
+            onError={(msg) => {
+              setCapsuleBuffering(false);
+              tryRefreshCapsuleStream(msg);
+            }}
+            onEnded={() => {
+              setCapsuleBuffering(false);
+              setPlaying(false);
+            }}
+          />
+        ) : (
+          <View pointerEvents="none" style={styles.hiddenAudioHost}>
+            <Video
+              ref={videoRef}
+              key={`${info.url}-${capsuleRetryNonce}`}
+              source={{
+                uri: info.url,
+                headers: {
+                  'User-Agent': USER_AGENT,
+                  Referer: 'https://h5.48.cn/',
+                  Origin: 'https://h5.48.cn',
+                },
+              }}
+              style={StyleSheet.absoluteFill}
+              paused={!playing}
+              playInBackground
+              playWhenInactive
+              ignoreSilentSwitch="ignore"
+              onLoad={() => {
+                setErrorMsg('');
+                setCapsuleBuffering(false);
+              }}
+              onEnd={() => {
+                setCapsuleBuffering(false);
+                setPlaying(false);
+              }}
+              onError={(event) => {
+                setCapsuleBuffering(false);
+                tryRefreshCapsuleStream(JSON.stringify(event?.error || event));
+              }}
+            />
+          </View>
+        )}
+
+        <Animated.View
+          collapsable={false}
+          {...pan.panHandlers}
+          style={[
+            styles.iosCapsuleWrap,
+            {
+              width: capsuleW,
+              height: capsuleH,
+              transform: pos.getTranslateTransform(),
+            },
+          ]}
+        >
+          <LiquidGlassView
+            variant="regular"
+            interactive
+            borderRadius={IOS_CAPSULE_H / 2}
+            style={styles.iosCapsuleGlass}
+          >
+            <View style={styles.iosCapsuleRow}>
+              <View style={styles.iosAvatarWrap}>
+                {info.cover ? (
+                  <NetworkImage
+                    source={{ uri: info.cover }}
+                    style={[styles.iosAvatar, { backgroundColor: palette.fill3 }]}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View style={[styles.iosAvatarFallback, { backgroundColor: palette.tintSoft }]}>
+                    <MaterialCommunityIcons name="microphone" size={16} color={palette.tint} />
+                  </View>
+                )}
+                <View
+                  style={[
+                    styles.iosStatusDot,
+                    { backgroundColor: dotColor, borderColor: palette.surface },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.iosTextCol}>
+                <Text style={[styles.iosTitle, { color: palette.label }]} numberOfLines={1}>
+                  {info.title}
+                </Text>
+                <Text
+                  style={[
+                    styles.iosStatus,
+                    {
+                      color: errorMsg
+                        ? palette.danger
+                        : playing && !capsuleBuffering
+                          ? palette.tint
+                          : palette.labelSecondary,
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {statusLabel}
+                </Text>
+              </View>
+
+              <View style={styles.iosActionsRow}>
+                <TouchableOpacity
+                  onPress={errorMsg ? handleCapsuleRetry : handlePlayToggle}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                  style={[
+                    styles.iosActionBtn,
+                    {
+                      backgroundColor: errorMsg ? 'rgba(255,59,48,0.14)' : palette.fill3,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <MaterialCommunityIcons
+                    name={errorMsg ? 'refresh' : playing ? 'pause' : 'play'}
+                    size={16}
+                    color={errorMsg ? palette.danger : palette.label}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={close}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                  style={styles.iosCloseBtn}
+                  accessibilityRole="button"
+                >
+                  <MaterialCommunityIcons name="close" size={15} color={palette.labelSecondary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </LiquidGlassView>
+        </Animated.View>
+      </>
+    );
+  }
 
   const miniRadius = pipCover ? 0 : info.audioOnly ? CAPSULE_H / 2 : MINI_VIDEO_RADIUS;
 
@@ -793,6 +1054,101 @@ export function MiniPlayer() {
 }
 
 const styles = StyleSheet.create({
+  hiddenAudioHost: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    opacity: 0,
+    left: -10,
+    top: -10,
+  },
+  iosCapsuleWrap: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    zIndex: 1002,
+    shadowColor: '#000',
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  iosCapsuleGlass: {
+    flex: 1,
+    borderRadius: IOS_CAPSULE_H / 2,
+    borderCurve: 'continuous',
+    overflow: 'visible',
+  },
+  iosCapsuleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 9,
+    paddingRight: 8,
+    gap: 9,
+  },
+  iosAvatarWrap: {
+    width: 34,
+    height: 34,
+    position: 'relative',
+  },
+  iosAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+  },
+  iosAvatarFallback: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosStatusDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1.5,
+  },
+  iosTextCol: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  iosTitle: {
+    fontSize: 13,
+    lineHeight: 16,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+  },
+  iosStatus: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontFamily: fontFamily.system,
+    fontWeight: '500',
+    marginTop: 1,
+  },
+  iosActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  iosActionBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosCloseBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   capsuleRow: {
     flex: 1,
     flexDirection: 'row',

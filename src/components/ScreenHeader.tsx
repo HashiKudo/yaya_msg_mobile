@@ -1,7 +1,14 @@
-import React, { useCallback } from 'react';
-import { Keyboard, Platform, StyleSheet, Text, View, ViewStyle } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import React, { useCallback, useId, useLayoutEffect, useRef } from 'react';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import {
+  removeVerticalBackEntry,
+  removeVerticalToolbarEntry,
+  setVerticalBackEntry,
+  setVerticalToolbarEntry,
+  useBottomDockVisible,
+} from './DockPortal';
 import { useI18n } from '../i18n';
 import { fontFamily, usePalette } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -11,6 +18,10 @@ import { FLOATING_BAR_HEIGHT } from './FloatingTabHeader';
 
 interface Props {
   title: string;
+  titleMeta?: string;
+  titleBadge?: React.ReactNode;
+  onTitlePress?: () => void;
+  titleAccessibilityLabel?: string;
   onBack?: () => void;
   right?: React.ReactNode;
 
@@ -20,27 +31,192 @@ interface Props {
   overlay?: boolean;
 
   hideBack?: boolean;
+
+  /**
+   * When rendered inside an AdaptiveSplitView pane on iPhone Duo:
+   * - 'master' clears only leading top-bar edge insets (not top-right status bar).
+   * - 'detail' clears only trailing top-bar edge insets (not top-left edge).
+   */
+  paneRole?: 'full' | 'master' | 'detail';
 }
 
 export default function ScreenHeader({
   title,
+  titleMeta,
+  titleBadge,
+  onTitlePress,
+  titleAccessibilityLabel,
   onBack,
   right,
   leading,
   style,
   overlay,
   hideBack,
+  paneRole = 'full',
 }: Props) {
   const navigation = useNavigation();
+  const isFocused = useIsFocused();
+  const portalId = useId();
   const { t } = useI18n();
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const { topBarInsets, railPlacement } = duo;
+  const isVerticalBar = railPlacement !== 'bottom';
+  // On outer screen landscape, keep Back inline to the left of the title so the right vertical
+  // toolbar capsule retains its full size without colliding with the 4-tab bar.
+  const useVerticalBack = isVerticalBar && !(duo.isCompact && duo.isLandscape);
   const goBack = useCallback(() => {
     Keyboard.dismiss();
     if (onBack) onBack();
     else navigation.goBack();
   }, [onBack, navigation]);
-  const topPad = insets.top + 8;
+
+  // On iPhone Duo vertical bar mode (except outer landscape), pin the Back button at the top
+  // of the right-side Liquid Glass vertical bar (Apple HIG) so it never scrolls off-screen.
+  const backLabel = t('返回');
+  useLayoutEffect(() => {
+    if (useVerticalBack && !hideBack && isFocused) {
+      setVerticalBackEntry(portalId, {
+        icon: 'chevron-left',
+        onPress: goBack,
+        accessibilityLabel: backLabel,
+      });
+    } else {
+      removeVerticalBackEntry(portalId);
+    }
+    return () => {
+      removeVerticalBackEntry(portalId);
+    };
+  }, [useVerticalBack, hideBack, isFocused, portalId, goBack, backLabel]);
+
+  const showInlineBack = !hideBack && !useVerticalBack;
+  const portalRightToVerticalBar = Platform.OS === 'ios' && isVerticalBar && !!right;
+  const wasVerticalRightMountedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (portalRightToVerticalBar && isFocused && right) {
+      wasVerticalRightMountedRef.current = true;
+      setVerticalToolbarEntry(portalId, right);
+    } else if (wasVerticalRightMountedRef.current) {
+      wasVerticalRightMountedRef.current = false;
+      removeVerticalToolbarEntry(portalId);
+    }
+    return () => {
+      if (wasVerticalRightMountedRef.current) {
+        wasVerticalRightMountedRef.current = false;
+        removeVerticalToolbarEntry(portalId);
+      }
+    };
+  }, [portalRightToVerticalBar, isFocused, right, portalId]);
+
+  const topPad = topBarInsets.top + 8;
+  // ScreenHeader is rendered inside the Navigation content stage which already applies stageInsets.
+  const extraLeft = paneRole === 'detail' ? 0 : Math.max(0, topBarInsets.left - stageInsets.left);
+  const extraRight =
+    paneRole === 'master' ? 0 : Math.max(0, topBarInsets.right - stageInsets.right);
+  const padLeft = extraLeft > 0 ? extraLeft + 8 : 12;
+  const padRight = extraRight > 0 ? extraRight + 8 : 12;
+
+  const titleShadow = overlay
+    ? {
+        textShadowColor: 'rgba(0,0,0,0.30)',
+        textShadowOffset: { width: 0, height: 1 },
+        textShadowRadius: 3,
+      }
+    : null;
+
+  if (Platform.OS === 'ios') {
+    return (
+      <View
+        style={[
+          styles.header,
+          { paddingTop: topPad, paddingLeft: padLeft, paddingRight: padRight },
+          style,
+        ]}
+      >
+        <View style={styles.iosLeftRow}>
+          {showInlineBack ? (
+            <Pressable
+              onPress={goBack}
+              accessibilityRole="button"
+              accessibilityLabel={backLabel}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              style={styles.islandShadow}
+            >
+              <GlassSurface role="bar" radius={FLOATING_BAR_HEIGHT / 2} style={styles.iosBackCircle}>
+                <MaterialCommunityIcons name="chevron-left" color={palette.label} size={24} />
+              </GlassSurface>
+            </Pressable>
+          ) : null}
+          {onTitlePress ? (
+            <ScalePressable
+              onPress={onTitlePress}
+              pressedScale={0.96}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={titleAccessibilityLabel || title}
+              style={styles.iosTitlePressRow}
+            >
+              {leading ? <View style={styles.leading}>{leading}</View> : null}
+              <Text
+                numberOfLines={1}
+                style={[
+                  showInlineBack ? styles.iosTitleInline : styles.iosTitleLarge,
+                  { color: palette.label },
+                  titleShadow,
+                ]}
+              >
+                {title}
+              </Text>
+              {titleBadge}
+              <MaterialCommunityIcons
+                name="chevron-right"
+                size={18}
+                color={palette.labelTertiary}
+              />
+            </ScalePressable>
+          ) : (
+            <>
+              {leading ? <View style={styles.leading}>{leading}</View> : null}
+              <Text
+                numberOfLines={1}
+                style={[
+                  showInlineBack ? styles.iosTitleInline : styles.iosTitleLarge,
+                  { color: palette.label },
+                  titleShadow,
+                ]}
+              >
+                {title}
+              </Text>
+              {titleBadge}
+            </>
+          )}
+          {titleMeta ? (
+            <>
+              <View style={[styles.iosTitleDivider, { backgroundColor: palette.separator }]} />
+              <Text
+                numberOfLines={1}
+                style={[styles.iosTitleMeta, { color: palette.labelSecondary }, titleShadow]}
+              >
+                {titleMeta}
+              </Text>
+            </>
+          ) : null}
+        </View>
+
+        {right && !portalRightToVerticalBar ? (
+          <GlassSurface
+            role="bar"
+            radius={FLOATING_BAR_HEIGHT / 2}
+            style={[styles.rightGlass, styles.islandShadow]}
+          >
+            {right}
+          </GlassSurface>
+        ) : null}
+      </View>
+    );
+  }
 
   const leftContent = (
     <GlassSurface
@@ -48,43 +224,36 @@ export default function ScreenHeader({
       radius={FLOATING_BAR_HEIGHT / 2}
       style={[
         styles.leftGlass,
-        hideBack ? styles.leftGlassNoBack : null,
-        hideBack ? styles.islandShadow : null,
-        hideBack ? { maxWidth: right ? '68%' : '96%' } : null,
+        !showInlineBack ? styles.leftGlassNoBack : null,
+        !showInlineBack ? styles.islandShadow : null,
+        !showInlineBack ? { maxWidth: right ? '68%' : '96%' } : null,
       ]}
     >
-      {!hideBack ? (
+      {showInlineBack ? (
         <View style={styles.backIcon}>
           <MaterialCommunityIcons name="arrow-left" color={palette.label} size={20} />
         </View>
       ) : null}
       {leading ? <View style={styles.leading}>{leading}</View> : null}
-      <Text
-        numberOfLines={1}
-        style={[
-          styles.title,
-          { color: palette.label },
-          overlay
-            ? {
-                textShadowColor: 'rgba(0,0,0,0.30)',
-                textShadowOffset: { width: 0, height: 1 },
-                textShadowRadius: 3,
-              }
-            : null,
-        ]}
-      >
+      <Text numberOfLines={1} style={[styles.title, { color: palette.label }, titleShadow]}>
         {title}
       </Text>
     </GlassSurface>
   );
 
   return (
-    <View style={[styles.header, { paddingTop: topPad }, style]}>
-      {!hideBack ? (
+    <View
+      style={[
+        styles.header,
+        { paddingTop: topPad, paddingLeft: padLeft, paddingRight: padRight },
+        style,
+      ]}
+    >
+      {showInlineBack ? (
         <ScalePressable
           onPress={goBack}
           accessibilityRole="button"
-          accessibilityLabel={t('返回')}
+          accessibilityLabel={backLabel}
           pressedScale={0.96}
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           style={[styles.leftWrap, styles.islandShadow, { maxWidth: right ? '68%' : '96%' }]}
@@ -174,5 +343,57 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     textAlignVertical: 'center',
     ...Platform.select({ android: { paddingTop: 1 }, default: null }),
+  },
+  iosLeftRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iosTitlePressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  iosBackCircle: {
+    width: FLOATING_BAR_HEIGHT,
+    height: FLOATING_BAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosTitleLarge: {
+    flexShrink: 1,
+    minWidth: 0,
+    fontSize: 26,
+    lineHeight: 32,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    paddingLeft: 4,
+  },
+  iosTitleInline: {
+    flexShrink: 1,
+    minWidth: 0,
+    fontSize: 22,
+    lineHeight: 28,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  iosTitleDivider: {
+    width: 1,
+    height: 15,
+    marginHorizontal: 2,
+  },
+  iosTitleMeta: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
 });

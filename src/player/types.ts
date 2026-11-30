@@ -44,6 +44,8 @@ export interface PocketPlayerInfo {
   onRankPress?: () => void;
   onHostPress?: () => void;
   onCommentPress?: (comment: PocketComment) => void;
+  announcement?: string;
+  onAnnouncementPress?: () => void;
 }
 
 export interface PocketComment {

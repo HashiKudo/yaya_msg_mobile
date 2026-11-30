@@ -73,6 +73,28 @@ if (!avMatch || avMatch[1] !== displayVersion) {
   fail(`src/constants/index.ts APP_VERSION=${avMatch?.[1]} ≠ ${displayVersion}`);
 }
 
+// 4) iOS 版本与构建号（若已初始化 ios 工程）
+const iosBuildNumber = String(appJson?.expo?.ios?.buildNumber || '');
+if (iosBuildNumber && iosBuildNumber !== String(expectedVersionCode)) {
+  fail(`app.json expo.ios.buildNumber=${iosBuildNumber} ≠ versionCode ${expectedVersionCode}`);
+}
+const infoPlistPath = path.join(root, 'ios/app/Info.plist');
+if (fs.existsSync(infoPlistPath)) {
+  const plist = fs.readFileSync(infoPlistPath, 'utf8');
+  const shortVerMatch = plist.match(
+    /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/,
+  );
+  if (!shortVerMatch || shortVerMatch[1] !== displayVersion) {
+    fail(`ios/app/Info.plist CFBundleShortVersionString=${shortVerMatch?.[1]} ≠ ${displayVersion}`);
+  }
+  const bundleVerMatch = plist.match(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/);
+  if (!bundleVerMatch || bundleVerMatch[1] !== String(expectedVersionCode)) {
+    fail(
+      `ios/app/Info.plist CFBundleVersion=${bundleVerMatch?.[1]} ≠ ${expectedVersionCode}`,
+    );
+  }
+}
+
 console.log(
   `✅ [verify-version] 版本一致：v${displayVersion} (versionCode ${expectedVersionCode}, package ${version})`,
 );

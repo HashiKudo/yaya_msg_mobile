@@ -10,6 +10,7 @@ import {
   NavigationContainer,
   DefaultTheme,
   DarkTheme,
+  StackActions,
   useIsFocused,
   useNavigationContainerRef,
 } from '@react-navigation/native';
@@ -25,10 +26,10 @@ import {
   Keyboard,
   Platform,
   StyleSheet,
-  ToastAndroid,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { showPlatformToast } from '../utils/platformToast';
 import { useSettingsStore, useUiStore, useUpdateStore } from '../store';
 import { IS_PLUS_BUILD } from '../constants/channel';
 import { setPipEnabled, listenPipToggle, listenPipDenied } from '../utils/pip';
@@ -48,6 +49,7 @@ import { useMiniPlayerStore } from '../store/miniPlayerStore';
 import { useMusicPlayerStore } from '../store/musicPlayerStore';
 import { usePlayerStore } from '../player/store/playerStore';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import HomeScreen from '../screens/HomeScreen';
 import MediaScreen from '../screens/MediaScreen';
 import FollowedRoomsScreen from '../screens/FollowedRoomsScreen';
@@ -86,23 +88,90 @@ import {
   useActiveRouteName,
 } from '../services/perfScheduler';
 
-const STACK_OPEN_SPEC = {
-  animation: 'timing' as const,
-  config: {
-    duration: 220,
-    easing: Easing.bezier(0.22, 1, 0.36, 1),
-  },
-};
+// WWDC24 10145 fluid, interruptible critically-damped spring transitions on iOS
+// (velocity-preserving, zero opacity flash so Liquid Glass stays crisp throughout).
+const STACK_OPEN_SPEC = Platform.OS === 'ios'
+  ? ({
+      animation: 'spring' as const,
+      config: {
+        stiffness: 420,
+        damping: 42,
+        mass: 0.92,
+        overshootClamping: false,
+        restDisplacementThreshold: 0.01,
+        restSpeedThreshold: 0.01,
+      },
+    } as const)
+  : ({
+      animation: 'timing' as const,
+      config: {
+        duration: 220,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+      },
+    } as const);
 
-const STACK_CLOSE_SPEC = {
-  animation: 'timing' as const,
-  config: {
-    duration: 190,
-    easing: Easing.out(Easing.cubic),
-  },
-};
+const STACK_CLOSE_SPEC = Platform.OS === 'ios'
+  ? ({
+      animation: 'spring' as const,
+      config: {
+        stiffness: 480,
+        damping: 46,
+        mass: 0.85,
+        overshootClamping: true,
+        restDisplacementThreshold: 0.01,
+        restSpeedThreshold: 0.01,
+      },
+    } as const)
+  : ({
+      animation: 'timing' as const,
+      config: {
+        duration: 190,
+        easing: Easing.out(Easing.cubic),
+      },
+    } as const);
 
 function stackCardInterpolator({ current, next, layouts }: StackCardInterpolationProps) {
+  if (Platform.OS === 'ios') {
+    const translateXFocused = current.progress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [layouts.screen.width, 0],
+      extrapolate: 'clamp',
+    });
+    const translateXUnfocused = next
+      ? next.progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, -Math.round(layouts.screen.width * 0.24)],
+          extrapolate: 'clamp',
+        })
+      : 0;
+    const scaleUnfocused = next
+      ? next.progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [1, 0.968],
+          extrapolate: 'clamp',
+        })
+      : 1;
+    const overlayOpacity = current.progress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, 0.14],
+      extrapolate: 'clamp',
+    });
+    return {
+      cardStyle: {
+        backgroundColor: 'transparent',
+        borderLeftWidth: StyleSheet.hairlineWidth,
+        borderLeftColor: 'rgba(0,0,0,0.08)',
+        transform: [
+          { translateX: Animated.add(translateXFocused, translateXUnfocused) },
+          { scale: scaleUnfocused },
+        ],
+      },
+      overlayStyle: {
+        backgroundColor: '#000',
+        opacity: overlayOpacity,
+      },
+    };
+  }
   const incomingOpacity = current.progress.interpolate({
     inputRange: [0, 1],
     outputRange: [0, 1],
@@ -140,9 +209,12 @@ function stackCardInterpolator({ current, next, layouts }: StackCardInterpolatio
 
 const STACK_SCREEN_OPTIONS = {
   headerShown: false,
-  cardOverlayEnabled: false,
+  gestureEnabled: Platform.OS === 'ios',
+  gestureDirection: 'horizontal' as const,
+  gestureResponseDistance: 64,
+  cardOverlayEnabled: Platform.OS === 'ios',
   detachPreviousScreen: false,
-  freezeOnBlur: true,
+  freezeOnBlur: Platform.OS !== 'ios',
   cardStyle: { backgroundColor: 'transparent' },
   cardStyleInterpolator: stackCardInterpolator,
   transitionSpec: {
@@ -154,7 +226,7 @@ const STACK_SCREEN_OPTIONS = {
 const MAIN_TAB_SCREEN_OPTIONS = {
   lazy: false,
   swipeEnabled: false,
-  animationEnabled: true,
+  animationEnabled: Platform.OS !== 'ios',
 } as const;
 
 const styles = StyleSheet.create({
@@ -171,34 +243,79 @@ const TAB_LABELS: Record<string, { icon: string; label: string }> = {
   Settings: { icon: 'cog', label: '设置' },
 };
 
+const StackScreenBackdrop = React.memo(function StackScreenBackdrop() {
+  const theme = useResolvedTheme();
+  const customBgRaw = useSettingsStore(
+    (state) => state.settings.customBackgroundFile?.trim() || '',
+  );
+  const customBg = useMemo(() => fixDataUriMime(customBgRaw), [customBgRaw]);
+  const hasBackground = !!customBg;
+  const bgScrim = theme === 'dark' ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.34)';
+  // Use an instant opaque GPU backdrop when no custom wallpaper is set so pushing a Stack screen
+  // never decodes a full-resolution JPEG on frame 0 of the 120Hz spring transition.
+  const solidBase = theme === 'dark' ? '#0F1016' : '#F4F1FA';
+  return (
+    <View
+      pointerEvents="none"
+      style={[StyleSheet.absoluteFill, { backgroundColor: solidBase }]}
+    >
+      {hasBackground ? (
+        <>
+          <ImageBackground
+            source={{ uri: customBg }}
+            resizeMode="cover"
+            fadeDuration={0}
+            style={StyleSheet.absoluteFill}
+          />
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: bgScrim }]}
+          />
+        </>
+      ) : null}
+    </View>
+  );
+});
+
 function withPageMotion<T extends object>(
   Screen: React.ComponentType<T>,
   _duration = ui.motion.tabDuration,
   _distance = 8,
-  _hideTabBar = false,
+  isStackScreen = false,
+  fullBleedStage = false,
 ) {
   const MemoizedScreen = React.memo(Screen) as React.ComponentType<T>;
   const autoKeyboard =
     Platform.OS === 'android' &&
-    _hideTabBar &&
+    isStackScreen &&
     Screen !== PrivateMessagesScreen &&
     Screen !== OpenLiveScreen &&
     Screen !== BilibiliLiveScreen;
   if (!autoKeyboard) {
     return function StaticMotionScreen(props: T) {
-      return (
+      const content = (
         <ErrorBoundary>
           <View style={styles.screenFill}>
             <MemoizedScreen {...props} />
           </View>
         </ErrorBoundary>
       );
+      const staged = fullBleedStage ? content : <DuoContentStage>{content}</DuoContentStage>;
+      if (isStackScreen) {
+        return (
+          <View style={styles.screenFill}>
+            <StackScreenBackdrop />
+            {staged}
+          </View>
+        );
+      }
+      return staged;
     };
   }
   return function PageMotionScreen(props: T) {
     const focused = useIsFocused();
     const keyboardHeight = useKeyboardHeight(focused);
-    return (
+    const content = (
       <ErrorBoundary>
         <View
           style={[styles.screenFill, keyboardHeight > 0 ? { paddingBottom: keyboardHeight } : null]}
@@ -207,12 +324,22 @@ function withPageMotion<T extends object>(
         </View>
       </ErrorBoundary>
     );
+    const staged = fullBleedStage ? content : <DuoContentStage>{content}</DuoContentStage>;
+    if (isStackScreen) {
+      return (
+        <View style={styles.screenFill}>
+          <StackScreenBackdrop />
+          {staged}
+        </View>
+      );
+    }
+    return staged;
   };
 }
 
-const HomeTabScreen = withPageMotion(HomeScreen);
-const MediaTabScreen = withPageMotion(MediaScreen);
-const RoomsTabScreen = withPageMotion(FollowedRoomsScreen);
+const HomeTabScreen = withPageMotion(HomeScreen, ui.motion.tabDuration, 8, false, true);
+const MediaTabScreen = withPageMotion(MediaScreen, ui.motion.tabDuration, 8, false, true);
+const RoomsTabScreen = withPageMotion(FollowedRoomsScreen, ui.motion.tabDuration, 8, false, true);
 const SettingsTabScreen = withPageMotion(SettingsScreen);
 const PrivateMessagesStackScreen = withPageMotion(
   PrivateMessagesScreen,
@@ -226,12 +353,13 @@ const FlipStackScreen = withPageMotion(FlipScreen, ui.motion.stackDuration, 10, 
 const ProfileStackScreen = withPageMotion(ProfileScreen, ui.motion.stackDuration, 10, true);
 const PhotosStackScreen = withPageMotion(PhotosScreen, ui.motion.stackDuration, 10, true);
 const RoomRadioStackScreen = withPageMotion(RoomRadioScreen, ui.motion.stackDuration, 10, true);
-const OpenLiveStackScreen = withPageMotion(OpenLiveScreen, ui.motion.stackDuration, 10, true);
+const OpenLiveStackScreen = withPageMotion(OpenLiveScreen, ui.motion.stackDuration, 10, true, true);
 const OnMicStackScreen = withPageMotion(OnMicScreen, ui.motion.stackDuration, 10, true);
 const BilibiliLiveStackScreen = withPageMotion(
   BilibiliLiveScreen,
   ui.motion.stackDuration,
   10,
+  true,
   true,
 );
 const MusicLibraryStackScreen = withPageMotion(
@@ -302,10 +430,23 @@ function MainTabBar({
         target: route.key,
         canPreventDefault: true,
       });
-      if (curState.index !== index && !event.defaultPrevented) {
-        notifyTransitionStart('tab', 340);
+      if (event.defaultPrevented) return;
+      notifyTransitionStart('tab', 340);
+      // Switch tab inside Main first, then pop any pushed secondary Stack screens cleanly
+      // via StackActions.popToTop() so previous Stack screens always unmount cleanly.
+      if (curState.index !== index) {
         if (jumpToRef.current) jumpToRef.current(route.key);
         else navigation.navigate(route.name);
+      }
+      const parentNav = (navigation as any).getParent?.();
+      const parentState = parentNav?.getState?.();
+      if (
+        parentNav &&
+        typeof parentNav.dispatch === 'function' &&
+        Array.isArray(parentState?.routes) &&
+        parentState.routes.length > 1
+      ) {
+        parentNav.dispatch(StackActions.popToTop());
       }
     },
     [navigation],
@@ -325,19 +466,23 @@ function MainTabBar({
 function MainTabs() {
   const hiddenByRoute = useUiStore((state) => state.tabBarHiddenByRoute);
   const mainFocused = useIsFocused();
+  const activeVideoPlayer = usePlayerStore((s) => Boolean(s.source));
   const { width: windowWidth } = useWindowDimensions();
   const renderTabBar = useCallback(
-    (props: any) => (
-      <MainTabBar
-        {...props}
-        hidden={shouldHideTabBar(
-          props.state.routes[props.state.index]?.name,
-          mainFocused,
-          hiddenByRoute,
-        )}
-      />
-    ),
-    [mainFocused, hiddenByRoute],
+    (props: any) => {
+      const tabRoute = props.state.routes[props.state.index]?.name;
+      // On iOS, keep the 4-tab navigation bar persistently available across pushed sub-pages
+      // (Home shortcuts / tools) and hide it ONLY during live/video playback (or explicit room/media player).
+      const hidden =
+        Platform.OS === 'ios'
+          ? activeVideoPlayer ||
+            (mainFocused &&
+              (tabRoute === 'Media' || tabRoute === 'Rooms') &&
+              hiddenByRoute[tabRoute as 'Media' | 'Rooms'])
+          : shouldHideTabBar(tabRoute, mainFocused, hiddenByRoute);
+      return <MainTabBar {...props} hidden={hidden} />;
+    },
+    [activeVideoPlayer, mainFocused, hiddenByRoute],
   );
   return (
     <Tab.Navigator
@@ -421,7 +566,7 @@ function PipToggleBridge() {
         reason === 'appops'
           ? '系统未允许画中画：请到 系统设置 → 应用 → 牙牙消息 → 画中画 中开启'
           : '系统未能进入小窗，请稍后重试';
-      ToastAndroid.show(msg, ToastAndroid.LONG);
+      showPlatformToast(msg, 'long');
     });
   }, []);
   return null;
@@ -441,6 +586,7 @@ const GlobalMusicOverlay = React.memo(function GlobalMusicOverlay() {
   const activeRouteName = useActiveRouteName();
   const bottomDockVisible = useBottomDockVisible();
   const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
   const hasTrack = useMusicPlayerStore((s) => s.queue.length > 0 && s.currentIndex >= 0);
   const isActive = useMusicPlayerStore((s) => s.playbackState !== 'idle');
   const miniBarDismissed = useMusicPlayerStore((s) => s.miniBarDismissed);
@@ -457,6 +603,7 @@ const GlobalMusicOverlay = React.memo(function GlobalMusicOverlay() {
   const onMusicScreen = activeRouteName === 'MusicLibraryScreen';
 
   const hiddenByRoute = useUiStore((s) => s.tabBarHiddenByRoute);
+  const activeRoomOpen = useUiStore((s) => s.activeRoomOpen);
   const videoMiniVisible = useMiniPlayerStore((s) => s.visible);
   const videoBusy = usePlayerStore((s) =>
     Boolean(
@@ -488,12 +635,20 @@ const GlobalMusicOverlay = React.memo(function GlobalMusicOverlay() {
     HIDDEN_MINI_ROUTES.has(activeRouteName) ||
     (onHome && homeShowsResume) ||
     (!onMusicScreen && !sessionActivated) ||
-    (activeRouteName === 'Rooms' && !!hiddenByRoute.Rooms) ||
+    (activeRouteName === 'Rooms' && (!!hiddenByRoute.Rooms || activeRoomOpen)) ||
     (activeRouteName === 'Media' && !!hiddenByRoute.Media);
 
-  const bottomOffset = bottomDockVisible
+  const hasBottomHorizontalDock = bottomDockVisible && duo.railPlacement === 'bottom';
+  const bottomOffset = hasBottomHorizontalDock
     ? 88
-    : Math.max(12, insets.bottom > 0 ? Math.min(insets.bottom, 28) + 6 : 12);
+    : Math.max(
+        12,
+        duo.bottomBarInsets.bottom > 0
+          ? Math.min(duo.bottomBarInsets.bottom, 28) + 6
+          : insets.bottom > 0
+            ? Math.min(insets.bottom, 28) + 6
+            : 12,
+      );
 
   return (
     <>
@@ -511,6 +666,24 @@ const GlobalMusicOverlay = React.memo(function GlobalMusicOverlay() {
     </>
   );
 });
+
+function DuoContentStage({ children }: { children: React.ReactNode }) {
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  return (
+    <View
+      style={[
+        styles.screenFill,
+        stageInsets.left > 0 || stageInsets.right > 0
+          ? { paddingLeft: stageInsets.left, paddingRight: stageInsets.right }
+          : null,
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
 
 export default function AppNavigator() {
   const navRef = useNavigationContainerRef();
@@ -643,7 +816,10 @@ export default function AppNavigator() {
                 <Stack.Screen name="RoomRadioScreen" component={RoomRadioStackScreen} />
                 <Stack.Screen name="OpenLiveScreen" component={OpenLiveStackScreen} />
                 <Stack.Screen name="OnMicScreen" component={OnMicStackScreen} />
-                <Stack.Screen name="PrivateMessagesScreen" component={PrivateMessagesStackScreen} />
+                <Stack.Screen
+                  name="PrivateMessagesScreen"
+                  component={PrivateMessagesStackScreen}
+                />
                 <Stack.Screen name="BilibiliLiveScreen" component={BilibiliLiveStackScreen} />
                 <Stack.Screen name="MusicLibraryScreen" component={MusicLibraryStackScreen} />
                 <Stack.Screen name="DownloadScreen" component={DownloadStackScreen} />

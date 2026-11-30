@@ -1,5 +1,6 @@
 import React from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 
@@ -78,66 +79,131 @@ export function AppDialogHost() {
         />
         {state ? (
           <View style={styles.center} pointerEvents="box-none">
-            <View
-              style={[
-                styles.panel,
-                {
-                  backgroundColor:
-                    palette.name === 'dark' ? 'rgba(30,30,34,0.98)' : 'rgba(255,255,255,0.98)',
-                  borderColor: palette.hairline,
-                },
-              ]}
-            >
-              <View style={styles.body}>
-                <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
-                  {state.title}
-                </Text>
-                {state.message ? (
-                  <Text style={[styles.message, { color: palette.labelSecondary }]}>
-                    {state.message}
+            {Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                borderRadius={28}
+                tintColor={
+                  palette.name === 'dark' ? 'rgba(24,24,30,0.48)' : 'rgba(255,255,255,0.46)'
+                }
+                style={[styles.panel, { borderRadius: 28, borderWidth: 0, overflow: 'hidden' }]}
+              >
+                <View style={styles.body}>
+                  <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
+                    {state.title}
                   </Text>
-                ) : null}
-              </View>
-              <View style={[styles.actions, { borderTopColor: palette.hairline }]}>
-                {buttons.map((btn, i) => {
-                  const danger = btn.style === 'destructive';
-                  const cancel = btn.style === 'cancel';
-                  return (
-                    <TouchableOpacity
-                      key={`${btn.text}-${i}`}
-                      activeOpacity={0.75}
-                      onPress={() => close(btn)}
-                      style={[
-                        styles.btn,
-                        i > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: palette.hairline,
-                        },
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel={btn.text}
-                    >
-                      <Text
-                        style={[
-                          styles.btnText,
-                          {
-                            color: danger
-                              ? palette.danger
-                              : cancel
-                                ? palette.labelSecondary
-                                : palette.tint,
-                          },
-                          !cancel && !danger && styles.btnTextStrong,
-                        ]}
-                        numberOfLines={1}
+                  {state.message ? (
+                    <Text style={[styles.message, { color: palette.labelSecondary }]}>
+                      {state.message}
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 8 }}>
+                  {buttons.map((btn, i) => {
+                    const danger = btn.style === 'destructive';
+                    const cancel = btn.style === 'cancel';
+                    const primary = !danger && !cancel;
+                    return (
+                      <Pressable
+                        key={`${btn.text}-${i}`}
+                        onPress={() => close(btn)}
+                        accessibilityRole="button"
+                        accessibilityLabel={btn.text}
                       >
-                        {btn.text || t('好的')}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={22}
+                          tintColor={danger ? palette.danger : primary ? palette.tint : undefined}
+                          style={[
+                            styles.btn,
+                            {
+                              minHeight: 44,
+                              borderRadius: 22,
+                              overflow: 'visible',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.btnText,
+                              {
+                                color: danger || primary ? palette.onTint : palette.label,
+                              },
+                              !cancel && !danger && styles.btnTextStrong,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {btn.text || t('好的')}
+                          </Text>
+                        </LiquidGlassView>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </LiquidGlassView>
+            ) : (
+              <View
+                style={[
+                  styles.panel,
+                  {
+                    backgroundColor:
+                      palette.name === 'dark' ? 'rgba(30,30,34,0.98)' : 'rgba(255,255,255,0.98)',
+                    borderColor: palette.hairline,
+                  },
+                ]}
+              >
+                <View style={styles.body}>
+                  <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
+                    {state.title}
+                  </Text>
+                  {state.message ? (
+                    <Text style={[styles.message, { color: palette.labelSecondary }]}>
+                      {state.message}
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={[styles.actions, { borderTopColor: palette.hairline }]}>
+                  {buttons.map((btn, i) => {
+                    const danger = btn.style === 'destructive';
+                    const cancel = btn.style === 'cancel';
+                    return (
+                      <TouchableOpacity
+                        key={`${btn.text}-${i}`}
+                        activeOpacity={0.75}
+                        onPress={() => close(btn)}
+                        style={[
+                          styles.btn,
+                          i > 0 && {
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: palette.hairline,
+                          },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={btn.text}
+                      >
+                        <Text
+                          style={[
+                            styles.btnText,
+                            {
+                              color: danger
+                                ? palette.danger
+                                : cancel
+                                  ? palette.labelSecondary
+                                  : palette.tint,
+                            },
+                            !cancel && !danger && styles.btnTextStrong,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {btn.text || t('好的')}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               </View>
-            </View>
+            )}
           </View>
         ) : null}
       </View>

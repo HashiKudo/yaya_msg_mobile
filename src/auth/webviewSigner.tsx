@@ -446,6 +446,10 @@ export function WebViewSigner() {
           console.error('[WebViewSigner] 渲染进程已被系统回收，重建签名容器');
           resetWebViewSigner('渲染进程已被系统回收');
         }}
+        onContentProcessDidTerminate={() => {
+          console.error('[WebViewSigner] WKWebView 进程已终止，重建签名容器');
+          resetWebViewSigner('WKWebView 进程已终止');
+        }}
         onMessage={(event) => {
           let payload: any;
           try {

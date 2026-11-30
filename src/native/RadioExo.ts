@@ -1,5 +1,13 @@
 import { logWarn } from '../utils/runtimeLog';
-import { NativeModules, DeviceEventEmitter, Platform } from 'react-native';
+import { NativeEventEmitter, NativeModules, DeviceEventEmitter, Platform } from 'react-native';
+
+const IS_SUPPORTED_OS = Platform.OS === 'android' || Platform.OS === 'ios';
+let iosEmitter: NativeEventEmitter | null = null;
+function getIosEmitter(): NativeEventEmitter | null {
+  if (Platform.OS !== 'ios' || !NativeModules.RadioExoModule) return null;
+  if (!iosEmitter) iosEmitter = new NativeEventEmitter(NativeModules.RadioExoModule as any);
+  return iosEmitter;
+}
 
 type RadioExoNativeModule = {
   getPlaybackSnapshot?: () => Promise<Record<string, unknown>>;
@@ -68,7 +76,7 @@ export async function exoGetPlaybackSnapshot(): Promise<ExoPlaybackSnapshot> {
     queueIndex: -1,
   };
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.getPlaybackSnapshot) return empty;
+  if (!IS_SUPPORTED_OS || !mod?.getPlaybackSnapshot) return empty;
   try {
     const value = await mod.getPlaybackSnapshot();
     return {
@@ -102,7 +110,7 @@ export function exoPlayQueue(
   speed = 1.0,
 ) {
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.playQueue || !items.length) return;
+  if (!IS_SUPPORTED_OS || !mod?.playQueue || !items.length) return;
   try {
     mod.playQueue(
       JSON.stringify(items),
@@ -133,7 +141,7 @@ export function exoControl(
   cmd: 'pause' | 'resume' | 'seek' | 'stop' | 'next' | 'prev' | 'repeat' | 'speed' | 'volume',
   value = 0,
 ) {
-  if (Platform.OS !== 'android') return;
+  if (!IS_SUPPORTED_OS) return;
 
   const mod = getModule();
   if (!mod?.control) {
@@ -149,7 +157,7 @@ export function exoControl(
 
 export function exoSetSkipHints(next: ExoTrackItem | null, prev: ExoTrackItem | null) {
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.setSkipHints) return;
+  if (!IS_SUPPORTED_OS || !mod?.setSkipHints) return;
   try {
     mod.setSkipHints(JSON.stringify(next), JSON.stringify(prev));
   } catch {}
@@ -157,7 +165,7 @@ export function exoSetSkipHints(next: ExoTrackItem | null, prev: ExoTrackItem | 
 
 export function exoUpdateArt(trackId: string, artPath: string): void {
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.updateArt || !artPath) return;
+  if (!IS_SUPPORTED_OS || !mod?.updateArt || !artPath) return;
   try {
     mod.updateArt(String(trackId || ''), String(artPath));
   } catch {}
@@ -166,7 +174,7 @@ export function exoUpdateArt(trackId: string, artPath: string): void {
 export async function exoGetCacheStats(): Promise<MusicCacheStats> {
   const fallback: MusicCacheStats = { usedBytes: 0, limitMb: 300 };
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.getMusicCacheStats) return fallback;
+  if (!IS_SUPPORTED_OS || !mod?.getMusicCacheStats) return fallback;
   try {
     const res = await mod.getMusicCacheStats();
     return {
@@ -180,7 +188,7 @@ export async function exoGetCacheStats(): Promise<MusicCacheStats> {
 
 export function exoSetCacheLimitMb(mb: number): void {
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.setMusicCacheLimitMb) return;
+  if (!IS_SUPPORTED_OS || !mod?.setMusicCacheLimitMb) return;
   try {
     mod.setMusicCacheLimitMb(Math.max(100, Math.min(1024, Math.round(mb))));
   } catch {}
@@ -189,7 +197,7 @@ export function exoSetCacheLimitMb(mb: number): void {
 export async function exoClearCache(): Promise<MusicCacheStats> {
   const fallback: MusicCacheStats = { usedBytes: 0, limitMb: 300 };
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.clearMusicCache) return fallback;
+  if (!IS_SUPPORTED_OS || !mod?.clearMusicCache) return fallback;
   try {
     const res = await mod.clearMusicCache();
     return {
@@ -203,7 +211,7 @@ export async function exoClearCache(): Promise<MusicCacheStats> {
 
 export async function exoConsumePendingOpenFullScreen(): Promise<boolean> {
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.consumePendingOpenFullScreen) return false;
+  if (!IS_SUPPORTED_OS || !mod?.consumePendingOpenFullScreen) return false;
   try {
     return !!(await mod.consumePendingOpenFullScreen());
   } catch {
@@ -243,13 +251,20 @@ export const subscribeNativeExoDisabled = (cb: (disabled: boolean) => void): (()
 export function subscribeExo(
   cb: (_type: string, _payload: Record<string, unknown>) => void,
 ): () => void {
-  if (Platform.OS !== 'android') return () => {};
-  const sub = DeviceEventEmitter.addListener('YayaExoEvent', (e: unknown) => {
+  if (!IS_SUPPORTED_OS) return () => {};
+  const handler = (e: unknown) => {
     try {
       const payload = e as Record<string, unknown>;
       const type = String(payload?.type || '');
       if (type) cb(type, payload);
     } catch {}
-  });
+  };
+  if (Platform.OS === 'ios') {
+    const emitter = getIosEmitter();
+    if (!emitter) return () => {};
+    const sub = emitter.addListener('YayaExoEvent', handler);
+    return () => sub.remove();
+  }
+  const sub = DeviceEventEmitter.addListener('YayaExoEvent', handler);
   return () => sub.remove();
 }

@@ -13,6 +13,7 @@ import {
   Image,
   InteractionManager,
   Keyboard,
+  type LayoutChangeEvent,
   Modal,
   Platform,
   Pressable,
@@ -27,6 +28,7 @@ import Reanimated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import * as ImagePicker from 'expo-image-picker';
@@ -41,6 +43,8 @@ import { CenterSpinner } from '../components/Loaders';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import ScreenHeader from '../components/ScreenHeader';
 import { HeaderAction } from '../components/HeaderAction';
+import { AdaptiveSplitView, SplitEmptyPane } from '../components/AdaptiveSplitView';
+import { useDuoLayout } from '../hooks/useDuoLayout';
 import { formatTimestamp, toMs } from '../utils/format';
 import { parseDurationSeconds } from '../utils/duration';
 import {
@@ -59,6 +63,8 @@ import { useResolvedTheme } from '../hooks/useAppTheme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { translate, useI18n } from '../i18n';
 import { GlassSurface } from '../components/GlassSurface';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { useBottomDockVisible } from '../components/DockPortal';
 import { sumPrivateConversationUnread } from '../utils/privateUnread';
 import { AVATAR_THUMB_WIDTH } from '../utils/imageThumb';
 import { NetworkImage } from '../components/NetworkImage';
@@ -755,6 +761,16 @@ export default function PrivateMessagesScreen() {
   const palette = usePalette();
   const resolvedTheme = useResolvedTheme();
   const { t } = useI18n();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const [composerHeight, setComposerHeight] = useState(124);
+  const handleComposerLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (h > 36) {
+      setComposerHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
+    }
+  }, []);
+  const isSplitPane = Platform.OS === 'ios' && duo.isUnfolded && duo.isLandscape;
   const members = useMemberStore((s) => s.members);
 
   const memberById = useMemo(() => {
@@ -886,10 +902,20 @@ export default function PrivateMessagesScreen() {
   const convEnterPendingRef = useRef(false);
   const convCloseSeqRef = useRef(0);
   const convEnter = useSharedValue(0);
-  const convEnterStyle = useAnimatedStyle(() => ({
-    opacity: convEnter.value,
-    transform: [{ translateX: (1 - convEnter.value) * 24 }],
-  }));
+  const convSlideWidth = useSharedValue(duo.width || 400);
+  useEffect(() => {
+    if (duo.width > 0) convSlideWidth.value = duo.width;
+  }, [duo.width, convSlideWidth]);
+  const convEnterStyle = useAnimatedStyle(() =>
+    Platform.OS === 'ios'
+      ? {
+          transform: [{ translateX: (1 - convEnter.value) * convSlideWidth.value }],
+        }
+      : {
+          opacity: convEnter.value,
+          transform: [{ translateX: (1 - convEnter.value) * 24 }],
+        },
+  );
   useEffect(() => {
     if (!sel || !convEnterPendingRef.current) return;
     convEnterPendingRef.current = false;
@@ -897,10 +923,18 @@ export default function PrivateMessagesScreen() {
     convEnterRafRef.current = requestAnimationFrame(() => {
       convEnterRafRef.current = null;
       if (!convClosingRef.current) {
-        convEnter.value = withTiming(1, {
-          duration: 210,
-          easing: Easing.bezier(0.22, 1, 0.36, 1),
-        });
+        convEnter.value =
+          Platform.OS === 'ios'
+            ? withSpring(1, {
+                damping: 38,
+                stiffness: 420,
+                mass: 0.9,
+                overshootClamping: true,
+              })
+            : withTiming(1, {
+                duration: 210,
+                easing: Easing.bezier(0.22, 1, 0.36, 1),
+              });
       }
     });
   }, [sel, convEnter]);
@@ -1229,16 +1263,27 @@ export default function PrivateMessagesScreen() {
     convClosingRef.current = true;
     convCloseTimerRef.current = setTimeout(() => {
       finalizeCloseConv(closeToken);
-    }, 240);
-    convEnter.value = withTiming(
-      0,
-      { duration: 185, easing: Easing.out(Easing.cubic) },
-      (finished) => {
-        if (finished) {
-          runOnJS(finalizeCloseConv)(closeToken);
-        }
-      },
-    );
+    }, Platform.OS === 'ios' ? 320 : 240);
+    convEnter.value =
+      Platform.OS === 'ios'
+        ? withSpring(
+            0,
+            { damping: 40, stiffness: 460, mass: 0.85, overshootClamping: true },
+            (finished) => {
+              if (finished) {
+                runOnJS(finalizeCloseConv)(closeToken);
+              }
+            },
+          )
+        : withTiming(
+            0,
+            { duration: 185, easing: Easing.out(Easing.cubic) },
+            (finished) => {
+              if (finished) {
+                runOnJS(finalizeCloseConv)(closeToken);
+              }
+            },
+          );
   }, [convEnter, finalizeCloseConv]);
 
   useEffect(() => {
@@ -1422,8 +1467,13 @@ export default function PrivateMessagesScreen() {
   const dmPeerAvatar = sel ? peerAvatarUrl(sel, member) : '';
   const openPeerProfile = useCallback(() => {
     if (!dmTargetId) return;
-    setProfileTarget({ userId: dmTargetId, nick: dmPeerName, avatar: dmPeerAvatar });
-  }, [dmTargetId, dmPeerName, dmPeerAvatar]);
+    setProfileTarget({
+      userId: dmTargetId,
+      nick: dmPeerName,
+      avatar: dmPeerAvatar,
+      member: member || undefined,
+    });
+  }, [dmTargetId, dmPeerName, dmPeerAvatar, member]);
 
   const dmImageGallery = useMemo(() => {
     const urls: string[] = [];
@@ -1860,7 +1910,9 @@ export default function PrivateMessagesScreen() {
   const activeFlipCost = activePriceRow ? Number(activePriceRow.privateCost) || 0 : 0;
   const memberSendDisabled = loading || !text.trim() || !activePriceRow || activeFlipCost <= 0;
   const dmSendDisabled = loading || !text.trim();
-  const sheetBg = resolvedTheme === 'dark' ? '#0B0B0F' : '#ECEDF1';
+  // Match StackScreenBackdrop's exact solidBase so the right vertical bar strip merges seamlessly
+  // with the chat canvas (zero vertical color seam).
+  const sheetBg = resolvedTheme === 'dark' ? '#0F1016' : '#F4F1FA';
   const listCardBg = resolvedTheme === 'dark' ? 'rgba(28,28,36,0.78)' : 'rgba(255,255,255,0.82)';
   const composerTint = resolvedTheme === 'dark' ? 'rgba(24,24,30,0.86)' : 'rgba(244,245,251,0.90)';
   const composerBorder =
@@ -1872,62 +1924,70 @@ export default function PrivateMessagesScreen() {
   const actionAvatar = actionConv ? peerAvatarUrl(actionConv, actionMember) : '';
   const actionName = actionConv ? convName(actionConv) : '';
 
-  return (
-    <View style={[styles.screen, { backgroundColor: getPageBackground() }]}>
-      <View
-        style={styles.screen}
-        pointerEvents={sel ? 'none' : 'auto'}
-        importantForAccessibility={sel ? 'no-hide-descendants' : 'auto'}
-        accessibilityElementsHidden={!!sel}
-      >
-        <ScreenHeader
-          title={t('私信列表')}
-          right={<HeaderAction label={t('刷新')} onPress={() => loadConvs(true)} />}
-        />
-        <View style={{ flex: 1 }}>
-          <PerfFlatList
-            data={convRows}
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-            keyExtractor={(item) => item.key}
-            initialNumToRender={12}
-            maxToRenderPerBatch={12}
-            windowSize={7}
-            contentContainerStyle={styles.convList}
-            renderItem={({ item }) => {
-              if (item.type === 'header') {
-                return (
-                  <Text style={[styles.groupTitle, { color: palette.labelTertiary }]}>
-                    {item.title}
-                  </Text>
-                );
-              }
-              const conv = item.item;
-              if (!conv) return null;
-              const name = convName(conv);
-              const unread = Number(conv.noreadNum);
-              const latestTime = convTimeNumber(conv);
-              const isPinned = pinnedConvs.includes(convTargetId(conv));
-              const convTarget = String(convTargetId(conv));
-              const convMember = memberById.get(convTarget);
-              const convAvatarUrl = peerAvatarUrl(conv, convMember);
+  const selectedConvTargetId = sel ? String(convTargetId(sel)) : '';
+
+  const masterPane = (
+    <View
+      style={styles.screen}
+      pointerEvents={sel && !isSplitPane ? 'none' : 'auto'}
+      importantForAccessibility={sel && !isSplitPane ? 'no-hide-descendants' : 'auto'}
+      accessibilityElementsHidden={!!sel && !isSplitPane}
+    >
+      <ScreenHeader
+        title={t('私信列表')}
+        paneRole={isSplitPane ? 'master' : 'full'}
+        right={
+          !sel || isSplitPane ? (
+            <HeaderAction label={t('刷新')} onPress={() => loadConvs(true)} />
+          ) : undefined
+        }
+      />
+      <View style={{ flex: 1 }}>
+        <PerfFlatList
+          data={convRows}
+          extraData={isSplitPane ? selectedConvTargetId : undefined}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+          keyExtractor={(item) => item.key}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          contentContainerStyle={styles.convList}
+          renderItem={({ item }) => {
+            if (item.type === 'header') {
               return (
-                <TouchableOpacity
-                  onPress={() => openConv(conv)}
-                  onLongPress={() => setActionConv(conv)}
-                  activeOpacity={0.86}
-                  style={styles.convItemOuter}
+                <Text style={[styles.groupTitle, { color: palette.labelTertiary }]}>
+                  {item.title}
+                </Text>
+              );
+            }
+            const conv = item.item;
+            if (!conv) return null;
+            const name = convName(conv);
+            const unread = Number(conv.noreadNum);
+            const latestTime = convTimeNumber(conv);
+            const isPinned = pinnedConvs.includes(convTargetId(conv));
+            const convTarget = String(convTargetId(conv));
+            const isSelected = isSplitPane && selectedConvTargetId === convTarget;
+            const convMember = memberById.get(convTarget);
+            const convAvatarUrl = peerAvatarUrl(conv, convMember);
+            return (
+              <TouchableOpacity
+                onPress={() => openConv(conv)}
+                onLongPress={() => setActionConv(conv)}
+                activeOpacity={0.86}
+                style={styles.convItemOuter}
+              >
+                <View
+                  style={[
+                    styles.convCard,
+                    {
+                      backgroundColor: isSelected ? palette.tintSoft : listCardBg,
+                      borderColor: isSelected ? palette.tint : palette.innerStroke,
+                    },
+                  ]}
                 >
-                  <View
-                    style={[
-                      styles.convCard,
-                      {
-                        backgroundColor: listCardBg,
-                        borderColor: palette.innerStroke,
-                      },
-                    ]}
-                  >
                     <ScalePressable
                       style={[styles.convAvatar, { backgroundColor: palette.fill2 }]}
                       onPress={() =>
@@ -2014,83 +2074,86 @@ export default function PrivateMessagesScreen() {
           />
         </View>
       </View>
+    );
 
-      {sel ? (
+  const bottomTabClearance =
+    Platform.OS === 'ios' && dockVisible && duo.railPlacement === 'bottom' ? 76 : 0;
+  const composerBottom =
+    keyboardHeight > 0 ? keyboardHeight + 6 : inputBarSafeBottom + bottomTabClearance + 4;
+  const renderChatBottomSpacer = useCallback(
+    () => (
+      <View
+        style={{
+          height: Platform.OS === 'ios' ? composerHeight + composerBottom + 20 : 28,
+        }}
+      />
+    ),
+    [composerHeight, composerBottom],
+  );
+
+  const detailPane = sel ? (
         <Reanimated.View
           pointerEvents="auto"
           style={[
-            StyleSheet.absoluteFill,
+            isSplitPane ? styles.screen : StyleSheet.absoluteFill,
             styles.screenContainer,
-            { backgroundColor: sheetBg },
-            convEnterStyle,
+            { backgroundColor: isSplitPane && Platform.OS === 'ios' ? 'transparent' : sheetBg },
+            isSplitPane ? null : convEnterStyle,
           ]}
         >
           <View
             style={[
               styles.screen,
-              {
-                paddingBottom: keyboardHeight > 0 ? keyboardHeight + 6 : inputBarSafeBottom,
-              },
+              Platform.OS !== 'ios'
+                ? {
+                    paddingBottom: keyboardHeight > 0 ? keyboardHeight + 6 : inputBarSafeBottom,
+                  }
+                : null,
             ]}
           >
             <ScreenHeader
               title={dmPeerName}
-              onBack={closeConv}
-              leading={
-                <ScalePressable onPress={openPeerProfile} accessibilityLabel={t('查看资料')}>
-                  {dmPeerAvatar ? (
-                    <NetworkImage
-                      source={{ uri: dmPeerAvatar }}
-                      style={styles.headerAvatar}
-                      resizeMode="cover"
-                      thumbnail={120}
-                      fallbackIcon="account"
-                    />
-                  ) : (
-                    <View
-                      style={[
-                        styles.headerAvatar,
-                        styles.headerAvatarFallback,
-                        { backgroundColor: palette.fill2 },
-                      ]}
-                    >
-                      <MaterialCommunityIcons
-                        name="account"
-                        size={18}
-                        color={palette.labelTertiary}
-                      />
-                    </View>
-                  )}
-                </ScalePressable>
-              }
-              right={
+              onTitlePress={openPeerProfile}
+              titleAccessibilityLabel={t('查看资料')}
+              titleBadge={
                 member ? (
-                  <ScalePressable
-                    pressedScale={0.94}
-                    onPress={openPeerProfile}
-                    style={styles.headerRoleBtn}
-                  >
-                    <MaterialCommunityIcons name="crown" size={14} color={palette.tint} />
+                  <View style={[styles.headerRolePill, { backgroundColor: palette.tintSoft }]}>
+                    <MaterialCommunityIcons name="crown" size={12} color={palette.tint} />
                     <Text
                       style={[styles.headerRoleText, { color: palette.tint }]}
                       numberOfLines={1}
                     >
                       {member.team || t('成员')}
                     </Text>
-                  </ScalePressable>
+                  </View>
+                ) : undefined
+              }
+              onBack={closeConv}
+              hideBack={isSplitPane}
+              paneRole={isSplitPane ? 'detail' : 'full'}
+              leading={
+                dmPeerAvatar ? (
+                  <NetworkImage
+                    source={{ uri: dmPeerAvatar }}
+                    style={styles.headerAvatar}
+                    resizeMode="cover"
+                    thumbnail={120}
+                    fallbackIcon="account"
+                  />
                 ) : (
-                  <ScalePressable
-                    pressedScale={0.92}
-                    onPress={openPeerProfile}
-                    style={styles.headerIconBtn}
-                    accessibilityLabel={t('查看资料')}
+                  <View
+                    style={[
+                      styles.headerAvatar,
+                      styles.headerAvatarFallback,
+                      { backgroundColor: palette.fill2 },
+                    ]}
                   >
                     <MaterialCommunityIcons
-                      name="account-circle-outline"
-                      size={20}
-                      color={palette.label}
+                      name="account"
+                      size={18}
+                      color={palette.labelTertiary}
                     />
-                  </ScalePressable>
+                  </View>
                 )
               }
             />
@@ -2105,6 +2168,7 @@ export default function PrivateMessagesScreen() {
                 isScrollToBottomEnabled
                 scrollToBottomOffset={80}
                 renderDay={DM_NO_DAY}
+                renderFooter={renderChatBottomSpacer}
                 isDayAnimationEnabled={false}
                 user={DM_CHAT_USER as any}
                 onSend={(sentMsgs) => {
@@ -2116,175 +2180,241 @@ export default function PrivateMessagesScreen() {
               />
             </View>
 
-            {member ? (
-              <GlassSurface
-                role="bar"
-                radius={24}
-                frostedOnly
-                tintColor={composerTint}
-                style={[
-                  styles.memberComposerCard,
-                  {
-                    backgroundColor: 'transparent',
-                    borderColor: composerBorder,
-                    borderWidth: StyleSheet.hairlineWidth,
-                  },
-                ]}
-              >
-                <View style={styles.flipTierBar}>
-                  <View style={styles.flipTierGroup}>
-                    {prices.length > 0 ? (
-                      prices.map((p) => {
-                        const costVal = Number(p.privateCost);
-                        const open = costVal > 0;
-                        const active = open && flipType === p.answerType;
-                        return (
+            <View
+              onLayout={handleComposerLayout}
+              pointerEvents="box-none"
+              style={
+                Platform.OS === 'ios'
+                  ? [styles.iosFloatingComposerWrap, { bottom: composerBottom }]
+                  : undefined
+              }
+            >
+              {member ? (
+                (() => {
+                  const memberComposerInner = (
+                    <>
+                      <View style={styles.flipTierBar}>
+                        <View style={styles.flipTierGroup}>
+                          {prices.length > 0 ? (
+                            prices.map((p) => {
+                              const costVal = Number(p.privateCost);
+                              const open = costVal > 0;
+                              const active = open && flipType === p.answerType;
+                              return (
+                                <ScalePressable
+                                  key={p.answerType}
+                                  disabled={!open}
+                                  pressedScale={0.94}
+                                  style={[
+                                    styles.flipTierChip,
+                                    active
+                                      ? { backgroundColor: palette.tint }
+                                      : {
+                                          backgroundColor: open ? palette.fill2 : palette.fill3,
+                                          opacity: open ? 1 : 0.48,
+                                        },
+                                  ]}
+                                  onPress={() => open && setFlipType(Number(p.answerType) || 0)}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.flipTierText,
+                                      { color: active ? palette.onTint : palette.labelSecondary },
+                                    ]}
+                                  >
+                                    {flipTypeName(p.answerType)}·{open ? costVal : t('未开放')}
+                                  </Text>
+                                </ScalePressable>
+                              );
+                            })
+                          ) : (
+                            <Text style={[styles.flipEmptyText, { color: palette.labelTertiary }]}>
+                              {t('该成员暂未开放私密翻牌')}
+                            </Text>
+                          )}
+                        </View>
+                        <ScalePressable
+                          pressedScale={0.94}
+                          onPress={() => navigation.navigate('RechargeScreen')}
+                          style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
+                        >
+                          <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
+                            {money ? `${t('余额 {money}', { money })} · ` : ''}
+                            {t('充值')}
+                          </Text>
+                        </ScalePressable>
+                      </View>
+
+                      <View style={[styles.composerDivider, { backgroundColor: composerBorder }]} />
+
+                      <View style={styles.memberInputRow}>
+                        <TextInput
+                          style={[styles.composerInput, { color: palette.label }]}
+                          placeholder={t('输入你想提问的内容...')}
+                          placeholderTextColor={palette.labelSecondary}
+                          value={text}
+                          onChangeText={setText}
+                          multiline
+                          maxLength={200}
+                        />
+                        <View style={styles.memberSendCol}>
+                          <Text
+                            style={[styles.charCountText, { color: palette.labelSecondary }]}
+                            allowFontScaling={false}
+                          >
+                            {text.length}/200
+                          </Text>
                           <ScalePressable
-                            key={p.answerType}
-                            disabled={!open}
-                            pressedScale={0.94}
                             style={[
-                              styles.flipTierChip,
-                              active
-                                ? { backgroundColor: palette.tint }
-                                : {
-                                    backgroundColor: open ? palette.fill2 : palette.fill3,
-                                    opacity: open ? 1 : 0.48,
-                                  },
+                              styles.memberSendBtn,
+                              { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
                             ]}
-                            onPress={() => open && setFlipType(Number(p.answerType) || 0)}
+                            onPress={() => {
+                              void doSend();
+                            }}
+                            disabled={memberSendDisabled}
+                            pressedScale={0.95}
                           >
                             <Text
                               style={[
-                                styles.flipTierText,
-                                { color: active ? palette.onTint : palette.labelSecondary },
+                                styles.composerSendText,
+                                {
+                                  color: memberSendDisabled
+                                    ? palette.labelSecondary
+                                    : palette.onTint,
+                                },
                               ]}
                             >
-                              {flipTypeName(p.answerType)}·{open ? costVal : t('未开放')}
+                              {loading
+                                ? t('发送中')
+                                : activeFlipCost > 0
+                                  ? `${activeFlipCost} ${t('翻牌')}`
+                                  : t('翻牌')}
                             </Text>
                           </ScalePressable>
-                        );
-                      })
-                    ) : (
-                      <Text style={[styles.flipEmptyText, { color: palette.labelTertiary }]}>
-                        {t('该成员暂未开放私密翻牌')}
-                      </Text>
-                    )}
-                  </View>
-                  <ScalePressable
-                    pressedScale={0.94}
-                    onPress={() => navigation.navigate('RechargeScreen')}
-                    style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
-                  >
-                    <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
-                      {money ? `${t('余额 {money}', { money })} · ` : ''}
-                      {t('充值')}
-                    </Text>
-                  </ScalePressable>
-                </View>
-
-                <View style={[styles.composerDivider, { backgroundColor: composerBorder }]} />
-
-                <View style={styles.memberInputRow}>
-                  <TextInput
-                    style={[styles.composerInput, { color: palette.label }]}
-                    placeholder={t('输入你想提问的内容...')}
-                    placeholderTextColor={palette.labelTertiary}
-                    value={text}
-                    onChangeText={setText}
-                    multiline
-                    maxLength={200}
-                  />
-                  <View style={styles.memberSendCol}>
-                    <Text
-                      style={[styles.charCountText, { color: palette.labelTertiary }]}
-                      allowFontScaling={false}
-                    >
-                      {text.length}/200
-                    </Text>
-                    <ScalePressable
+                        </View>
+                      </View>
+                    </>
+                  );
+                  return Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      borderRadius={24}
+                      tintColor={
+                        resolvedTheme === 'dark' ? 'rgba(20,22,30,0.34)' : 'rgba(255,255,255,0.34)'
+                      }
                       style={[
-                        styles.memberSendBtn,
-                        { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
+                        styles.memberComposerCard,
+                        styles.iosComposerGlass,
+                        { borderColor: composerBorder },
                       ]}
-                      onPress={() => {
-                        void doSend();
-                      }}
-                      disabled={memberSendDisabled}
-                      pressedScale={0.95}
                     >
-                      <Text
-                        style={[
-                          styles.composerSendText,
-                          { color: memberSendDisabled ? palette.labelTertiary : palette.onTint },
-                        ]}
+                      {memberComposerInner}
+                    </LiquidGlassView>
+                  ) : (
+                    <GlassSurface
+                      role="bar"
+                      radius={24}
+                      frostedOnly
+                      tintColor={composerTint}
+                      style={[
+                        styles.memberComposerCard,
+                        {
+                          backgroundColor: 'transparent',
+                          borderColor: composerBorder,
+                          borderWidth: StyleSheet.hairlineWidth,
+                        },
+                      ]}
+                    >
+                      {memberComposerInner}
+                    </GlassSurface>
+                  );
+                })()
+              ) : (
+                (() => {
+                  const dmComposerInner = (
+                    <>
+                      <ScalePressable
+                        style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
+                        onPress={() => {
+                          void pickAndSendImage();
+                        }}
+                        disabled={loading}
+                        pressedScale={0.92}
+                        accessibilityLabel={t('图片')}
                       >
-                        {loading
-                          ? t('发送中')
-                          : activeFlipCost > 0
-                            ? `${activeFlipCost} ${t('翻牌')}`
-                            : t('翻牌')}
-                      </Text>
-                    </ScalePressable>
-                  </View>
-                </View>
-              </GlassSurface>
-            ) : (
-              <GlassSurface
-                role="bar"
-                radius={25}
-                frostedOnly
-                tintColor={composerTint}
-                style={[
-                  styles.dmComposerPill,
-                  {
-                    backgroundColor: 'transparent',
-                    borderColor: composerBorder,
-                    borderWidth: StyleSheet.hairlineWidth,
-                  },
-                ]}
-              >
-                <ScalePressable
-                  style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
-                  onPress={() => {
-                    void pickAndSendImage();
-                  }}
-                  disabled={loading}
-                  pressedScale={0.92}
-                  accessibilityLabel={t('图片')}
-                >
-                  <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
-                </ScalePressable>
-                <TextInput
-                  style={[styles.composerInput, styles.dmComposerInput, { color: palette.label }]}
-                  placeholder={t('输入内容...')}
-                  placeholderTextColor={palette.labelTertiary}
-                  value={text}
-                  onChangeText={setText}
-                  multiline
-                />
-                <ScalePressable
-                  style={[
-                    styles.dmSendBtn,
-                    { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
-                  ]}
-                  onPress={() => {
-                    void doSend();
-                  }}
-                  disabled={dmSendDisabled}
-                  pressedScale={0.95}
-                >
-                  <Text
-                    style={[
-                      styles.composerSendText,
-                      { color: dmSendDisabled ? palette.labelTertiary : palette.onTint },
-                    ]}
-                  >
-                    {loading ? t('发送中') : t('发送')}
-                  </Text>
-                </ScalePressable>
-              </GlassSurface>
-            )}
+                        <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
+                      </ScalePressable>
+                      <TextInput
+                        style={[
+                          styles.composerInput,
+                          styles.dmComposerInput,
+                          { color: palette.label },
+                        ]}
+                        placeholder={t('输入内容...')}
+                        placeholderTextColor={palette.labelSecondary}
+                        value={text}
+                        onChangeText={setText}
+                        multiline
+                      />
+                      <ScalePressable
+                        style={[
+                          styles.dmSendBtn,
+                          { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
+                        ]}
+                        onPress={() => {
+                          void doSend();
+                        }}
+                        disabled={dmSendDisabled}
+                        pressedScale={0.95}
+                      >
+                        <Text
+                          style={[
+                            styles.composerSendText,
+                            { color: dmSendDisabled ? palette.labelSecondary : palette.onTint },
+                          ]}
+                        >
+                          {loading ? t('发送中') : t('发送')}
+                        </Text>
+                      </ScalePressable>
+                    </>
+                  );
+                  return Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      borderRadius={25}
+                      tintColor={
+                        resolvedTheme === 'dark' ? 'rgba(20,22,30,0.34)' : 'rgba(255,255,255,0.34)'
+                      }
+                      style={[
+                        styles.dmComposerPill,
+                        styles.iosComposerGlass,
+                        { borderColor: composerBorder },
+                      ]}
+                    >
+                      {dmComposerInner}
+                    </LiquidGlassView>
+                  ) : (
+                    <GlassSurface
+                      role="bar"
+                      radius={25}
+                      frostedOnly
+                      tintColor={composerTint}
+                      style={[
+                        styles.dmComposerPill,
+                        {
+                          backgroundColor: 'transparent',
+                          borderColor: composerBorder,
+                          borderWidth: StyleSheet.hairlineWidth,
+                        },
+                      ]}
+                    >
+                      {dmComposerInner}
+                    </GlassSurface>
+                  );
+                })()
+              )}
+            </View>
           </View>
           <ZoomImageModal
             url={zoomPreview?.url || ''}
@@ -2452,7 +2582,25 @@ export default function PrivateMessagesScreen() {
             </Pressable>
           </Modal>
         </Reanimated.View>
-      ) : null}
+      ) : null;
+
+  return (
+    <View
+      style={[
+        styles.screen,
+        { backgroundColor: Platform.OS === 'ios' ? 'transparent' : getPageBackground() },
+      ]}
+    >
+      <AdaptiveSplitView
+        master={masterPane}
+        detail={detailPane}
+        emptyDetail={
+          <SplitEmptyPane
+            icon="message-text-outline"
+            title={t('选择左侧会话查看私信')}
+          />
+        }
+      />
 
       <Modal
         visible={!!actionConv}
@@ -2589,6 +2737,13 @@ export default function PrivateMessagesScreen() {
           const conv = convs.find((c) => convTargetId(c) === String(id));
           if (conv) openConv(conv);
         }}
+        onOpenMemberPage={({ memberId }) => {
+          setProfileTarget(null);
+          navigation.navigate('ProfileScreen', {
+            memberId,
+            nonce: Date.now(),
+          });
+        }}
       />
     </View>
   );
@@ -2643,26 +2798,31 @@ const styles = StyleSheet.create({
   msgAvatarSpacer: { width: 36, height: 1, flexShrink: 0 },
   headerAvatar: { width: 34, height: 34, borderRadius: 17 },
   headerAvatarFallback: { alignItems: 'center', justifyContent: 'center' },
-  headerRoleBtn: {
+  headerRolePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 10,
-    height: 32,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    flexShrink: 0,
   },
   headerRoleText: {
-    fontSize: 12,
+    fontSize: 11,
     fontFamily: fontFamily.system,
     fontWeight: '700',
-    maxWidth: 96,
+    maxWidth: 88,
     includeFontPadding: false,
   },
-  headerIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
+  iosFloatingComposerWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 15,
+  },
+  iosComposerGlass: {
+    backgroundColor: 'transparent',
+    overflow: 'hidden',
   },
   convInfo: { flex: 1, minWidth: 0, marginLeft: 12 },
   convTitleRow: {
@@ -2835,6 +2995,7 @@ const styles = StyleSheet.create({
 
   memberComposerCard: {
     marginHorizontal: 12,
+    marginTop: 8,
     borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 10,
@@ -2848,16 +3009,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  flipTierGroup: { flex: 1, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  flipTierChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14 },
+  flipTierGroup: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
+  },
+  flipTierChip: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 14 },
   flipTierText: {
-    fontSize: 12,
+    fontSize: 11,
     fontFamily: fontFamily.system,
     fontWeight: '700',
     includeFontPadding: false,
   },
   flipEmptyText: { fontSize: 12, fontFamily: fontFamily.system },
-  flipRechargePill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14 },
+  flipRechargePill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 14, flexShrink: 0 },
   flipRechargeText: {
     fontSize: 11,
     fontFamily: fontFamily.system,

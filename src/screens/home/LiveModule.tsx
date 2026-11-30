@@ -20,6 +20,7 @@ import { FadeInView, ScalePressable } from '../../components/Motion';
 import { SectionTitle } from '../../components/SectionTitle';
 import { radii, spacing, usePalette } from '../../theme';
 import { useI18n } from '../../i18n';
+import { useDuoLayout } from '../../hooks/useDuoLayout';
 import { styles } from './styles';
 import type { LiveCardItem } from './types';
 
@@ -29,6 +30,7 @@ export interface LiveModuleProps {
   livesError: string;
   bannerCount: number;
   safeBannerIndex: number;
+  stageInsets?: { left: number; right: number };
   onRetry: () => void;
   onPressAll: () => void;
   onPressLive: (_item: LiveCardItem) => void;
@@ -166,105 +168,136 @@ function AnimatedDots({
   );
 }
 
+const BLEED_BANNER_GAP = 12;
+
 export default function LiveModule({
   lives,
   livesOk,
   livesError,
   bannerCount,
   safeBannerIndex,
+  stageInsets,
   onRetry,
   onPressAll,
   onPressLive,
   onSelectBanner,
   onBannerDragChange,
 }: LiveModuleProps) {
-  const { width: screenWidth } = useWindowDimensions();
-  const bannerW = Math.max(200, Math.round(screenWidth - spacing.md * 2));
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const duo = useDuoLayout();
+  const insetLeft = stageInsets?.left ?? 0;
+  const insetRight = stageInsets?.right ?? 0;
+  const hasStageBleed = insetLeft > 0 || insetRight > 0;
+  const effectiveW = Math.max(220, screenWidth - insetLeft - insetRight);
+  const isOuterLandscape = duo.isLandscape && !duo.isUnfolded;
+  const isInnerLandscape = duo.isLandscape && duo.isUnfolded;
+  const rawBannerW = Math.max(200, Math.round(effectiveW - spacing.md * 2));
+  // Cap 16:9 carousel card size in both outer landscape (~660x450) and inner landscape (~1080x754).
+  const bannerW = isOuterLandscape
+    ? Math.min(rawBannerW, Math.max(260, Math.round(screenHeight * 0.72)))
+    : isInnerLandscape
+      ? Math.min(rawBannerW, Math.max(360, Math.round(screenHeight * 0.56)))
+      : rawBannerW;
+  const bannerStep =
+    hasStageBleed || isOuterLandscape || isInnerLandscape ? bannerW + BLEED_BANNER_GAP : bannerW;
   const bannerSkeletonH = Math.round((bannerW * 9) / 16);
   const { t } = useI18n();
   const palette = usePalette();
   const bannerItems = lives.slice(0, bannerCount);
   const pagerRef = useRef<ScrollView | null>(null);
   const draggingRef = useRef(false);
-  const prevBannerWRef = useRef(bannerW);
+  const prevStepRef = useRef(bannerStep);
   const prevScrollIdxRef = useRef(safeBannerIndex);
 
   useEffect(() => {
     if (bannerCount <= 1) return;
-    const widthChanged = Math.abs(prevBannerWRef.current - bannerW) > 1;
+    const widthChanged = Math.abs(prevStepRef.current - bannerStep) > 1;
     const idxChanged = prevScrollIdxRef.current !== safeBannerIndex;
-    prevBannerWRef.current = bannerW;
+    prevStepRef.current = bannerStep;
     prevScrollIdxRef.current = safeBannerIndex;
     if (!draggingRef.current && (widthChanged || idxChanged)) {
       pagerRef.current?.scrollTo({
-        x: safeBannerIndex * bannerW,
+        x: safeBannerIndex * bannerStep,
         animated: !widthChanged,
       });
     }
-  }, [bannerCount, bannerW, safeBannerIndex]);
+  }, [bannerCount, bannerStep, safeBannerIndex]);
 
   const handleSettle = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       draggingRef.current = false;
       onBannerDragChange?.(false);
-      if (bannerCount <= 1 || bannerW <= 0) return;
+      if (bannerCount <= 1 || bannerStep <= 0) return;
       const offsetX = e.nativeEvent?.contentOffset?.x ?? 0;
-      const nextIdx = Math.min(bannerCount - 1, Math.max(0, Math.round(offsetX / bannerW)));
+      const nextIdx = Math.min(bannerCount - 1, Math.max(0, Math.round(offsetX / bannerStep)));
       prevScrollIdxRef.current = nextIdx;
       if (nextIdx !== safeBannerIndex) {
         onSelectBanner(nextIdx);
       }
     },
-    [bannerCount, bannerW, onBannerDragChange, onSelectBanner, safeBannerIndex],
+    [bannerCount, bannerStep, onBannerDragChange, onSelectBanner, safeBannerIndex],
   );
 
+  const safeRowPad = {
+    paddingLeft: spacing.md + insetLeft,
+    paddingRight: spacing.md + insetRight,
+  };
+
   return (
-    <View style={styles.sectionOuter}>
-      <SectionTitle
-        icon="broadcast"
-        title={t('成员直播')}
-        actionLabel={t('全部')}
-        onAction={onPressAll}
-      />
+    <View style={{ marginBottom: 12 }}>
+      <View style={safeRowPad}>
+        <SectionTitle
+          icon="broadcast"
+          title={t('成员直播')}
+          actionLabel={t('全部')}
+          onAction={onPressAll}
+        />
+      </View>
 
       {!livesOk && !livesError ? (
-        <Skeleton
-          width="100%"
-          height={bannerSkeletonH}
-          radius={radii.lg}
-          style={{ marginTop: 0 }}
-        />
+        <View style={safeRowPad}>
+          <Skeleton
+            width="100%"
+            height={bannerSkeletonH}
+            radius={radii.lg}
+            style={{ marginTop: 0 }}
+          />
+        </View>
       ) : livesError && !livesOk ? (
-        <GlassSurface
-          radius={20}
-          role="card"
-          frostedOnly
-          style={[
-            styles.liveStateCard,
-            { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-          ]}
-        >
-          <MaterialCommunityIcons name="wifi-off" size={20} color={palette.labelTertiary} />
-          <Text style={[styles.liveStateText, { color: palette.labelSecondary }]} numberOfLines={2}>
-            {t('直播列表加载失败')}
-          </Text>
-          <Button title={t('重试')} variant="tinted" size="sm" onPress={onRetry} />
-        </GlassSurface>
+        <View style={safeRowPad}>
+          <GlassSurface
+            radius={20}
+            role="card"
+            frostedOnly
+            style={[
+              styles.liveStateCard,
+              { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+            ]}
+          >
+            <MaterialCommunityIcons name="wifi-off" size={20} color={palette.labelTertiary} />
+            <Text style={[styles.liveStateText, { color: palette.labelSecondary }]} numberOfLines={2}>
+              {t('直播列表加载失败')}
+            </Text>
+            <Button title={t('重试')} variant="tinted" size="sm" onPress={onRetry} />
+          </GlassSurface>
+        </View>
       ) : livesOk && lives.length === 0 ? (
-        <GlassSurface
-          radius={20}
-          role="card"
-          frostedOnly
-          style={[
-            styles.liveStateCard,
-            { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-          ]}
-        >
-          <MaterialCommunityIcons name="video-off" size={20} color={palette.labelTertiary} />
-          <Text style={[styles.liveStateText, { color: palette.labelSecondary }]}>
-            {t('此时段暂无成员直播')}
-          </Text>
-        </GlassSurface>
+        <View style={safeRowPad}>
+          <GlassSurface
+            radius={20}
+            role="card"
+            frostedOnly
+            style={[
+              styles.liveStateCard,
+              { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+            ]}
+          >
+            <MaterialCommunityIcons name="video-off" size={20} color={palette.labelTertiary} />
+            <Text style={[styles.liveStateText, { color: palette.labelSecondary }]}>
+              {t('此时段暂无成员直播')}
+            </Text>
+          </GlassSurface>
+        </View>
       ) : livesOk ? (
         <FadeInView delay={0} duration={320}>
           {bannerItems.length > 0 ? (
@@ -272,13 +305,26 @@ export default function LiveModule({
               <ScrollView
                 ref={pagerRef}
                 horizontal
-                pagingEnabled
+                pagingEnabled={!hasStageBleed}
+                snapToInterval={hasStageBleed ? bannerStep : undefined}
+                snapToAlignment={hasStageBleed ? 'start' : undefined}
+                disableIntervalMomentum={hasStageBleed}
                 showsHorizontalScrollIndicator={false}
                 decelerationRate="fast"
                 nestedScrollEnabled
                 scrollEnabled={bannerCount > 1}
                 scrollEventThrottle={16}
                 accessibilityHint={t('左右滑动切换直播')}
+                contentContainerStyle={
+                  hasStageBleed
+                    ? {
+                        paddingLeft: spacing.md + insetLeft,
+                        paddingRight: spacing.md + insetRight,
+                        gap: BLEED_BANNER_GAP,
+                      }
+                    : undefined
+                }
+                style={hasStageBleed ? undefined : { marginHorizontal: spacing.md }}
                 onScrollBeginDrag={() => {
                   draggingRef.current = true;
                   onBannerDragChange?.(true);
@@ -296,7 +342,7 @@ export default function LiveModule({
                 ))}
               </ScrollView>
               {bannerCount > 1 ? (
-                <View style={styles.bannerDots}>
+                <View style={[styles.bannerDots, safeRowPad]}>
                   {bannerItems.map((live, i) => (
                     <AnimatedDots
                       key={live.liveId}

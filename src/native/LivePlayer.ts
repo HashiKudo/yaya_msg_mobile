@@ -1,5 +1,6 @@
 import {
   DeviceEventEmitter,
+  NativeEventEmitter,
   NativeModules,
   Platform,
   requireNativeComponent,
@@ -8,6 +9,13 @@ import {
 import { isNativeExoDisabled } from './RadioExo';
 
 const { LivePlayerModule, RadioServiceModule } = NativeModules;
+const IS_RADIO_SUPPORTED = Platform.OS === 'android' || Platform.OS === 'ios';
+let iosRadioEmitter: NativeEventEmitter | null = null;
+function getIosRadioEmitter(): NativeEventEmitter | null {
+  if (Platform.OS !== 'ios' || !RadioServiceModule) return null;
+  if (!iosRadioEmitter) iosRadioEmitter = new NativeEventEmitter(RadioServiceModule as any);
+  return iosRadioEmitter;
+}
 
 export function setLiveImmersiveMode(enabled: boolean) {
   if (Platform.OS === 'android' && LivePlayerModule?.setImmersive) {
@@ -93,14 +101,14 @@ export interface RadioMediaInfo {
 
 export function syncRadioPosition(positionSec: number) {
   if (!isNativeExoDisabled()) return;
-  if (Platform.OS !== 'android') return;
+  if (!IS_RADIO_SUPPORTED) return;
   try {
-    (RadioServiceModule as any).syncPosition(Number(positionSec) || 0);
+    (RadioServiceModule as any)?.syncPosition?.(Number(positionSec) || 0);
   } catch {}
 }
 
 export function startRadioForeground(info: string | RadioMediaInfo, force = false) {
-  if (Platform.OS !== 'android' || !RadioServiceModule?.updateMedia) return;
+  if (!IS_RADIO_SUPPORTED || !RadioServiceModule?.updateMedia) return;
 
   if (!force && !isNativeExoDisabled()) return;
   if (typeof info === 'string') {
@@ -121,18 +129,24 @@ export function startRadioForeground(info: string | RadioMediaInfo, force = fals
 
 export function updateRadioLyric(text: string) {
   if (!isNativeExoDisabled()) return;
-  if (Platform.OS !== 'android' || !RadioServiceModule?.updateLyric) return;
+  if (!IS_RADIO_SUPPORTED || !RadioServiceModule?.updateLyric) return;
   RadioServiceModule.updateLyric(String(text || ''));
 }
 
 export function stopRadioForeground() {
-  if (Platform.OS === 'android' && RadioServiceModule?.end) {
+  if (IS_RADIO_SUPPORTED && RadioServiceModule?.end) {
     RadioServiceModule.end();
   }
 }
 
 export function onRadioStopRequested(cb: () => void): () => void {
-  if (Platform.OS !== 'android') return () => {};
+  if (!IS_RADIO_SUPPORTED) return () => {};
+  if (Platform.OS === 'ios') {
+    const emitter = getIosRadioEmitter();
+    if (!emitter) return () => {};
+    const sub = emitter.addListener('RadioStopRequested', cb);
+    return () => sub.remove();
+  }
   const sub = DeviceEventEmitter.addListener('RadioStopRequested', cb);
   return () => sub.remove();
 }
@@ -144,8 +158,8 @@ export function onRadioControlRequested(
     value?: number,
   ) => void,
 ): () => void {
-  if (Platform.OS !== 'android') return () => {};
-  const sub = DeviceEventEmitter.addListener('RadioControlRequested', (e: any) => {
+  if (!IS_RADIO_SUPPORTED) return () => {};
+  const handler = (e: any) => {
     const a = String(e?.action || '');
 
     if (
@@ -161,6 +175,13 @@ export function onRadioControlRequested(
     ) {
       cb(a as any, Number(e?.value) || 0);
     }
-  });
+  };
+  if (Platform.OS === 'ios') {
+    const emitter = getIosRadioEmitter();
+    if (!emitter) return () => {};
+    const sub = emitter.addListener('RadioControlRequested', handler);
+    return () => sub.remove();
+  }
+  const sub = DeviceEventEmitter.addListener('RadioControlRequested', handler);
   return () => sub.remove();
 }

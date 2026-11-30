@@ -1,8 +1,10 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { DeviceEventEmitter, StyleSheet, useWindowDimensions } from 'react-native';
+import { DeviceEventEmitter, Platform, StyleSheet, useWindowDimensions } from 'react-native';
 import Video, { ViewType } from 'react-native-video';
 import { PlayerSource } from '../types';
 import { logInfo } from '../../utils/runtimeLog';
+import { useSettingsStore } from '../../store';
+import { usePlayerStore } from '../store/playerStore';
 
 export interface NativeKernelHandle {
   seek: (t: number) => void;
@@ -16,6 +18,7 @@ interface Props {
   volume?: number;
 
   resumeAt?: number;
+  tabletopMode?: boolean;
   onLoad: (duration: number, naturalSize?: { width: number; height: number }) => void;
   onProgress: (t: number) => void;
   onEnd: () => void;
@@ -33,6 +36,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
     rate,
     volume = 1,
     resumeAt,
+    tabletopMode = false,
     onLoad,
     onProgress,
     onEnd,
@@ -44,6 +48,8 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
 ) {
   const videoRef = useRef<any>(null);
   const window = useWindowDimensions();
+  const pipAuto = useSettingsStore((s) => !!s.settings.pip_auto);
+  const tabletopFill = usePlayerStore((s) => s.tabletopFill);
   const [videoSize, setVideoSize] = useState<{ url: string; width: number; height: number } | null>(
     null,
   );
@@ -73,6 +79,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       source={{
         uri: source.url,
         ...(source.headers ? { headers: source.headers } : {}),
+        ...(Platform.OS === 'ios' && /\.m3u8(\?|$)/i.test(source.url) ? { type: 'm3u8' } : {}),
       }}
 
       bufferConfig={{
@@ -84,9 +91,26 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       }}
       style={StyleSheet.absoluteFill}
 
-      viewType={ViewType.TEXTURE}
+      {...(Platform.OS === 'android' ? { viewType: ViewType.TEXTURE } : null)}
+      {...(Platform.OS === 'ios' && !source.audioOnly
+        ? {
+            enterPictureInPictureOnLeave: pipAuto,
+            onPictureInPictureStatusChanged: (e: { isActive?: boolean }) => {
+              const active = !!e?.isActive;
+              setInPip(active);
+              DeviceEventEmitter.emit('PipEnteredChanged', active);
+            },
+            onRestoreUserInterfaceForPictureInPictureStop: () => {
+              try {
+                videoRef.current?.restoreUserInterfaceForPictureInPictureStopCompleted?.(true);
+              } catch {}
+            },
+          }
+        : null)}
 
-      resizeMode={inPip ? 'contain' : cover ? 'cover' : 'contain'}
+      resizeMode={
+        inPip ? 'contain' : tabletopMode ? (tabletopFill ? 'cover' : 'contain') : cover ? 'cover' : 'contain'
+      }
       paused={paused}
       rate={rate}
       volume={volume}

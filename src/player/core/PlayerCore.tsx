@@ -10,9 +10,11 @@ import { isRtmpUrl } from '../resolve/streamResolver';
 export function PlayerCore({
   onVideoSize,
   resumeAt: externalResumeAt,
+  tabletopMode = false,
 }: {
   onVideoSize?: (w: number, h: number) => void;
   resumeAt?: number;
+  tabletopMode?: boolean;
 }) {
   const source = usePlayerStore((s) => s.source);
   const state = usePlayerStore((s) => s.state);
@@ -284,6 +286,7 @@ export function PlayerCore({
       paused={paused}
       rate={rate}
       volume={source.volume}
+      tabletopMode={tabletopMode}
       resumeAt={
         externalResumeAt && externalResumeAt > 1 ? externalResumeAt : position > 1 ? position : 0
       }

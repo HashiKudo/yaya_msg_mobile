@@ -39,7 +39,18 @@ yarn-error.*
 
 # generated native folders
 /android/local.properties
-/ios
+
+# iOS source is part of this app (UISceneDelegate + custom Swift native modules).
+ios/Pods/
+ios/build/
+ios/DerivedData/
+ios/DerivedDataRelease/
+ios/.xcode.env.local
+ios/**/*.xcuserstate
+ios/**/xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
 
 # Android source is part of this app because it contains native player code.
 android/.gradle/

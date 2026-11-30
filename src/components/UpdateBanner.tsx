@@ -7,7 +7,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from './DockPortal';
 import { useI18n } from '../i18n';
 import { usePalette } from '../theme';
 import { typography } from '../theme/typography';
@@ -27,7 +28,10 @@ export default function UpdateBanner({
   onDismiss: () => void;
 }) {
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const { topBarInsets } = duo;
   const { t } = useI18n();
   const ty = useSharedValue(-16);
   const op = useSharedValue(0);
@@ -100,7 +104,9 @@ export default function UpdateBanner({
       style={[
         styles.outer,
         {
-          top: Math.max(insets.top, 8) + 8,
+          top: Math.max(topBarInsets.top, 8) + 8,
+          left: Math.max(16, stageInsets.left + 12, topBarInsets.left + 12),
+          right: Math.max(16, stageInsets.right + 12, topBarInsets.right + 12),
         },
         animStyle,
       ]}

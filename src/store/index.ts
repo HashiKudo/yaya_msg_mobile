@@ -132,6 +132,7 @@ function clearToastFailsafeTimer() {
 
 interface UiState {
   tabBarHiddenByRoute: { Media: boolean; Rooms: boolean };
+  activeRoomOpen: boolean;
   toastMessage: string;
   toastTone: 'success' | 'error' | 'info' | null;
   toastId: number;
@@ -139,6 +140,7 @@ interface UiState {
   screenBackdrop: { uri: string; scrim: string } | null;
   pmUnread: number;
   setTabBarHidden: (hidden: boolean, route: 'Media' | 'Rooms') => void;
+  setActiveRoomOpen: (open: boolean) => void;
   showToast: (message: string, tone?: 'success' | 'error' | 'info') => void;
   hideToast: (expectedId?: number) => void;
   setScreenBackdrop: (v: { uri: string; scrim: string } | null) => void;
@@ -147,6 +149,7 @@ interface UiState {
 
 export const useUiStore = create<UiState>((set, get) => ({
   tabBarHiddenByRoute: { Media: false, Rooms: false },
+  activeRoomOpen: false,
   toastMessage: '',
   toastTone: null,
   toastId: 0,
@@ -158,6 +161,8 @@ export const useUiStore = create<UiState>((set, get) => ({
         ? state
         : { tabBarHiddenByRoute: { ...state.tabBarHiddenByRoute, [route]: hidden } },
     ),
+  setActiveRoomOpen: (open) =>
+    set((state) => (state.activeRoomOpen === open ? state : { activeRoomOpen: open })),
   showToast: (message, tone) => {
     clearToastFailsafeTimer();
     const text = String(message || '').trim();

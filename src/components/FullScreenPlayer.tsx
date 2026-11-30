@@ -19,6 +19,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDuoLayout } from '../hooks/useDuoLayout';
 import { useMusicPlayerStore, LyricLine } from '../store/musicPlayerStore';
 import { MusicEngine } from '../services/musicPlayer';
 import { lyricIndexAt, lyricTimeForIndex } from '../utils/lyrics';
@@ -553,6 +554,7 @@ function FullScreenPlayerInner({
   const { t } = useI18n();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
+  const { topBarInsets } = useDuoLayout();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const screenHeightRef = useRef(screenHeight);
   screenHeightRef.current = screenHeight;
@@ -676,7 +678,9 @@ function FullScreenPlayerInner({
   const incLyricSize = useCallback(() => setLyricSize((s) => Math.min(24, s + 2)), []);
 
   const isCompactH = screenHeight < 700;
-  const topBarPadTop = Math.max(insets.top + 8, isCompactH ? 24 : 38);
+  const topBarPadTop = Math.max(topBarInsets.top + 8, isCompactH ? 24 : 38);
+  const topBarPadLeft = Math.max(16, topBarInsets.left + 8);
+  const topBarPadRight = Math.max(16, topBarInsets.right + 8);
   const ctrlPadBottom = Math.max(insets.bottom + (isCompactH ? 10 : 14), isCompactH ? 14 : 24);
   const topBarEstH = topBarPadTop + 40 + 6;
   const ctrlEstH = (isCompactH ? 52 : 60) + 64 + (isCompactH ? 42 : 50) + ctrlPadBottom;
@@ -715,7 +719,16 @@ function FullScreenPlayerInner({
         style={[styles.page, { transform: [{ translateY: slideAnim }] }]}
         {...panResponder.panHandlers}
       >
-        <View style={[styles.topBar, { paddingTop: topBarPadTop }]}>
+        <View
+          style={[
+            styles.topBar,
+            {
+              paddingTop: topBarPadTop,
+              paddingLeft: topBarPadLeft,
+              paddingRight: topBarPadRight,
+            },
+          ]}
+        >
           <ScalePressable
             onPress={onClose}
             pressedScale={0.88}

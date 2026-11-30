@@ -8,6 +8,7 @@ import {
   InteractionManager,
   Keyboard,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -17,6 +18,8 @@ import {
 } from 'react-native';
 import { PerfFlatList } from '../components/PerfFlatList';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 import officialMediaApi from '../api/officialMedia';
 import {
   getCachedMusicCatalog,
@@ -38,7 +41,8 @@ import { ScalePressable } from '../components/Motion';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { usePalette, fontFamily, radii } from '../theme';
 import { useI18n } from '../i18n';
-import { GlassSegmentedScroll } from '../components/GlassSegmented';
+import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { SearchBar } from '../components/SearchBar';
 
 const TRACK_ROW_HEIGHT = 66;
@@ -102,6 +106,19 @@ function EqualizerBars({
     </View>
   );
 }
+
+const TEAM_FILTERS = [
+  'ALL',
+  'SNH48',
+  'GNZ48',
+  'BEJ48',
+  'AKB48',
+  'CKG48',
+  'CGT48',
+  'SHY48',
+  'TSH48',
+  'TPE48',
+] as const;
 
 const GROUP_TABS = [
   'ALL',
@@ -340,6 +357,9 @@ export default function MusicLibraryScreen() {
   const navigation = useNavigation();
   const screenFocused = useIsFocused();
   const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const { width: winW } = useWindowDimensions();
   const palette = usePalette();
   const { t } = useI18n();
@@ -369,6 +389,9 @@ export default function MusicLibraryScreen() {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [group, setGroup] = useState('ALL');
+  const [primaryTab, setPrimaryTab] = useState<'ALL' | 'FAV' | 'RECENT'>('ALL');
+  const [teamFilter, setTeamFilter] = useState<string>('ALL');
+  const [teamMenuOpen, setTeamMenuOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'songs' | 'albums'>('songs');
   const [albumFilter, setAlbumFilter] = useState<{
     groupLabel: string;
@@ -412,13 +435,14 @@ export default function MusicLibraryScreen() {
 
   const songByIdMap = useMemo(() => {
     const m = new Map<string, any>();
-    if (group !== 'RECENT') return m;
+    const needRecent = Platform.OS === 'ios' ? primaryTab === 'RECENT' : group === 'RECENT';
+    if (!needRecent) return m;
     for (const item of songs) {
       const id = getTrackCatalogMeta(item).id;
       if (id && !m.has(id)) m.set(id, item);
     }
     return m;
-  }, [songs, group]);
+  }, [songs, group, primaryTab]);
 
   const filteredSongs = useMemo(() => {
     const keyword = query.trim().toLowerCase();
@@ -442,6 +466,17 @@ export default function MusicLibraryScreen() {
           if (ma.titleLower === mb.titleLower) return 0;
           return ma.titleLower < mb.titleLower ? -1 : 1;
         });
+    } else if (Platform.OS === 'ios') {
+      if (primaryTab === 'FAV') {
+        list = songs.filter((item) => isTrackInFavSet(favSet, item));
+      } else if (primaryTab === 'RECENT') {
+        list = recentIds.map((id) => songByIdMap.get(id)).filter(Boolean);
+      } else {
+        list = songs;
+      }
+      if (teamFilter !== 'ALL') {
+        list = list.filter((item) => getTrackCatalogMeta(item).groupFam === teamFilter);
+      }
     } else if (group === 'FAV') {
       list = songs.filter((item) => isTrackInFavSet(favSet, item));
     } else if (group === 'RECENT') {
@@ -456,11 +491,31 @@ export default function MusicLibraryScreen() {
       list = list.filter((item) => getTrackCatalogMeta(item).search.includes(keyword));
     }
     return list;
-  }, [query, songs, group, favSet, recentIds, songByIdMap, albumFilter]);
+  }, [query, songs, group, primaryTab, teamFilter, favSet, recentIds, songByIdMap, albumFilter]);
 
   const displaySongs = useMemo(
     () => (listReady || filteredSongs.length <= 12 ? filteredSongs : filteredSongs.slice(0, 12)),
     [listReady, filteredSongs],
+  );
+
+  const iosPrimaryOptions = useMemo(
+    () => [
+      { key: 'ALL' as const, label: t('全部') },
+      {
+        key: 'FAV' as const,
+        label: favCount ? `${t('收藏')}(${favCount})` : t('收藏'),
+      },
+      { key: 'RECENT' as const, label: t('最近播放') },
+    ],
+    [favCount, t],
+  );
+
+  const iosViewModeOptions = useMemo(
+    () => [
+      { key: 'songs' as const, label: t('单曲') },
+      { key: 'albums' as const, label: t('专辑') },
+    ],
+    [t],
   );
 
   const groupSegOptions = useMemo(
@@ -663,9 +718,25 @@ export default function MusicLibraryScreen() {
     [],
   );
 
-  const headerOffset = getFloatingHeaderOffset(insets.top);
+  const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
   const showSearch = searchOpen || queryInput.length > 0;
-  const albumCardWidth = Math.max(136, Math.floor((winW - 38) / 2));
+  const albumColumns = duo.isUnfolded
+    ? duo.isLandscape
+      ? 5
+      : 4
+    : duo.isLandscape
+      ? 4
+      : 2;
+  const albumGap = 12;
+  const albumCardWidth = Math.max(
+    92,
+    Math.floor(
+      (Math.max(220, winW - stageInsets.left - stageInsets.right) -
+        32 -
+        (albumColumns - 1) * albumGap) /
+        albumColumns,
+    ),
+  );
 
   const unknownGroupText = t('未知团体');
   const songsUnitText = t('首');
@@ -794,7 +865,7 @@ export default function MusicLibraryScreen() {
         </View>
       );
     }
-    if (!filteredSongs.length) return null;
+    if (!filteredSongs.length || Platform.OS === 'ios') return null;
     return (
       <View style={styles.toolbarRow}>
         <ScalePressable
@@ -845,13 +916,42 @@ export default function MusicLibraryScreen() {
     <View style={styles.container}>
       <ScreenHeader
         title={albumFilter ? albumFilter.album : t('音乐')}
+        titleMeta={
+          Platform.OS === 'ios' && !albumFilter && filteredSongs.length > 0
+            ? `${filteredSongs.length} ${t('首')}`
+            : undefined
+        }
         onBack={() => {
           if (albumFilter) setAlbumFilter(null);
           else navigation.goBack();
         }}
         style={styles.floatingHeader}
         right={
-          albumFilter ? undefined : (
+          albumFilter ? undefined : Platform.OS === 'ios' ? (
+            <>
+              <FloatingHeaderAction
+                icon={showSearch ? 'close' : 'magnify'}
+                active={showSearch}
+                accessibilityLabel={showSearch ? t('关闭') : t('搜索歌曲、成员、专辑')}
+                onPress={() => {
+                  if (showSearch) {
+                    Keyboard.dismiss();
+                    setSearchOpen(false);
+                    setQueryInput('');
+                    setQuery('');
+                  } else {
+                    setSearchOpen(true);
+                  }
+                }}
+              />
+              <FloatingHeaderAction
+                icon="filter-variant"
+                active={teamFilter !== 'ALL'}
+                accessibilityLabel={teamFilter === 'ALL' ? t('全部') : teamFilter}
+                onPress={() => setTeamMenuOpen(true)}
+              />
+            </>
+          ) : (
             <>
               <FloatingHeaderAction
                 icon={showSearch ? 'close' : 'magnify'}
@@ -897,15 +997,108 @@ export default function MusicLibraryScreen() {
       ) : null}
 
       {!albumFilter ? (
-        <View style={[styles.tabsBarWrap, { paddingTop: showSearch ? 2 : headerOffset }]}>
-          <GlassSegmentedScroll
-            options={groupSegOptions}
-            value={group}
-            onChange={setGroup}
-            height={36}
-            labelFontSize={12}
-          />
-        </View>
+        Platform.OS === 'ios' ? (
+          <View
+            style={[
+              styles.iosHeaderControls,
+              {
+                paddingTop: showSearch ? 2 : headerOffset,
+              },
+            ]}
+          >
+            <View style={styles.iosControlRow}>
+              <View style={styles.iosSegWrap}>
+                <GlassSegmented
+                  options={iosPrimaryOptions}
+                  value={primaryTab}
+                  onChange={setPrimaryTab}
+                  height={38}
+                  labelFontSize={13}
+                />
+              </View>
+              {filteredSongs.length > 0 ? (
+                <View style={styles.iosPlayActions}>
+                  <ScalePressable
+                    onPress={shuffleFiltered}
+                    pressedScale={0.9}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('随机播')}
+                    style={styles.iosShuffleBtn}
+                  >
+                    <MaterialCommunityIcons
+                      name="shuffle-variant"
+                      size={21}
+                      color={palette.label}
+                    />
+                  </ScalePressable>
+                  <ScalePressable
+                    onPress={playAllFiltered}
+                    pressedScale={0.92}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('播放全部')}
+                  >
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={20}
+                      tintColor={palette.tint}
+                      style={styles.iosPlayAllCircle}
+                    >
+                      <MaterialCommunityIcons
+                        name="play"
+                        size={21}
+                        color={palette.onTint}
+                        style={styles.iosPlayIconShift}
+                      />
+                    </LiquidGlassView>
+                  </ScalePressable>
+                </View>
+              ) : null}
+            </View>
+            <View style={styles.iosSubControlRow}>
+              <GlassSegmented
+                options={iosViewModeOptions}
+                value={viewMode}
+                onChange={setViewMode}
+                height={36}
+                labelFontSize={13}
+                style={styles.iosViewModeSeg}
+              />
+              {teamFilter !== 'ALL' ? (
+                <ScalePressable
+                  onPress={() => setTeamFilter('ALL')}
+                  pressedScale={0.94}
+                  accessibilityRole="button"
+                  accessibilityLabel={teamFilter}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    tintColor={palette.tintSoft}
+                    style={styles.iosActiveTeamBadge}
+                  >
+                    <Text style={[styles.iosActiveTeamText, { color: palette.tint }]}>
+                      {teamFilter}
+                    </Text>
+                    <MaterialCommunityIcons name="close" size={14} color={palette.tint} />
+                  </LiquidGlassView>
+                </ScalePressable>
+              ) : null}
+            </View>
+          </View>
+        ) : (
+          <View style={[styles.tabsBarWrap, { paddingTop: showSearch ? 2 : headerOffset }]}>
+            <GlassSegmentedScroll
+              options={groupSegOptions}
+              value={group}
+              onChange={setGroup}
+              height={36}
+              labelFontSize={12}
+            />
+          </View>
+        )
       ) : (
         <View style={{ height: headerOffset }} />
       )}
@@ -946,19 +1139,23 @@ export default function MusicLibraryScreen() {
         <View style={styles.emptyWrap}>
           <EmptyState
             icon={
-              group === 'FAV' ? 'heart-outline' : group === 'RECENT' ? 'history' : 'magnify-close'
+              (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
+                ? 'heart-outline'
+                : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
+                  ? 'history'
+                  : 'magnify-close'
             }
             title={
-              group === 'FAV'
+              (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
                 ? t('还没有收藏歌曲')
-                : group === 'RECENT'
+                : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
                   ? t('暂无最近播放')
                   : t('没有匹配的歌曲')
             }
             hint={
-              group === 'FAV'
+              (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
                 ? t('点歌曲封面右下角的 ♥ 即可收藏')
-                : group === 'RECENT'
+                : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
                   ? t('播放歌曲后会显示在这里')
                   : t('换个关键词或分团试试')
             }
@@ -967,14 +1164,14 @@ export default function MusicLibraryScreen() {
       ) : viewMode === 'albums' && !albumFilter ? (
         <PerfFlatList
           data={displayAlbums}
-          key="albums-grid"
+          key={`albums-grid-${albumColumns}`}
           keyExtractor={albumKeyExtractor}
-          numColumns={2}
-          initialNumToRender={8}
-          maxToRenderPerBatch={6}
+          numColumns={albumColumns}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
           windowSize={5}
           updateCellsBatchingPeriod={30}
-          columnWrapperStyle={styles.albumColumnWrap}
+          columnWrapperStyle={[styles.albumColumnWrap, { gap: albumGap }]}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
@@ -1000,6 +1197,61 @@ export default function MusicLibraryScreen() {
           renderItem={renderSongItem}
         />
       )}
+
+      {teamMenuOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setTeamMenuOpen(false)}
+        >
+          <Pressable style={styles.teamMenuMask} onPress={() => setTeamMenuOpen(false)}>
+            <Pressable onPress={() => {}}>
+              <LiquidGlassView
+                variant="regular"
+                borderRadius={22}
+                style={styles.teamMenuCard}
+              >
+                {TEAM_FILTERS.map((teamKey) => {
+                  const active = teamFilter === teamKey;
+                  const label = teamKey === 'ALL' ? t('全部') : teamKey;
+                  return (
+                    <ScalePressable
+                      key={teamKey}
+                      pressedScale={0.97}
+                      onPress={() => {
+                        setTeamFilter(teamKey);
+                        setTeamMenuOpen(false);
+                      }}
+                      style={[
+                        styles.teamMenuRow,
+                        active && { backgroundColor: palette.tintSoft },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.teamMenuLabel,
+                          {
+                            color: active ? palette.tint : palette.label,
+                            fontWeight: active ? '700' : '600',
+                          },
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                      {active ? (
+                        <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
+                      ) : null}
+                    </ScalePressable>
+                  );
+                })}
+              </LiquidGlassView>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
 
       {actionTrack ? (
         <Modal
@@ -1154,9 +1406,95 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     marginBottom: 6,
   },
+  iosHeaderControls: {
+    paddingHorizontal: 16,
+    marginBottom: 8,
+    gap: 8,
+  },
+  iosControlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iosSubControlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 10,
+  },
+  iosViewModeSeg: {
+    width: 136,
+    alignSelf: 'auto',
+  },
+  iosActiveTeamBadge: {
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  iosActiveTeamText: {
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  iosSegWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  iosPlayActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  iosShuffleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosPlayAllCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosPlayIconShift: {
+    marginLeft: 2,
+  },
+  teamMenuMask: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.22)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  teamMenuCard: {
+    width: 240,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 22,
+    gap: 2,
+  },
+  teamMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+  },
+  teamMenuLabel: {
+    fontSize: 15,
+    fontFamily: fontFamily.system,
+  },
   status: { fontSize: 12, fontWeight: '700' },
   statusInfo: { paddingVertical: 6, alignItems: 'center' },
-  listContent: { paddingHorizontal: 14, paddingTop: 4, paddingBottom: 16 },
+  listContent: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16 },
   bootSplashPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1214,7 +1552,7 @@ const styles = StyleSheet.create({
     height: TRACK_ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 8,
+    paddingHorizontal: Platform.OS === 'ios' ? 0 : 8,
     gap: 10,
   },
   trackNumBox: {
@@ -1277,7 +1615,7 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   albumColumnWrap: {
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     marginBottom: 14,
   },
   albumItem: {

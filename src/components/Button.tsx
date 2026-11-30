@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -9,6 +10,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassSurface } from './GlassSurface';
 import { SquircleView } from './SquircleView';
 import { fontFamily, usePalette } from '../theme';
@@ -83,6 +85,43 @@ export function Button({
     dim ? styles.dim : null,
     style,
   ];
+
+  if (Platform.OS === 'ios') {
+    const iosRadius = size === 'sm' ? 18 : size === 'lg' ? 24 : 21;
+    const iosGlassBox: StyleProp<ViewStyle> = [
+      styles.box,
+      {
+        paddingHorizontal: s.padH,
+        paddingVertical: s.padV,
+        borderRadius: iosRadius,
+        borderCurve: 'continuous',
+        overflow: 'visible',
+      },
+      fullWidth ? styles.full : null,
+      dim ? styles.dim : null,
+      style,
+    ];
+    return (
+      <Pressable
+        onPress={onPress}
+        disabled={dim}
+        style={fullWidth ? styles.full : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        accessibilityState={{ disabled: dim, busy: !!loading }}
+      >
+        <LiquidGlassView
+          variant={variant === 'plain' ? 'clear' : 'regular'}
+          interactive={!dim}
+          borderRadius={iosRadius}
+          tintColor={variant === 'filled' ? palette.tint : undefined}
+          style={iosGlassBox}
+        >
+          {inner}
+        </LiquidGlassView>
+      </Pressable>
+    );
+  }
 
   if (variant === 'tinted') {
     return (

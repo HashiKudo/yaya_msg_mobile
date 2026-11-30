@@ -3,6 +3,7 @@ import {
   FlatList,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '../i18n';
 import { fontFamily } from '../theme';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import { GlassSegmented } from './GlassSegmented';
 
 export interface DanmakuListEntry {
   id: string;
@@ -377,21 +379,34 @@ export function DanmakuListSheet({
       </View>
 
       <View style={styles.tabRow}>
-        {(['list', 'users'] as const).map((key) => {
-          const on = tab === key;
-          return (
-            <TouchableOpacity
-              key={key}
-              activeOpacity={0.8}
-              onPress={() => setTab(key)}
-              style={[styles.tab, on && styles.tabOn]}
-            >
-              <Text style={[styles.tabText, on && styles.tabTextOn]}>
-                {key === 'list' ? t('弹幕') : t('发送者')}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+        {Platform.OS === 'ios' ? (
+          <GlassSegmented
+            options={[
+              { key: 'list', label: t('弹幕') },
+              { key: 'users', label: t('发送者') },
+            ]}
+            value={tab}
+            onChange={(next) => setTab(next)}
+            height={36}
+            labelFontSize={13}
+          />
+        ) : (
+          (['list', 'users'] as const).map((key) => {
+            const on = tab === key;
+            return (
+              <TouchableOpacity
+                key={key}
+                activeOpacity={0.8}
+                onPress={() => setTab(key)}
+                style={[styles.tab, on && styles.tabOn]}
+              >
+                <Text style={[styles.tabText, on && styles.tabTextOn]}>
+                  {key === 'list' ? t('弹幕') : t('发送者')}
+                </Text>
+              </TouchableOpacity>
+            );
+          })
+        )}
       </View>
 
       {tab === 'list' ? (

@@ -18,6 +18,8 @@ import Reanimated, {
   withSpring,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { getNativeSegmentedControl } from '../native/NativeSegmentedControl';
 import { GlassSurface } from './GlassSurface';
 import { fontFamily, usePalette } from '../theme';
 
@@ -37,6 +39,20 @@ function SelectorCapsule({
   dark: boolean;
   transparentTrack?: boolean;
 }) {
+  if (Platform.OS === 'ios') {
+    return (
+      <LiquidGlassView
+        variant="clear"
+        interactive
+        borderRadius={radius}
+        tintColor={dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.58)'}
+        style={[
+          StyleSheet.absoluteFill,
+          { borderRadius: radius, borderCurve: 'continuous', overflow: 'visible' },
+        ]}
+      />
+    );
+  }
   return (
     <View
       pointerEvents="none"
@@ -71,6 +87,8 @@ interface Props<T extends string> {
   value: T;
   onChange: (_key: T) => void;
   style?: StyleProp<ViewStyle>;
+
+  contentContainerStyle?: StyleProp<ViewStyle>;
 
   height?: number;
 
@@ -269,18 +287,51 @@ export function GlassSegmented<T extends string>({
     transform: [{ translateX: posSV.value }, { scale: dragScaleSV.value }],
   }));
 
+  const nativeLabels = useMemo(
+    () => options.map((o) => (o.dot ? `${o.label} •` : o.label)),
+    [options],
+  );
+  const handleNativeChange = useCallback(
+    (e: { nativeEvent: { selectedIndex: number } }) => {
+      const nextIdx = e.nativeEvent.selectedIndex;
+      const target = optionsRef.current[nextIdx];
+      if (target && target.key !== optionsRef.current[idxRef.current]?.key) {
+        onChangeRef.current(target.key);
+      }
+    },
+    [],
+  );
+
   if (!options.length) return null;
+
+  const NativeSegmented = getNativeSegmentedControl();
+  if (NativeSegmented) {
+    return (
+      <NativeSegmented
+        values={nativeLabels}
+        selectedIndex={idx}
+        tintColorHex={palette.tint}
+        theme={palette.name === 'dark' ? 'dark' : 'light'}
+        fontSize={labelFontSize}
+        onSegmentChange={handleNativeChange}
+        style={[styles.nativeTrack, { height: Math.max(36, height) }, style]}
+      />
+    );
+  }
 
   return (
     <GlassSurface
       role={role}
       radius={height / 2}
       frostedOnly={frostedOnly}
-      tintColor={role === 'bar' || palette.name === 'dark' ? undefined : 'rgba(235,237,245,0.76)'}
+      tintColor={
+        role === 'bar' || palette.name === 'dark' ? undefined : 'rgba(235,237,245,0.76)'
+      }
       style={[
         styles.track,
         {
           height,
+          overflow: 'hidden',
           borderColor:
             role === 'bar'
               ? undefined
@@ -379,6 +430,28 @@ const styles = StyleSheet.create({
   scrollCell: { paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
 
   track: { overflow: 'hidden', alignSelf: 'stretch' },
+  nativeTrack: { alignSelf: 'stretch', overflow: 'visible' },
+  nativeScrollOuter: { overflow: 'visible', alignSelf: 'stretch' },
+  nativeScrollView: { overflow: 'visible' },
+  nativeScrollContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+    paddingHorizontal: 2,
+  },
+  nativeGlassPill: {
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nativeGlassPillText: {
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+  },
+  nativeGlassPillTextActive: {
+    fontWeight: '700',
+  },
   row: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 3 },
 
   pillPos: { position: 'absolute', left: 3, top: 3 },
@@ -401,6 +474,7 @@ export function GlassSegmentedScroll<T extends string>({
   value,
   onChange,
   style,
+  contentContainerStyle,
   height = 38,
   labelFontSize = 14,
   frostedOnly = false,
@@ -449,18 +523,121 @@ export function GlassSegmentedScroll<T extends string>({
     }).start();
   }, [target, x]);
 
+  const nativeScrollLabels = useMemo(
+    () => options.map((o) => (o.dot ? `${o.label} •` : o.label)),
+    [options],
+  );
+  const optionsScrollRef = useRef(options);
+  optionsScrollRef.current = options;
+  const onChangeScrollRef = useRef(onChange);
+  onChangeScrollRef.current = onChange;
+  const idxScrollRef = useRef(idx);
+  idxScrollRef.current = idx;
+  const handleNativeScrollChange = useCallback(
+    (e: { nativeEvent: { selectedIndex: number } }) => {
+      const nextIdx = e.nativeEvent.selectedIndex;
+      const target = optionsScrollRef.current[nextIdx];
+      if (target && target.key !== optionsScrollRef.current[idxScrollRef.current]?.key) {
+        onChangeScrollRef.current(target.key);
+      }
+    },
+    [],
+  );
+
   if (!options.length) return null;
+
+  const NativeSegmented = getNativeSegmentedControl();
+  if (Platform.OS === 'ios') {
+    const segHeight = Math.max(36, height);
+    const totalChars = nativeScrollLabels.reduce((sum, label) => sum + label.length, 0);
+    // UISegmentedControl is ideal for 2-3 short options; for long/scrollable lists
+    // (weeks, team filters, etc.), render a smoothly scrollable strip of interactive Liquid Glass pills.
+    if (NativeSegmented && options.length <= 3 && totalChars <= 12) {
+      return (
+        <NativeSegmented
+          values={nativeScrollLabels}
+          selectedIndex={idx}
+          tintColorHex={palette.tint}
+          theme={palette.name === 'dark' ? 'dark' : 'light'}
+          fontSize={labelFontSize}
+          apportionWidths
+          onSegmentChange={handleNativeScrollChange}
+          style={[styles.nativeTrack, { height: segHeight }, style]}
+        />
+      );
+    }
+    return (
+      <View style={[styles.nativeScrollOuter, style]}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.nativeScrollView}
+          contentContainerStyle={[styles.nativeScrollContent, contentContainerStyle]}
+        >
+          {options.map((o) => {
+            const active = o.key === value;
+            return (
+              <Pressable
+                key={o.key}
+                onPress={() => {
+                  if (o.key !== value) onChange(o.key);
+                }}
+                accessibilityRole="tab"
+                accessibilityLabel={o.label}
+                accessibilityState={{ selected: active }}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={segHeight / 2}
+                  tintColor={active ? palette.tint : undefined}
+                  style={[styles.nativeGlassPill, { height: segHeight }]}
+                >
+                  <View style={styles.labelWrap}>
+                    {o.dot ? (
+                      <View
+                        style={[
+                          styles.optDot,
+                          { backgroundColor: active ? '#FFFFFF' : palette.tint },
+                        ]}
+                      />
+                    ) : null}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.nativeGlassPillText,
+                        {
+                          fontSize: labelFontSize,
+                          color: active ? '#FFFFFF' : palette.label,
+                        },
+                        active && styles.nativeGlassPillTextActive,
+                      ]}
+                    >
+                      {o.label}
+                    </Text>
+                  </View>
+                </LiquidGlassView>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <GlassSurface
       role={role}
       radius={height / 2}
       frostedOnly={frostedOnly}
-      tintColor={role === 'bar' || palette.name === 'dark' ? undefined : 'rgba(235,237,245,0.76)'}
+      tintColor={
+        role === 'bar' || palette.name === 'dark' ? undefined : 'rgba(235,237,245,0.76)'
+      }
       style={[
         styles.track,
         {
           height,
+          overflow: 'hidden',
           borderColor:
             role === 'bar'
               ? undefined

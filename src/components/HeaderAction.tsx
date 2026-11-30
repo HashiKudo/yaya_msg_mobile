@@ -1,9 +1,10 @@
-import React from 'react';
-import { ActivityIndicator, StyleSheet, Text } from 'react-native';
+import React, { useContext } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
 import { usePalette } from '../theme';
 import { fontFamily, typography } from '../theme/typography';
+import { VerticalBarActionContext } from './DockPortal';
 import { ScalePressable } from './Motion';
 
 export interface HeaderActionProps {
@@ -17,6 +18,9 @@ export interface HeaderActionProps {
 export function HeaderAction({ label, onPress, disabled, loading, icon }: HeaderActionProps) {
   const palette = usePalette();
   const { t } = useI18n();
+  const verticalBarAction = useContext(VerticalBarActionContext);
+  const inVerticalBar = verticalBarAction !== null;
+  const btnSize = verticalBarAction?.size ?? 36;
   const inactive = disabled || loading;
 
   const resolvedIcon =
@@ -30,6 +34,36 @@ export function HeaderAction({ label, onPress, disabled, loading, icon }: Header
           : undefined);
 
   if (resolvedIcon) {
+    if (Platform.OS === 'ios') {
+      return (
+        <Pressable
+          onPress={onPress}
+          disabled={inactive}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          style={[
+            styles.iconBtn,
+            inVerticalBar ? { width: btnSize, height: btnSize, borderRadius: btnSize / 2 } : null,
+            {
+              backgroundColor: 'transparent',
+              opacity: inactive && !loading ? 0.4 : 1,
+            },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          accessibilityState={{ disabled: inactive, busy: !!loading }}
+        >
+          {loading ? (
+            <ActivityIndicator size="small" color={palette.tint} />
+          ) : (
+            <MaterialCommunityIcons
+              name={resolvedIcon}
+              size={inVerticalBar ? (verticalBarAction?.iconSize ?? 24) : 19}
+              color={resolvedIcon === 'send-outline' ? palette.tint : palette.label}
+            />
+          )}
+        </Pressable>
+      );
+    }
     return (
       <ScalePressable
         onPress={onPress}
@@ -71,7 +105,11 @@ export function HeaderAction({ label, onPress, disabled, loading, icon }: Header
         styles.pillBtn,
         {
           backgroundColor:
-            palette.name === 'light' ? 'rgba(255,255,255,0.86)' : 'rgba(255,255,255,0.12)',
+            Platform.OS === 'ios'
+              ? 'transparent'
+              : palette.name === 'light'
+                ? 'rgba(255,255,255,0.86)'
+                : 'rgba(255,255,255,0.12)',
           opacity: inactive && !loading ? 0.45 : 1,
         },
       ]}

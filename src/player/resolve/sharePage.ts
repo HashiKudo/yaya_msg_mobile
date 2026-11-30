@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { fetchWithTimeout } from '../../utils/network';
 import { USER_AGENT } from '../../constants';
 
@@ -12,6 +13,8 @@ export async function resolveSharePageUrl(
 ): Promise<{ url: string; urls: string[] } | null> {
   const id = /[?&]id=(\d+)/.exec(url)?.[1] || '';
   if (!id) return null;
+  const payload =
+    Platform.OS === 'ios' ? { liveId: id, streamProtocol: 'HLS' } : { liveId: id };
   const resp = await fetchWithTimeout(
     SHARE_PAGE_API,
     {
@@ -20,7 +23,7 @@ export async function resolveSharePageUrl(
         'Content-Type': 'application/json',
         'User-Agent': USER_AGENT,
       },
-      body: JSON.stringify({ liveId: id }),
+      body: JSON.stringify(payload),
     },
     8000,
   );

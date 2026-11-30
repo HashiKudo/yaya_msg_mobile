@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { BlurView, type BlurTint } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { usePalette } from '../theme';
 import { useBlurTarget, useIsInsideBlurTarget } from './BlurTarget';
 import { NativeContinuousCornerView } from '../native/ContinuousCornerView';
@@ -109,6 +110,8 @@ export interface GlassSurfaceProps extends Omit<ViewProps, 'role'> {
 
   interactive?: boolean;
 
+  variant?: 'regular' | 'clear';
+
   intensity?: number;
 
   tintColor?: string;
@@ -130,7 +133,8 @@ export function GlassSurface({
   radius = 22,
   asBackground = false,
   frostedOnly = false,
-  interactive: _interactive,
+  interactive,
+  variant = 'regular',
   intensity,
   tintColor,
   iridescence: _iridescence,
@@ -149,6 +153,12 @@ export function GlassSurface({
   const insideBlurTarget = useIsInsideBlurTarget();
   const isLiveGlassRole =
     role === 'bar' || role === 'header' || role === 'toast' || role === 'modal';
+  // Keep chat bubbles (role === 'chip') opaque/frosted so message text contrast stays crisp;
+  // use native iOS 26/27 interactive LiquidGlassView for chrome bars, headers, selectors, and popovers.
+  const useIosLiquidGlass =
+    Platform.OS === 'ios' &&
+    !asBackground &&
+    (role === 'bar' || role === 'header' || role === 'modal' || role === 'selector');
   const effectiveFrostedOnly =
     frostedOnly || (Platform.OS === 'android' && (insideBlurTarget || !isLiveGlassRole));
   const m =
@@ -217,6 +227,48 @@ export function GlassSurface({
           outerStyle,
         ]
       : [{ borderRadius: r, borderCurve: 'continuous', overflow: 'hidden' }, outerStyle];
+
+  if (useIosLiquidGlass) {
+    // Strip overflow:'hidden' so Fabric never re-enables clipsToBounds on iOS 26/27
+    // UIGlassEffect(interactive: true), allowing native liquid bloom & rim refraction.
+    const iosGlassStyle: StyleProp<ViewStyle> = incoming
+      ? (() => {
+          const {
+            borderWidth: _bw,
+            borderColor: _bc,
+            overflow: _ov,
+            ...restStyles
+          } = incoming;
+          return {
+            ...restStyles,
+            borderRadius: r,
+            borderCurve: 'continuous',
+            overflow: 'visible',
+          } as ViewStyle;
+        })()
+      : { borderRadius: r, borderCurve: 'continuous', overflow: 'visible' };
+    const isGlassInteractive = interactive !== undefined ? interactive : role !== 'modal';
+    const glassNode = (
+      <LiquidGlassView
+        variant={variant}
+        interactive={isGlassInteractive}
+        borderRadius={r}
+        tintColor={tintColor}
+        style={iosGlassStyle}
+        {...rest}
+      >
+        {children}
+      </LiquidGlassView>
+    );
+    if (onPress || onLongPress) {
+      return (
+        <Pressable onPress={onPress} onLongPress={onLongPress} disabled={disabled}>
+          {glassNode}
+        </Pressable>
+      );
+    }
+    return glassNode;
+  }
 
   const fillColor = tintColor ?? (effectiveFrostedOnly ? m.frostedOverlay : m.overlay);
   const backdropLayers = (

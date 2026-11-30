@@ -12,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as ScreenOrientation from 'expo-screen-orientation';
+import { resetDefaultOrientation } from '../utils/orientation';
 import { useIsFocused, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useSettingsStore } from '../store';
 import { useMiniPlayerStore } from '../store/miniPlayerStore';
@@ -33,6 +33,8 @@ import { DanmakuItem } from '../utils/danmaku';
 import { errorMessage, normalizeUrl } from '../utils/data';
 import { NetworkImage } from '../components/NetworkImage';
 import { setLiveImmersiveMode } from '../native/LivePlayer';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 import { getPageBackground, usePalette, radii, fontFamily } from '../theme';
 import type { Palette } from '../theme/colors';
 import { GlassSurface } from '../components/GlassSurface';
@@ -108,6 +110,9 @@ export default function BilibiliLiveScreen() {
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   const palette = usePalette();
   const { t } = useI18n();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const [rooms, setRooms] = useState<BilibiliLiveRoom[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -198,7 +203,7 @@ export default function BilibiliLiveScreen() {
       if (qualityHintTimer.current) clearTimeout(qualityHintTimer.current);
       dmFlushTimer.current = null;
       qualityHintTimer.current = null;
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      resetDefaultOrientation();
     },
     [],
   );
@@ -207,7 +212,7 @@ export default function BilibiliLiveScreen() {
     const sub = AppState.addEventListener('change', (state) => {
       setAppActive(state === 'active');
       if (state !== 'active') {
-        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+        resetDefaultOrientation();
       }
     });
     return () => sub.remove();
@@ -229,7 +234,7 @@ export default function BilibiliLiveScreen() {
     setQualityQn(null);
     setActiveRoom(null);
     setLiveImmersiveMode(false);
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    resetDefaultOrientation();
 
     if (route.params?.roomId) navigation.goBack();
   }, [navigation, route.params?.roomId]);
@@ -552,7 +557,16 @@ export default function BilibiliLiveScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: getPageBackground() }]}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: getPageBackground(),
+          paddingLeft: duoStageInsets.left,
+          paddingRight: duoStageInsets.right,
+        },
+      ]}
+    >
       <ScreenHeader
         title={t('B站直播')}
         right={

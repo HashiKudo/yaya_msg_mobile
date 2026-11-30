@@ -1455,4 +1455,12 @@ export const en: Record<string, string> = {
   '开启后在非首页页面底部显示悬浮播放条；关闭后可从首页「最近播放」或通知栏控制播放':
     'Show a floating player bar on non-Home screens; when off, control playback from Home Recently Played or notifications',
   隐藏播放栏: 'Hide player bar',
+  选择左侧房间开始浏览: 'Select a room on the left to browse',
+  选择左侧会话查看私信: 'Select a conversation on the left to chat',
+  悬停模式: 'Tabletop Mode',
+  实时互动: 'Live Chat',
+  屏蔽弹幕: 'Hide comments',
+  保持原比例: 'Original aspect',
+  撑满画面: 'Fill screen',
+  仅看成员: 'Members only',
 };

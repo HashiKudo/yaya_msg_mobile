@@ -26,7 +26,14 @@ export type RootStackParamList = {
   DisclaimerScreen: undefined;
   DatabaseScreen: undefined;
   MeleeRankScreen: undefined;
-  RoomAlbumScreen: undefined;
+  RoomAlbumScreen:
+    | {
+        member?: Member;
+        memberId?: string;
+        initialMode?: 'big' | 'small';
+        lockMember?: boolean;
+      }
+    | undefined;
   MemberDynamicScreen: undefined;
   InvoiceScreen: undefined;
 };

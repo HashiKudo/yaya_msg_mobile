@@ -4,6 +4,7 @@ import {
   Animated,
   Easing,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -12,7 +13,8 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useMusicPlayerStore } from '../store/musicPlayerStore';
 import { usePalette, makeShadows } from '../theme';
-import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from './DockPortal';
 import { typography } from '../theme/typography';
 import { normalizeImageHost } from '../utils/imageThumb';
 import { MusicEngine } from '../services/musicPlayer';
@@ -21,6 +23,7 @@ import { ScalePressable } from './Motion';
 import { useI18n } from '../i18n';
 import { formatTrackSubtitle } from '../utils/format';
 import { GlassSurface } from '../components/GlassSurface';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 
 const MiniProgressLine = React.memo(function MiniProgressLine({
   tintColor,
@@ -80,7 +83,10 @@ interface Props {
 export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffset }: Props) {
   const palette = usePalette();
   const shadows = makeShadows(palette.name === 'dark');
-  const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const { bottomBarInsets } = duo;
   const { t } = useI18n();
   const currentIndex = useMusicPlayerStore((s) => s.currentIndex);
   const queue = useMusicPlayerStore((s) => s.queue);
@@ -151,33 +157,24 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
   if (!track || playbackState === 'idle') return null;
 
   const computedBottom =
-    bottomOffset ?? Math.max(12, insets.bottom > 0 ? Math.min(insets.bottom, 28) + 6 : 12);
+    bottomOffset ??
+    Math.max(
+      12,
+      bottomBarInsets.bottom > 0 ? Math.min(bottomBarInsets.bottom, 28) + 6 : 12,
+    );
+  const sideLeft = Math.max(14, stageInsets.left + 12, bottomBarInsets.left + 12);
+  const sideRight = Math.max(14, stageInsets.right + 12, bottomBarInsets.right + 12);
 
-  return (
-    <GlassSurface
-      radius={22}
-      role="bar"
-      frostedOnly
-      tintColor={palette.name === 'dark' ? 'rgba(26,26,34,0.95)' : 'rgba(255,255,255,0.95)'}
-      style={[
-        styles.bar,
-        shadows.md,
-        {
-          backgroundColor: 'transparent',
-          borderColor: palette.name === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(18,22,36,0.09)',
-          bottom: computedBottom,
-          elevation: 10,
-        },
-      ]}
-      {...panResponder.panHandlers}
-    >
+  const isIOS = Platform.OS === 'ios';
+  const barInner = (
+    <>
       <Pressable onPress={onOpenFullScreen} style={styles.row}>
-        <View style={styles.cover}>
+        <View style={[styles.cover, isIOS && styles.iosCover]}>
           <CoverArt
             uri={coverUri || undefined}
             title={track.title || '♪'}
-            size={42}
-            borderRadius={11}
+            size={isIOS ? 40 : 42}
+            borderRadius={isIOS ? 10 : 11}
             thumbnail={120}
           />
         </View>
@@ -202,31 +199,37 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
           </Text>
         </View>
         <View style={styles.actions}>
-          <ScalePressable
-            onPress={handlePrev}
-            pressedScale={0.88}
-            hitSlop={6}
-            style={styles.smallCtrlBtn}
-            accessibilityRole="button"
-            accessibilityLabel={t('上一首')}
-          >
-            <Icon name="skip-previous" size={21} color={palette.label} />
-          </ScalePressable>
+          {!isIOS ? (
+            <ScalePressable
+              onPress={handlePrev}
+              pressedScale={0.88}
+              hitSlop={6}
+              style={styles.smallCtrlBtn}
+              accessibilityRole="button"
+              accessibilityLabel={t('上一首')}
+            >
+              <Icon name="skip-previous" size={21} color={palette.label} />
+            </ScalePressable>
+          ) : null}
           <ScalePressable
             onPress={handleToggle}
             pressedScale={0.9}
-            hitSlop={4}
-            style={[styles.playBtn, { backgroundColor: palette.tintSoft }]}
+            hitSlop={6}
+            style={
+              isIOS
+                ? styles.iosCtrlBtn
+                : [styles.playBtn, { backgroundColor: palette.tintSoft }]
+            }
             accessibilityRole="button"
             accessibilityLabel={isLoading ? t('取消') : showPause ? t('暂停') : t('播放')}
           >
             {isLoading ? (
-              <ActivityIndicator size="small" color={palette.tint} />
+              <ActivityIndicator size="small" color={isIOS ? palette.label : palette.tint} />
             ) : (
               <Icon
                 name={isError ? 'refresh' : showPause ? 'pause' : 'play'}
-                size={20}
-                color={isError ? palette.danger : palette.tint}
+                size={isIOS ? 24 : 20}
+                color={isError ? palette.danger : isIOS ? palette.label : palette.tint}
               />
             )}
           </ScalePressable>
@@ -234,11 +237,11 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
             onPress={handleNext}
             pressedScale={0.88}
             hitSlop={6}
-            style={styles.smallCtrlBtn}
+            style={isIOS ? styles.iosCtrlBtn : styles.smallCtrlBtn}
             accessibilityRole="button"
             accessibilityLabel={t('下一首')}
           >
-            <Icon name="skip-next" size={21} color={palette.label} />
+            <Icon name="skip-next" size={isIOS ? 24 : 21} color={palette.label} />
           </ScalePressable>
           <View style={[styles.closeDivider, { backgroundColor: palette.separator }]} />
           <ScalePressable
@@ -249,7 +252,11 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
             accessibilityRole="button"
             accessibilityLabel={t('隐藏播放栏')}
           >
-            <Icon name="close" size={17} color={palette.labelTertiary} />
+            <Icon
+              name="close"
+              size={17}
+              color={isIOS ? palette.labelSecondary : palette.labelTertiary}
+            />
           </ScalePressable>
         </View>
       </Pressable>
@@ -259,6 +266,53 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
         trackColor={palette.fill3}
         bufferColor={palette.name === 'dark' ? 'rgba(255,255,255,0.22)' : 'rgba(18,22,36,0.14)'}
       />
+    </>
+  );
+
+  if (isIOS) {
+    return (
+      <LiquidGlassView
+        variant="regular"
+        interactive
+        borderRadius={28}
+        style={[
+          styles.bar,
+          styles.iosBar,
+          shadows.md,
+          {
+            bottom: computedBottom,
+            left: sideLeft,
+            right: sideRight,
+          },
+        ]}
+        {...panResponder.panHandlers}
+      >
+        {barInner}
+      </LiquidGlassView>
+    );
+  }
+
+  return (
+    <GlassSurface
+      radius={22}
+      role="bar"
+      frostedOnly
+      tintColor={palette.name === 'dark' ? 'rgba(26,26,34,0.95)' : 'rgba(255,255,255,0.95)'}
+      style={[
+        styles.bar,
+        shadows.md,
+        {
+          backgroundColor: 'transparent',
+          borderColor: palette.name === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(18,22,36,0.09)',
+          bottom: computedBottom,
+          left: sideLeft,
+          right: sideRight,
+          elevation: 10,
+        },
+      ]}
+      {...panResponder.panHandlers}
+    >
+      {barInner}
     </GlassSurface>
   );
 });
@@ -276,11 +330,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     overflow: 'hidden',
   },
+  iosBar: {
+    borderRadius: 28,
+    borderWidth: 0,
+    paddingTop: 8,
+    paddingBottom: 9,
+    paddingHorizontal: 12,
+    overflow: 'visible',
+  },
   progressTrack: {
     position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 0,
+    left: 22,
+    right: 22,
+    bottom: 2,
     height: 2.5,
     borderRadius: 2,
     overflow: 'hidden',
@@ -301,8 +363,20 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     overflow: 'hidden',
   },
+  iosCover: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+  },
   info: { flex: 1, minWidth: 0 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  iosCtrlBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   playBtn: {
     width: 34,
     height: 34,

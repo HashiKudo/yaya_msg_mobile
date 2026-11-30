@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { AppState, BackHandler } from 'react-native';
-import * as ScreenOrientation from 'expo-screen-orientation';
+import { lockLandscapeOrientation, resetDefaultOrientation } from '../../utils/orientation';
 import { usePlayerStore } from '../store/playerStore';
 import { setLiveImmersiveMode } from '../../native/LivePlayer';
 import { setPipPlaying } from '../../utils/pip';
@@ -18,14 +18,14 @@ export function FullscreenManager() {
   useEffect(() => {
     if (fullscreen) {
       setLiveImmersiveMode(true);
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+      lockLandscapeOrientation();
     } else {
       setLiveImmersiveMode(false);
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      resetDefaultOrientation();
     }
     return () => {
       setLiveImmersiveMode(false);
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      resetDefaultOrientation();
     };
   }, [fullscreen]);
 
@@ -36,7 +36,7 @@ export function FullscreenManager() {
       if (!s.source) return;
       if (s.fullscreen) {
         setLiveImmersiveMode(true);
-        ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+        lockLandscapeOrientation();
       }
     });
     return () => sub.remove();

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PlayerSource, PlayerMeta, DanmakuSource } from '../types';
@@ -59,6 +60,8 @@ interface PlayerState {
   danmakuOn: boolean;
   hideEnter: boolean;
   hideEffects: boolean;
+  tabletopFill: boolean;
+  tabletopMoreNonce: number;
 
   open: (source: PlayerSource, meta?: PlayerMeta, danmaku?: DanmakuSource) => void;
   close: () => void;
@@ -88,6 +91,8 @@ interface PlayerState {
   toggleDanmaku: () => void;
   toggleEnter: () => void;
   toggleEffects: () => void;
+  toggleTabletopFill: () => void;
+  openTabletopMore: () => void;
 
   nextCandidate: () => boolean;
 
@@ -96,6 +101,7 @@ interface PlayerState {
 }
 
 export function kernelForSource(source: PlayerSource): 'exo' | 'native' {
+  if (Platform.OS === 'ios') return 'native';
   const u = String((source && source.url) || '').toLowerCase();
   if (source?.needsNativeExo) return 'exo';
   if (isRtmpUrl(u)) return 'exo';
@@ -137,6 +143,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   danmakuOn: true,
   hideEnter: false,
   hideEffects: false,
+  tabletopFill: false,
+  tabletopMoreNonce: 0,
 
   open: (source, meta = { title: '' }, danmaku = { type: 'none' }) => {
     try {
@@ -251,6 +259,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       persistPrefs(s.hideEnter, hideEffects);
       return { hideEffects };
     }),
+  toggleTabletopFill: () => set((s) => ({ tabletopFill: !s.tabletopFill })),
+  openTabletopMore: () => set((s) => ({ tabletopMoreNonce: s.tabletopMoreNonce + 1 })),
   nextCandidate: () => {
     let switched = false;
     set((s) => {

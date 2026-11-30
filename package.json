@@ -16,17 +16,23 @@
   "main": "index.ts",
   "expo": {
     "autolinking": {
-      "exclude": [
-        "react-native-safe-area-context"
-      ]
+      "android": {
+        "exclude": [
+          "react-native-safe-area-context"
+        ]
+      }
     }
   },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "build:android": "node scripts/build-apk.js --no-copy",
     "build:android:copy": "node scripts/build-apk.js",
+    "build:ios:ipa": "node scripts/build-ipa.js --update-source",
+    "build:ios:ipa:signed": "node scripts/build-ipa.js --signed --update-source",
+    "gen:altsource": "node scripts/gen-altsource.js",
     "gen:wasm": "node scripts/gen-wasm-base64.mjs",
     "verify:version": "node scripts/verify-version.js",
     "test:core": "node scripts/melee-parse.test.mjs && node scripts/network-request.test.mjs && node scripts/nim-credentials.test.mjs && node scripts/runtime-log.test.mjs && node scripts/downloads.test.mjs && node scripts/official-members.test.mjs && node scripts/member-data-update.test.mjs && node scripts/pocket-replay-comments.test.mjs && node scripts/pocket-live-transition.test.mjs && node scripts/dock-visibility.test.mjs && node scripts/mini-player-position.test.mjs && node scripts/image-url.test.mjs && node scripts/invoice.test.mjs && node scripts/private-unread.test.mjs && node scripts/flip-answer-status.test.mjs && node scripts/flip-deadline.test.mjs && node scripts/live-online-count.test.mjs && node scripts/room-flip-user.test.mjs && node scripts/room-map-refresh.test.mjs && node scripts/room-bg-cache.test.mjs && node scripts/room-live-policy.test.mjs && node scripts/onmic-audio-chain.test.mjs && node scripts/private-message-media.test.mjs && node scripts/pocket-registration.test.mjs && node scripts/pocket-token.test.mjs && node scripts/room-reply-payload.test.mjs && node scripts/lyrics-parse.test.mjs && node scripts/music-queue-ops.test.mjs && node scripts/home-lives.test.mjs && node scripts/voice-event.test.mjs && node scripts/voice-bar.test.mjs && node scripts/update-check.test.mjs && node --no-warnings scripts/html-text.test.mjs",

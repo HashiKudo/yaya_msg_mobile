@@ -13,8 +13,10 @@ import {
   AppState,
   Appearance,
   DeviceEventEmitter,
-  ToastAndroid,
+  Platform,
 } from 'react-native';
+import { showPlatformToast } from './src/utils/platformToast';
+import { unlockOrientation } from './src/utils/orientation';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import AppNavigator from './src/navigation';
@@ -104,11 +106,14 @@ import { isApkUpdaterAvailable } from './src/native/ApkUpdater';
 import { translate } from './src/i18n';
 import { useSafeAreaInsets } from './src/hooks/useSafeAreaInsets';
 
-import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { SafeAreaInsetsContext, SafeAreaProvider } from 'react-native-safe-area-context';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 function SafeAreaBridge({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  if (Platform.OS === 'ios') {
+    return <SafeAreaProvider>{children}</SafeAreaProvider>;
+  }
   return (
     <SafeAreaInsetsContext.Provider
       value={{ top: insets.top, right: 0, bottom: insets.bottom, left: 0 }}
@@ -566,7 +571,7 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
         if (st.playbackState === 'playing') {
           MusicEngine.togglePause();
         }
-        ToastAndroid.show(translate('定时关闭已触发，已暂停播放'), ToastAndroid.SHORT);
+        showPlatformToast(translate('定时关闭已触发，已暂停播放'), 'short');
       }
     };
     const id = setInterval(check, 1000);
@@ -682,7 +687,7 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
               st.clearSleepTimer();
               exoControl('pause');
               st.setPlaybackState('paused');
-              ToastAndroid.show(translate('本首已播完，已暂停播放'), ToastAndroid.SHORT);
+              showPlatformToast(translate('本首已播完，已暂停播放'), 'short');
               return;
             }
             const urlN = String(p?.url || '');
@@ -732,7 +737,7 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
             if (st.sleepAfterTrack) {
               st.clearSleepTimer();
               st.setPlaybackState('paused');
-              ToastAndroid.show(translate('本首已播完，已暂停播放'), ToastAndroid.SHORT);
+              showPlatformToast(translate('本首已播完，已暂停播放'), 'short');
               return;
             }
             if (st.queue.length && st.playbackState === 'playing' && st.playMode !== 'single') {
@@ -804,7 +809,7 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
               const nextConsec = rec.consecutiveErrors + 1;
               trackRetryRef.current = { key: '', count: 0, consecutiveErrors: nextConsec };
               if (nextConsec < 3 && st.queue.length > 1 && st.playMode !== 'single') {
-                ToastAndroid.show(translate('当前歌曲加载失败，已自动跳过'), ToastAndroid.SHORT);
+                showPlatformToast(translate('当前歌曲加载失败，已自动跳过'), 'short');
                 void MusicEngine.next().catch(() => {});
               } else {
                 trackRetryRef.current.consecutiveErrors = 0;
@@ -1377,6 +1382,12 @@ export default function App() {
   }, [ready, splashDismissed, announceModal, pendingDailyPrompt, latestVersion]);
 
   useEffect(() => {
+    if (Platform.OS === 'ios') {
+      unlockOrientation();
+    }
+  }, []);
+
+  useEffect(() => {
     if (!ready) return;
     startSignatureHealthCheck();
 
@@ -1384,11 +1395,10 @@ export default function App() {
   }, [ready]);
 
   const content = (
-    <KeyboardProvider>
-      <View style={{ flex: 1, backgroundColor: palette.background }}>
-        <SafeAreaBridge>
+    <SafeAreaBridge>
+      <KeyboardProvider>
+        <View style={{ flex: 1, backgroundColor: palette.background }}>
           <AppNavigator />
-        </SafeAreaBridge>
 
         <Modal
           visible={!!announceModal}
@@ -1484,8 +1494,9 @@ export default function App() {
           notes={releaseNotes}
           onClose={() => setDailyUpdateVisible(false)}
         />
-      </View>
-    </KeyboardProvider>
+        </View>
+      </KeyboardProvider>
+    </SafeAreaBridge>
   );
 
   return (

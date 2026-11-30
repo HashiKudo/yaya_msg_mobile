@@ -18,6 +18,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDuoLayout } from '../hooks/useDuoLayout';
 import AppToast from './AppToast';
 import { NetworkImage } from './NetworkImage';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -511,6 +512,7 @@ function ZoomImageModal({
 }) {
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
+  const { topBarInsets } = useDuoLayout();
   const { width: winW } = useWindowDimensions();
   const shadeOpacity = useRef(new Animated.Value(1)).current;
   const chromeOpacity = useRef(new Animated.Value(1)).current;
@@ -835,7 +837,15 @@ function ZoomImageModal({
           </Animated.View>
 
           <Animated.View
-            style={[styles.topBar, { top: insets.top + 10, opacity: chromeOpacity }]}
+            style={[
+              styles.topBar,
+              {
+                top: topBarInsets.top + 10,
+                paddingLeft: Math.max(16, topBarInsets.left + 8),
+                paddingRight: Math.max(16, topBarInsets.right + 8),
+                opacity: chromeOpacity,
+              },
+            ]}
             pointerEvents={chromeVisible ? 'box-none' : 'none'}
           >
             <TouchableOpacity

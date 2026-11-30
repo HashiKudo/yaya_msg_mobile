@@ -35,6 +35,10 @@ import { usePalette, makeShadows, fontFamily } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { GlassSurface } from '../components/GlassSurface';
 import { isRtmpUrl } from '../player/resolve/streamResolver';
+import {
+  NativeLiveAudioHost,
+  isNativeLiveAudioSupportedUrl,
+} from '../native/NativeLiveAudio';
 
 export default function RoomRadioScreen() {
   const palette = usePalette();
@@ -49,6 +53,7 @@ export default function RoomRadioScreen() {
   const [loadError, setLoadError] = useState('');
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [playNonce, setPlayNonce] = useState(0);
   const [roomMode, setRoomMode] = useState<'big' | 'small'>(route.params?.initialMode || 'big');
 
   const [audioOnly, setAudioOnly] = useState(true);
@@ -116,15 +121,21 @@ export default function RoomRadioScreen() {
       .catch(() => {});
   };
 
-  const applyStreamUrl = (url: string, member: Member, mode: 'big' | 'small') => {
+  const applyStreamUrl = (
+    url: string,
+    member: Member,
+    mode: 'big' | 'small',
+    preserveRetryFlag = false,
+  ) => {
     if (__DEV__) logWarn(`[radio] ${member.ownerName} ${mode} (rtmp=${isRtmpUrl(url)})`);
     handedOffToCapsuleRef.current = false;
     ownsForegroundRef.current = true;
-    autoRetryUsedRef.current = false;
+    if (!preserveRetryFlag) autoRetryUsedRef.current = false;
     claimAudioFocus('radio');
     setRadioForegroundActive(true);
     setRadioUrl(url);
     radioUrlRef.current = url;
+    setPlayNonce((n) => n + 1);
     setStatus(t('已连接，正在缓冲...'));
     setPlaying(true);
     syncNotification(member, mode, true);
@@ -268,7 +279,7 @@ export default function RoomRadioScreen() {
       void fetchMemberRadioStream(m, roomModeRef.current)
         .then((res) => {
           if (res.url && selectedMemberRef.current?.id === m.id) {
-            applyStreamUrl(res.url, m, res.mode);
+            applyStreamUrl(res.url, m, res.mode, true);
             return;
           }
           setStatus(t('播放失败：{error}', { error: rawMessage.slice(0, 120) }));
@@ -387,6 +398,7 @@ export default function RoomRadioScreen() {
     (isRtmpUrl(lowerRadioUrl) || lowerRadioUrl.includes('.flv')) &&
     Platform.OS === 'android' &&
     !!LiveExoView;
+  const useNativeIosLiveAudio = isNativeLiveAudioSupportedUrl(radioUrl);
 
   return (
     <View style={styles.container}>
@@ -635,6 +647,24 @@ export default function RoomRadioScreen() {
                       onError={(e: any) =>
                         handlePlaybackError(String(e?.nativeEvent?.message || 'playback error'))
                       }
+                    />
+                  ) : useNativeIosLiveAudio ? (
+                    <NativeLiveAudioHost
+                      url={radioUrl}
+                      retryNonce={playNonce}
+                      paused={!playing}
+                      muted={muted}
+                      onBuffering={(buffering) => {
+                        if (buffering) setStatus(t('已连接，正在缓冲...'));
+                      }}
+                      onPlaying={() => setStatus(t('正在播放'))}
+                      onError={(msg) => handlePlaybackError(msg)}
+                      onEnded={() => {
+                        setStatus(t('上麦已结束'));
+                        setPlaying(false);
+                        setRadioForegroundActive(false);
+                        releaseAudioFocus('radio');
+                      }}
                     />
                   ) : (
                     <Video

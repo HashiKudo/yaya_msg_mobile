@@ -34,6 +34,8 @@ import { errorMessage, normalizeUrl, parseMaybeJson, pickText, unwrapList } from
 import { formatTimestamp } from '../utils/format';
 import { usePalette, fontFamily } from '../theme';
 import { GlassSurface } from '../components/GlassSurface';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 
 interface OpenLiveItem {
   key: string;
@@ -180,6 +182,9 @@ export default function OpenLiveScreen() {
   const navigation = useNavigation();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const { t } = useI18n();
   const showToast = useUiStore((state) => state.showToast);
   const token = useSettingsStore((state) => state.settings.p48Token);
@@ -351,7 +356,12 @@ export default function OpenLiveScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        { paddingLeft: duoStageInsets.left, paddingRight: duoStageInsets.right },
+      ]}
+    >
       <ScreenHeader
         title={t('公演记录')}
         right={

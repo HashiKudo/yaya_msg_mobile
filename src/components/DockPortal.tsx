@@ -1,5 +1,22 @@
-import React, { Fragment, useSyncExternalStore } from 'react';
+import React, { createContext, Fragment, useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppTabBar, type TabBarItem } from './AppTabBar';
+import { DuoVerticalBar } from './DuoVerticalBar';
+import { useDuoLayout } from '../hooks/useDuoLayout';
+import {
+  configureNativeTabBar,
+  hideNativeTabBar,
+  isNativeTabBarAvailable,
+  subscribeNativeTabBarSelect,
+} from '../native/NativeTabBar';
+import { useMusicPlayerStore } from '../store/musicPlayerStore';
+import { usePalette } from '../theme';
+
+export interface VerticalBarActionMetrics {
+  size: number;
+  iconSize?: number;
+}
+
+export const VerticalBarActionContext = createContext<VerticalBarActionMetrics | null>(null);
 
 export interface BottomDockState {
   items: TabBarItem[];
@@ -12,6 +29,22 @@ let bottomDockState: BottomDockState | null = null;
 const bottomListeners = new Set<() => void>();
 
 export function setBottomDockState(next: BottomDockState | null) {
+  if (
+    bottomDockState &&
+    next &&
+    bottomDockState.activeKey === next.activeKey &&
+    bottomDockState.hidden === next.hidden &&
+    bottomDockState.onSelect === next.onSelect &&
+    bottomDockState.items.length === next.items.length &&
+    bottomDockState.items.every(
+      (it, i) =>
+        it.key === next.items[i].key &&
+        it.label === next.items[i].label &&
+        it.badgeDot === next.items[i].badgeDot,
+    )
+  ) {
+    return;
+  }
   bottomDockState = next;
   for (const listener of bottomListeners) listener();
 }
@@ -35,22 +68,6 @@ export function useBottomDockVisible(): boolean {
   );
   return Boolean(state && !state.hidden);
 }
-
-export const BottomDockHost = React.memo(function BottomDockHost() {
-  const state = useSyncExternalStore(
-    subscribeBottomDock,
-    getBottomDockSnapshot,
-    getBottomDockSnapshot,
-  );
-  return state ? (
-    <AppTabBar
-      items={state.items}
-      activeKey={state.activeKey}
-      onSelect={state.onSelect}
-      hidden={state.hidden}
-    />
-  ) : null;
-});
 
 interface TopDockEntry {
   id: string;
@@ -85,6 +102,199 @@ function subscribeTopDock(listener: () => void) {
 function getTopDockSnapshot() {
   return topDockSnapshot;
 }
+
+const verticalToolbarMap = new Map<string, React.ReactNode>();
+let verticalToolbarSnapshot: TopDockEntry[] = [];
+const verticalToolbarListeners = new Set<() => void>();
+
+function emitVerticalToolbar() {
+  verticalToolbarSnapshot = Array.from(verticalToolbarMap, ([id, node]) => ({ id, node }));
+  for (const listener of verticalToolbarListeners) listener();
+}
+
+export function setVerticalToolbarEntry(id: string, node: React.ReactNode) {
+  verticalToolbarMap.set(id, node);
+  emitVerticalToolbar();
+}
+
+export function removeVerticalToolbarEntry(id: string) {
+  if (verticalToolbarMap.delete(id)) emitVerticalToolbar();
+}
+
+function subscribeVerticalToolbar(listener: () => void) {
+  verticalToolbarListeners.add(listener);
+  return () => {
+    verticalToolbarListeners.delete(listener);
+  };
+}
+
+function getVerticalToolbarSnapshot() {
+  return verticalToolbarSnapshot;
+}
+
+export interface VerticalBackAction {
+  icon?: string;
+  iconColor?: string;
+  onPress: () => void;
+  accessibilityLabel: string;
+}
+
+interface VerticalBackEntry {
+  id: string;
+  action: VerticalBackAction;
+}
+
+const verticalBackMap = new Map<string, VerticalBackAction>();
+let verticalBackSnapshot: VerticalBackEntry[] = [];
+const verticalBackListeners = new Set<() => void>();
+
+function emitVerticalBack() {
+  verticalBackSnapshot = Array.from(verticalBackMap, ([id, action]) => ({ id, action }));
+  for (const listener of verticalBackListeners) listener();
+}
+
+export function setVerticalBackEntry(id: string, action: VerticalBackAction) {
+  verticalBackMap.set(id, action);
+  emitVerticalBack();
+}
+
+export function removeVerticalBackEntry(id: string) {
+  if (verticalBackMap.delete(id)) emitVerticalBack();
+}
+
+function subscribeVerticalBack(listener: () => void) {
+  verticalBackListeners.add(listener);
+  return () => {
+    verticalBackListeners.delete(listener);
+  };
+}
+
+function getVerticalBackSnapshot() {
+  return verticalBackSnapshot;
+}
+
+const verticalModeMap = new Map<string, React.ReactNode>();
+let verticalModeSnapshot: TopDockEntry[] = [];
+const verticalModeListeners = new Set<() => void>();
+
+function emitVerticalMode() {
+  verticalModeSnapshot = Array.from(verticalModeMap, ([id, node]) => ({ id, node }));
+  for (const listener of verticalModeListeners) listener();
+}
+
+export function setVerticalModeEntry(id: string, node: React.ReactNode) {
+  verticalModeMap.set(id, node);
+  emitVerticalMode();
+}
+
+export function removeVerticalModeEntry(id: string) {
+  if (verticalModeMap.delete(id)) emitVerticalMode();
+}
+
+function subscribeVerticalMode(listener: () => void) {
+  verticalModeListeners.add(listener);
+  return () => {
+    verticalModeListeners.delete(listener);
+  };
+}
+
+function getVerticalModeSnapshot() {
+  return verticalModeSnapshot;
+}
+
+export const BottomDockHost = React.memo(function BottomDockHost() {
+  const duo = useDuoLayout();
+  const palette = usePalette();
+  const musicFullScreenOpen = useMusicPlayerStore((s) => s.fullScreenOpen);
+  const useNativeTabBar = isNativeTabBarAvailable();
+  const state = useSyncExternalStore(
+    subscribeBottomDock,
+    getBottomDockSnapshot,
+    getBottomDockSnapshot,
+  );
+  const toolbarEntries = useSyncExternalStore(
+    subscribeVerticalToolbar,
+    getVerticalToolbarSnapshot,
+    getVerticalToolbarSnapshot,
+  );
+  const backEntries = useSyncExternalStore(
+    subscribeVerticalBack,
+    getVerticalBackSnapshot,
+    getVerticalBackSnapshot,
+  );
+  const modeEntries = useSyncExternalStore(
+    subscribeVerticalMode,
+    getVerticalModeSnapshot,
+    getVerticalModeSnapshot,
+  );
+
+  const onSelectRef = useRef(state?.onSelect);
+  onSelectRef.current = state?.onSelect;
+
+  useEffect(() => {
+    if (!useNativeTabBar) return;
+    return subscribeNativeTabBarSelect((key) => {
+      onSelectRef.current?.(key);
+    });
+  }, [useNativeTabBar]);
+
+  const lastNativeSigRef = useRef('');
+  useEffect(() => {
+    if (!useNativeTabBar) return;
+    if (!state || state.items.length === 0) {
+      if (lastNativeSigRef.current !== 'HIDDEN') {
+        lastNativeSigRef.current = 'HIDDEN';
+        hideNativeTabBar();
+      }
+      return;
+    }
+    const hiddenNow = state.hidden || musicFullScreenOpen;
+    const themeNow = palette.name === 'dark' ? 'dark' : 'light';
+    const sig = `${state.activeKey}|${hiddenNow ? 1 : 0}|${palette.tint}|${themeNow}|${state.items
+      .map((it) => `${it.key}:${it.label}:${it.badgeDot ? 1 : 0}`)
+      .join(',')}`;
+    if (lastNativeSigRef.current === sig) return;
+    lastNativeSigRef.current = sig;
+    configureNativeTabBar({
+      items: state.items.map((it) => ({
+        key: it.key,
+        label: it.label,
+        badgeDot: it.badgeDot,
+      })),
+      activeKey: state.activeKey,
+      hidden: hiddenNow,
+      tintColor: palette.tint,
+      theme: themeNow,
+    });
+  }, [useNativeTabBar, state, musicFullScreenOpen, palette.tint, palette.name]);
+
+  if (duo.railPlacement !== 'bottom') {
+    const activeBack = backEntries.length > 0 ? backEntries[backEntries.length - 1].action : null;
+    const activeMode = modeEntries.length > 0 ? modeEntries[modeEntries.length - 1].node : null;
+    return (
+      <DuoVerticalBar
+        dockState={state}
+        toolbarEntries={toolbarEntries}
+        backAction={activeBack}
+        modeAction={activeMode}
+        hideTabsForNative={useNativeTabBar}
+      />
+    );
+  }
+
+  if (useNativeTabBar) {
+    return null;
+  }
+
+  return state ? (
+    <AppTabBar
+      items={state.items}
+      activeKey={state.activeKey}
+      onSelect={state.onSelect}
+      hidden={state.hidden}
+    />
+  ) : null;
+});
 
 export const TopDockHost = React.memo(function TopDockHost() {
   const entries = useSyncExternalStore(subscribeTopDock, getTopDockSnapshot, getTopDockSnapshot);

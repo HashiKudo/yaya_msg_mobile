@@ -1,14 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   FlatList,
   GestureResponderEvent,
+  Keyboard,
+  type LayoutChangeEvent,
   Linking,
   Modal,
   NativeModules,
   PanResponder,
   Platform,
+  PlatformColor,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +21,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NetworkImage } from '../../components/NetworkImage';
 import { AVATAR_THUMB_WIDTH } from '../../utils/imageThumb';
@@ -28,6 +32,16 @@ import { useI18n } from '../../i18n';
 import { usePalette, fontFamily } from '../../theme';
 import { formatPlayTime } from './FullscreenManager';
 import { useSafeAreaInsets } from '../../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../../hooks/useDuoLayout';
+import {
+  removeVerticalBackEntry,
+  removeVerticalToolbarEntry,
+  setVerticalBackEntry,
+  setVerticalToolbarEntry,
+  useBottomDockVisible,
+} from '../../components/DockPortal';
+import { FloatingHeaderAction } from '../../components/FloatingTabHeader';
+import { NativeSheetDetent } from '../../native/NativeSheetDetent';
 import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import { enqueueDownload } from '../../services/downloads';
 import { useUiStore } from '../../store';
@@ -56,6 +70,13 @@ interface Props {
   onRetry?: () => void;
 
   barrageInput?: React.ReactNode;
+
+  /**
+   * When true (iPhone Duo half-folded Tabletop Pose), keeps video + core playback chrome
+   * cleanly in the upper half above the hinge crease and moves live comments + barrage input
+   * into the dedicated lower-half TabletopDeck.
+   */
+  tabletopMode?: boolean;
 }
 
 const CONTROLS_HIDE_MS = 3500;
@@ -126,13 +147,16 @@ function CommentAvatar({ uri, userId }: { uri?: string; userId?: string | number
   );
 }
 
-function PocketCommentFeed({
+export function PocketCommentFeed({
   comments,
   onCommentPress,
   hideEnter,
   fontSize,
   opacity,
   bottom,
+  inlineDeck = false,
+  leftInset = 12,
+  rightInset = 12,
 }: {
   comments: PocketComment[];
   onCommentPress?: (comment: PocketComment) => void;
@@ -140,6 +164,9 @@ function PocketCommentFeed({
   fontSize: number;
   opacity: number;
   bottom: number;
+  inlineDeck?: boolean;
+  leftInset?: number;
+  rightInset?: number;
 }) {
   const visible = useMemo(
     () => comments.filter((item) => !hideEnter || item.kind !== 'enter'),
@@ -261,13 +288,20 @@ function PocketCommentFeed({
     </TouchableOpacity>
   );
   return (
-    <View style={[styles.pocketComments, { opacity, bottom }]} pointerEvents="box-none">
+    <View
+      style={
+        inlineDeck
+          ? [styles.pocketCommentsDeck, { opacity }]
+          : [styles.pocketComments, { opacity, bottom, left: leftInset, right: rightInset }]
+      }
+      pointerEvents="box-none"
+    >
       <FlatList
         ref={listRef}
         data={visible}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => renderComment(item)}
-        style={styles.pocketHistoryList}
+        style={inlineDeck ? styles.pocketHistoryListDeck : styles.pocketHistoryList}
         contentContainerStyle={[
           styles.pocketHistoryContent,
           { flexGrow: 1, justifyContent: 'flex-end' },
@@ -284,7 +318,7 @@ function PocketCommentFeed({
       />
       {!atBottom && userScrolledUp ? (
         <TouchableOpacity
-          style={styles.pocketScrollBottom}
+          style={Platform.OS === 'ios' ? styles.pocketScrollBottomIos : styles.pocketScrollBottom}
           onPress={() => {
             draggingRef.current = false;
             atBottomRef.current = true;
@@ -295,7 +329,19 @@ function PocketCommentFeed({
           activeOpacity={0.85}
           accessibilityLabel="回到底部"
         >
-          <MaterialCommunityIcons name="chevron-down" size={20} color="#FFFFFF" />
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={17}
+              tintColor="rgba(16,17,22,0.42)"
+              style={[styles.pocketScrollBottomInner, styles.pocketGlassHost]}
+            >
+              <MaterialCommunityIcons name="chevron-down" size={20} color="#FFFFFF" />
+            </LiquidGlassView>
+          ) : (
+            <MaterialCommunityIcons name="chevron-down" size={20} color="#FFFFFF" />
+          )}
         </TouchableOpacity>
       ) : null}
     </View>
@@ -310,6 +356,7 @@ export function PlayerChrome({
   inline = false,
   onRetry,
   barrageInput,
+  tabletopMode = false,
 }: Props) {
   const { t } = useI18n();
   const palette = usePalette();
@@ -328,12 +375,32 @@ export function PlayerChrome({
   const danmakuOpacity = useDanmakuSettings((s) => s.opacity);
   const danmakuFontSize = useDanmakuSettings((s) => s.fontSize);
   const hideEnter = usePlayerStore((s) => s.hideEnter);
+  const duo = useDuoLayout();
+  const duoTopBar = duo.topBarInsets;
+  const dockVisible = useBottomDockVisible();
+  const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
+  const portalId = useId();
+  const tabletopMoreNonce = usePlayerStore((s) => s.tabletopMoreNonce);
   const hideEffects = usePlayerStore((s) => s.hideEffects);
   const rate = usePlayerStore((s) => s.rate);
   const rotateDeg = usePlayerStore((s) => s.rotateDeg);
   const mirrorMode = usePlayerStore((s) => s.mirrorMode);
   const [moreVisible, setMoreVisible] = useState(false);
   const [rateSheetVisible, setRateSheetVisible] = useState(false);
+  const [moreSheetHeight, setMoreSheetHeight] = useState(360);
+  const [rateSheetHeight, setRateSheetHeight] = useState(250);
+  const handleMoreSheetLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (h >= 180) {
+      setMoreSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(540, h) : prev));
+    }
+  }, []);
+  const handleRateSheetLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = Math.ceil(e.nativeEvent.layout.height);
+    if (h >= 180) {
+      setRateSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(420, h) : prev));
+    }
+  }, []);
   const [rankAvatars, setRankAvatars] = useState<string[]>([]);
   const [rankRefreshNonce, setRankRefreshNonce] = useState(0);
   const pocketRef = useRef(pocket);
@@ -425,8 +492,14 @@ export function PlayerChrome({
 
   const insets = useSafeAreaInsets();
 
-  const kbHeight = useKeyboardHeight(Platform.OS === 'android');
+  const kbHeight = useKeyboardHeight(true);
   const kbLift = kbHeight > 0 ? kbHeight + 6 : 0;
+
+  useEffect(() => {
+    if (tabletopMode && tabletopMoreNonce > 0) {
+      setMoreVisible(true);
+    }
+  }, [tabletopMode, tabletopMoreNonce]);
 
   const kbVisibleRef = useRef(false);
 
@@ -520,7 +593,6 @@ export function PlayerChrome({
   showControlsRef.current = showControls;
 
   useEffect(() => {
-    if (Platform.OS !== 'android') return;
     if (kbHeight > 0) {
       kbVisibleRef.current = true;
       if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -544,6 +616,18 @@ export function PlayerChrome({
 
   const onVideoTap = useCallback(
     (side: 'l' | 'r') => {
+      const stNow = usePlayerStore.getState();
+      // When controls are hidden, wake them immediately on first tap (zero 320ms delay,
+      // never swallowed by a double-tap seek).
+      if (!stNow.controlsVisible) {
+        tapRef.current = null;
+        if (tapTimer.current) {
+          clearTimeout(tapTimer.current);
+          tapTimer.current = null;
+        }
+        showControls();
+        return;
+      }
       const now = Date.now();
       const prev = tapRef.current;
       if (prev && now - prev.t < 320 && prev.side === side) {
@@ -563,6 +647,7 @@ export function PlayerChrome({
           setSeekFlash(delta);
           if (seekFlashTimer.current) clearTimeout(seekFlashTimer.current);
           seekFlashTimer.current = setTimeout(() => setSeekFlash(null), 900);
+          showControls();
         }
         return;
       }
@@ -571,9 +656,22 @@ export function PlayerChrome({
       tapTimer.current = setTimeout(() => {
         if (tapRef.current && tapRef.current.t === now) {
           tapRef.current = null;
-          showControls();
+          const cur = usePlayerStore.getState();
+          if (
+            cur.controlsVisible &&
+            cur.state === 'playing' &&
+            !(pocketRef.current && cur.source?.kind === 'live')
+          ) {
+            if (hideTimer.current) {
+              clearTimeout(hideTimer.current);
+              hideTimer.current = null;
+            }
+            cur.toggleControls(false);
+          } else {
+            showControls();
+          }
         }
-      }, 320);
+      }, 280);
     },
     [showControls],
   );
@@ -632,13 +730,117 @@ export function PlayerChrome({
     [replayItems, replayCount],
   );
 
-  if (!source) return null;
-
   const playing = state === 'playing';
-
   const _u = String((source && source.url) || '').toLowerCase();
   const isLive =
-    source.kind === 'live' || (source.kind !== 'vod' && (isRtmpUrl(_u) || _u.includes('.flv')));
+    !!source &&
+    (source.kind === 'live' || (source.kind !== 'vod' && (isRtmpUrl(_u) || _u.includes('.flv'))));
+
+  const togglePlay = useCallback(() => {
+    const s = usePlayerStore.getState();
+    if (s.state === 'playing') s.setState('paused');
+    else if (s.state === 'paused' || s.state === 'error') s.setState('playing');
+    showControls();
+  }, [showControls]);
+
+  const handleClose = useCallback(() => {
+    Keyboard.dismiss();
+    if (inline && fullscreen) usePlayerStore.getState().setFullscreen(false);
+    else {
+      if (fullscreen) usePlayerStore.getState().setFullscreen(false);
+      if (onClose) onClose();
+      else usePlayerStore.getState().close();
+    }
+  }, [inline, fullscreen, onClose]);
+
+  const useVerticalPlayerBar =
+    Platform.OS === 'ios' &&
+    !!source &&
+    duo.railPlacement !== 'bottom' &&
+    !inline &&
+    !tabletopMode &&
+    !cleanScreen;
+  const giftAction = extraActions.find((action) => action.key === 'gift');
+  const closeLabel = t('关闭');
+  const moreLabel = t('更多');
+  const giftLabel = t('礼物');
+  const cleanLabel = t('清屏播放');
+  // iOS 26/27 Liquid Glass automatically adapts UIColor.label between dark & light ink based on
+  // real-time video luminance behind the glass — matching the system status bar.
+  const adaptiveFg = (
+    Platform.OS === 'ios' ? PlatformColor('label') : '#FFFFFF'
+  ) as unknown as string;
+  const adaptiveTrackFg = (
+    Platform.OS === 'ios' ? PlatformColor('tertiaryLabel') : 'rgba(255,255,255,0.28)'
+  ) as unknown as string;
+
+  useLayoutEffect(() => {
+    if (!useVerticalPlayerBar) {
+      removeVerticalBackEntry(portalId);
+      removeVerticalToolbarEntry(portalId);
+      return;
+    }
+    setVerticalBackEntry(portalId, {
+      icon: 'close',
+      iconColor: adaptiveFg,
+      onPress: handleClose,
+      accessibilityLabel: closeLabel,
+    });
+    setVerticalToolbarEntry(
+      portalId,
+      <>
+        {isLive && giftAction ? (
+          <FloatingHeaderAction
+            icon="gift-outline"
+            iconColor={adaptiveFg}
+            accessibilityLabel={giftLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              giftAction.onPress();
+            }}
+          />
+        ) : null}
+        <FloatingHeaderAction
+          icon="dots-horizontal"
+          iconColor={adaptiveFg}
+          accessibilityLabel={moreLabel}
+          onPress={() => {
+            Keyboard.dismiss();
+            setMoreVisible(true);
+          }}
+        />
+        {pocket && !isLive ? (
+          <FloatingHeaderAction
+            icon="eye-off-outline"
+            iconColor={adaptiveFg}
+            accessibilityLabel={cleanLabel}
+            onPress={() => {
+              clearGiftEffectQueue();
+              usePlayerStore.getState().setCleanScreen(true);
+            }}
+          />
+        ) : null}
+      </>,
+    );
+    return () => {
+      removeVerticalBackEntry(portalId);
+      removeVerticalToolbarEntry(portalId);
+    };
+  }, [
+    useVerticalPlayerBar,
+    portalId,
+    handleClose,
+    closeLabel,
+    adaptiveFg,
+    isLive,
+    giftAction,
+    giftLabel,
+    moreLabel,
+    pocket,
+    cleanLabel,
+  ]);
+
+  if (!source) return null;
 
   const cardMode = inline && !fullscreen;
   const progRatio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
@@ -647,13 +849,6 @@ export function PlayerChrome({
   const shownPos = dragRatio != null && duration > 0 ? dragRatio * duration : position;
   let pocketComments = pocket?.comments || [];
   if (replayComments) pocketComments = replayComments;
-
-  const togglePlay = () => {
-    const s = usePlayerStore.getState();
-    if (s.state === 'playing') s.setState('paused');
-    else if (s.state === 'paused' || s.state === 'error') s.setState('playing');
-    showControls();
-  };
 
   const toggleFullscreen = () => {
     usePlayerStore.getState().setFullscreen(!fullscreen);
@@ -735,6 +930,9 @@ export function PlayerChrome({
 
   progCtl.current = { down: onProgDown, move: onProgMove, up: onProgUp };
 
+  const safePadLeft = Math.max(12, duoStageInsets.left + 8);
+  const safePadRight = Math.max(12, duoStageInsets.right + 8);
+
   if (pocket && cleanScreen) {
     return (
       <Pressable
@@ -751,134 +949,315 @@ export function PlayerChrome({
 
   return (
     <>
-      {pocket && (!inline || fullscreen) ? (
-        <Animated.View
-          style={[styles.pocketTop, { opacity: controlsOpacity, top: insets.top + 4 }]}
+      {!tabletopMode && pocket && (!inline || fullscreen) && (Platform.OS !== 'ios' || controlsVisible) ? (
+        (() => {
+          const TopHost = Platform.OS === 'ios' ? View : Animated.View;
+          return (
+        <TopHost
+          style={[
+            styles.pocketTop,
+            {
+              ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
+              top: duoTopBar.top + 4,
+              left: Math.max(safePadLeft, duoTopBar.left + 8),
+              right: Math.max(safePadRight, duoTopBar.right + 8),
+            },
+          ]}
           pointerEvents={controlsVisible ? 'box-none' : 'none'}
         >
           <TouchableOpacity
-            activeOpacity={pocket.onHostPress ? 0.78 : 1}
+            activeOpacity={pocket.onHostPress ? 0.85 : 1}
             disabled={!pocket.onHostPress}
             onPress={pocket.onHostPress}
             accessibilityRole={pocket.onHostPress ? 'button' : undefined}
             accessibilityLabel={pocket.onHostPress ? pocket.name || meta.title : undefined}
-            style={styles.pocketIdentity}
+            style={styles.pocketIdentityWrap}
           >
-            {pocket.avatar ? (
-              <NetworkImage
-                source={{ uri: pocket.avatar }}
-                thumbnail={AVATAR_THUMB_WIDTH}
-                fallbackIcon="account"
-                style={styles.pocketAvatar}
-              />
+            {Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={22}
+                style={[styles.pocketIdentity, styles.pocketGlassHost]}
+              >
+                {pocket.avatar ? (
+                  <NetworkImage
+                    source={{ uri: pocket.avatar }}
+                    thumbnail={AVATAR_THUMB_WIDTH}
+                    fallbackIcon="account"
+                    style={styles.pocketAvatar}
+                  />
+                ) : (
+                  <View style={styles.pocketAvatarFallback}>
+                    <MaterialCommunityIcons name="account" size={20} color={adaptiveFg} />
+                  </View>
+                )}
+                <Text
+                  allowFontScaling={false}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  style={[styles.pocketName, { color: adaptiveFg }]}
+                  numberOfLines={1}
+                >
+                  {pocket.name || meta.title}
+                </Text>
+                {pocket.onHostPress ? (
+                  <MaterialCommunityIcons
+                    name="chevron-right"
+                    size={16}
+                    color={adaptiveFg}
+                    style={{ marginLeft: 1, marginRight: -2, opacity: 0.78 }}
+                  />
+                ) : null}
+              </LiquidGlassView>
             ) : (
-              <View style={styles.pocketAvatarFallback}>
-                <MaterialCommunityIcons name="account" size={18} color="#fff" />
+              <View style={styles.pocketIdentity}>
+                {pocket.avatar ? (
+                  <NetworkImage
+                    source={{ uri: pocket.avatar }}
+                    thumbnail={AVATAR_THUMB_WIDTH}
+                    fallbackIcon="account"
+                    style={styles.pocketAvatar}
+                  />
+                ) : (
+                  <View style={styles.pocketAvatarFallback}>
+                    <MaterialCommunityIcons name="account" size={20} color="#fff" />
+                  </View>
+                )}
+                <Text
+                  allowFontScaling={false}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.82}
+                  style={styles.pocketName}
+                  numberOfLines={1}
+                >
+                  {pocket.name || meta.title}
+                </Text>
+                {pocket.onHostPress ? (
+                  <MaterialCommunityIcons
+                    name="chevron-right"
+                    size={16}
+                    color="rgba(255,255,255,0.88)"
+                    style={{ marginLeft: 1, marginRight: -2 }}
+                  />
+                ) : null}
               </View>
             )}
-            <Text
-              allowFontScaling={false}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              style={styles.pocketName}
-              numberOfLines={1}
-            >
-              {pocket.name || meta.title}
-            </Text>
-            {pocket.onHostPress ? (
-              <MaterialCommunityIcons
-                name="chevron-right"
-                size={15}
-                color="rgba(255,255,255,0.78)"
-                style={{ marginLeft: 1, marginRight: -2 }}
-              />
-            ) : null}
           </TouchableOpacity>
-          <View style={{ flex: 1 }} />
-          {pocket.audience ? (
-            <View style={styles.pocketAudience}>
-              <MaterialCommunityIcons name="account-group-outline" size={16} color="#fff" />
-              <Text allowFontScaling={false} numberOfLines={1} style={styles.pocketAudienceText}>
-                {pocket.audience}
-              </Text>
-            </View>
-          ) : null}
-          {pocket.onRankPress ? (
+          {pocket.announcement && pocket.onAnnouncementPress ? (
             <TouchableOpacity
-              accessibilityLabel={t('贡献榜')}
-              onPress={() => {
-                setRankRefreshNonce((n) => n + 1);
-                pocket.onRankPress?.();
-              }}
-              style={styles.pocketRank}
+              activeOpacity={0.85}
+              onPress={pocket.onAnnouncementPress}
+              accessibilityRole="button"
+              accessibilityLabel={t('公告')}
+              style={styles.pocketAnnounceWrap}
             >
-              {(pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars).some(Boolean) ? (
-                (pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars)
-                  .filter(Boolean)
-                  .map((avatar, index) => (
-                    <RankAvatar
-                      key={`${avatar}-${index}`}
-                      uri={normalizeLiveAvatar(avatar)}
-                      overlap={index > 0}
-                    />
-                  ))
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  style={[styles.pocketAnnouncePill, styles.pocketGlassHost]}
+                >
+                  <MaterialCommunityIcons name="bullhorn" size={16} color={adaptiveFg} />
+                  <Text allowFontScaling={false} style={[styles.pocketAnnounceText, { color: adaptiveFg }]}>
+                    {t('公告')}
+                  </Text>
+                </LiquidGlassView>
               ) : (
-                <View style={styles.pocketRankFallback}>
-                  <MaterialCommunityIcons name="trophy-outline" size={20} color="#fff" />
+                <View style={styles.pocketAnnouncePill}>
+                  <MaterialCommunityIcons name="bullhorn" size={16} color="#fff" />
+                  <Text allowFontScaling={false} style={styles.pocketAnnounceText}>
+                    {t('公告')}
+                  </Text>
                 </View>
               )}
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity
-            accessibilityLabel={t('关闭')}
-            style={[styles.pocketCircle, styles.pocketClose]}
-            onPress={() => {
-              if (inline && fullscreen) usePlayerStore.getState().setFullscreen(false);
-              else {
-                if (fullscreen) usePlayerStore.getState().setFullscreen(false);
-                if (onClose) onClose();
-                else usePlayerStore.getState().close();
-              }
-            }}
-          >
-            <MaterialCommunityIcons name="close" size={20} color="#fff" />
-          </TouchableOpacity>
-        </Animated.View>
-      ) : !inline || fullscreen ? (
-        <Animated.View
-          style={[styles.topWrap, { opacity: controlsOpacity, paddingTop: insets.top + 6 }]}
+          <View style={{ flex: 1 }} />
+          {pocket.audience ? (
+            Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={22}
+                style={[styles.pocketAudience, styles.pocketGlassHost]}
+              >
+                <MaterialCommunityIcons name="account-group-outline" size={17} color={adaptiveFg} />
+                <Text
+                  allowFontScaling={false}
+                  numberOfLines={1}
+                  style={[styles.pocketAudienceText, { color: adaptiveFg }]}
+                >
+                  {pocket.audience}
+                </Text>
+              </LiquidGlassView>
+            ) : (
+              <View style={styles.pocketAudience}>
+                <MaterialCommunityIcons name="account-group-outline" size={17} color="#fff" />
+                <Text allowFontScaling={false} numberOfLines={1} style={styles.pocketAudienceText}>
+                  {pocket.audience}
+                </Text>
+              </View>
+            )
+          ) : null}
+          {pocket.onRankPress ? (
+            <TouchableOpacity
+              accessibilityLabel={t('贡献榜')}
+              activeOpacity={0.85}
+              onPress={() => {
+                setRankRefreshNonce((n) => n + 1);
+                pocket.onRankPress?.();
+              }}
+              style={styles.pocketRankWrap}
+            >
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  style={[styles.pocketRank, styles.pocketRankGlass]}
+                >
+                  {(pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars).some(Boolean) ? (
+                    (pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars)
+                      .filter(Boolean)
+                      .map((avatar, index) => (
+                        <RankAvatar
+                          key={`${avatar}-${index}`}
+                          uri={normalizeLiveAvatar(avatar)}
+                          overlap={index > 0}
+                        />
+                      ))
+                  ) : (
+                    <View style={styles.pocketRankFallback}>
+                      <MaterialCommunityIcons name="trophy-outline" size={20} color={adaptiveFg} />
+                    </View>
+                  )}
+                </LiquidGlassView>
+              ) : (
+                <View style={styles.pocketRank}>
+                  {(pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars).some(Boolean) ? (
+                    (pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars)
+                      .filter(Boolean)
+                      .map((avatar, index) => (
+                        <RankAvatar
+                          key={`${avatar}-${index}`}
+                          uri={normalizeLiveAvatar(avatar)}
+                          overlap={index > 0}
+                        />
+                      ))
+                  ) : (
+                    <View style={styles.pocketRankFallback}>
+                      <MaterialCommunityIcons name="trophy-outline" size={20} color="#fff" />
+                    </View>
+                  )}
+                </View>
+              )}
+            </TouchableOpacity>
+          ) : null}
+          {!useVerticalPlayerBar ? (
+            <TouchableOpacity
+              accessibilityLabel={t('关闭')}
+              activeOpacity={0.85}
+              onPress={handleClose}
+            >
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  style={[styles.pocketCircle, styles.pocketClose, styles.pocketGlassHost]}
+                >
+                  <MaterialCommunityIcons name="close" size={22} color={adaptiveFg} />
+                </LiquidGlassView>
+              ) : (
+                <View style={[styles.pocketCircle, styles.pocketClose]}>
+                  <MaterialCommunityIcons name="close" size={22} color="#fff" />
+                </View>
+              )}
+            </TouchableOpacity>
+          ) : null}
+        </TopHost>
+          );
+        })()
+      ) : !tabletopMode && (!inline || fullscreen) && (Platform.OS !== 'ios' || controlsVisible) ? (
+        (() => {
+          const TopHost = Platform.OS === 'ios' ? View : Animated.View;
+          return (
+        <TopHost
+          style={[
+            styles.topWrap,
+            {
+              ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
+              paddingTop: duoTopBar.top + 6,
+              paddingLeft: Math.max(safePadLeft, duoTopBar.left + 8),
+              paddingRight: Math.max(safePadRight, duoTopBar.right + 8),
+            },
+          ]}
           pointerEvents={controlsVisible ? 'auto' : 'none'}
         >
           <LinearGradient
-            colors={['rgba(0,0,0,0.55)', 'rgba(0,0,0,0)']}
+            colors={['rgba(0,0,0,0.45)', 'rgba(0,0,0,0)']}
             style={StyleSheet.absoluteFill}
           />
-          <TouchableOpacity
-            style={styles.topBtn}
-            onPress={() => {
-              if (inline && fullscreen) usePlayerStore.getState().setFullscreen(false);
-              else {
-                if (fullscreen) usePlayerStore.getState().setFullscreen(false);
-                if (onClose) onClose();
-                else usePlayerStore.getState().close();
-              }
-            }}
-          >
-            <MaterialCommunityIcons
-              name={inline ? 'chevron-down' : 'chevron-down'}
-              size={24}
-              color="#fff"
-            />
-          </TouchableOpacity>
-          <View style={styles.titleWrap}>
-            <Text style={styles.titleText} numberOfLines={1}>
-              {meta.title}
-            </Text>
-          </View>
-          <TouchableOpacity style={styles.topBtn} onPress={() => setMoreVisible(true)}>
-            <MaterialCommunityIcons name="dots-horizontal" size={22} color="#fff" />
-          </TouchableOpacity>
-        </Animated.View>
+          {!useVerticalPlayerBar ? (
+            <TouchableOpacity style={styles.topBtn} onPress={handleClose} activeOpacity={0.85}>
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  style={[styles.pocketCircle, styles.pocketGlassHost]}
+                >
+                  <MaterialCommunityIcons name="chevron-down" size={24} color={adaptiveFg} />
+                </LiquidGlassView>
+              ) : (
+                <MaterialCommunityIcons name="chevron-down" size={24} color="#fff" />
+              )}
+            </TouchableOpacity>
+          ) : null}
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={22}
+              style={[styles.titleGlassPill, styles.pocketGlassHost]}
+            >
+              <Text style={[styles.titleText, { color: adaptiveFg, textShadowRadius: 0 }]} numberOfLines={1}>
+                {meta.title}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.titleWrap}>
+              <Text style={styles.titleText} numberOfLines={1}>
+                {meta.title}
+              </Text>
+            </View>
+          )}
+          <View style={{ flex: 1 }} />
+          {!useVerticalPlayerBar ? (
+            <TouchableOpacity
+              style={styles.topBtn}
+              onPress={() => setMoreVisible(true)}
+              activeOpacity={0.85}
+            >
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  style={[styles.pocketCircle, styles.pocketGlassHost]}
+                >
+                  <MaterialCommunityIcons name="dots-horizontal" size={22} color={adaptiveFg} />
+                </LiquidGlassView>
+              ) : (
+                <MaterialCommunityIcons name="dots-horizontal" size={22} color="#fff" />
+              )}
+            </TouchableOpacity>
+          ) : null}
+        </TopHost>
+          );
+        })()
       ) : null}
 
       {error ? (
@@ -899,7 +1278,7 @@ export function PlayerChrome({
 
       {state === 'loading' && !error ? <LoadingHint /> : null}
 
-      {!error && !isLive && state !== 'playing' && state !== 'loading' ? (
+      {!tabletopMode && !error && !isLive && state !== 'playing' && state !== 'loading' ? (
         <Pressable
           style={styles.centerPlayWrap}
           onPress={() => {
@@ -910,38 +1289,82 @@ export function PlayerChrome({
             }
           }}
         >
-          <View
-            style={[
-              styles.centerPlayBtn,
-              source.kind === 'audio' || source.audioOnly ? styles.centerPlayBtnSm : null,
-            ]}
-          >
-            <MaterialCommunityIcons
-              name="play"
-              size={26}
-              color="#16181c"
-              style={{ marginLeft: 4 }}
-            />
-          </View>
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={source.kind === 'audio' || source.audioOnly ? 20 : 34}
+              style={[
+                styles.centerPlayGlass,
+                source.kind === 'audio' || source.audioOnly ? styles.centerPlayGlassSm : null,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="play"
+                size={source.kind === 'audio' || source.audioOnly ? 20 : 30}
+                color={adaptiveFg}
+                style={{ marginLeft: 3 }}
+              />
+            </LiquidGlassView>
+          ) : (
+            <View
+              style={[
+                styles.centerPlayBtn,
+                source.kind === 'audio' || source.audioOnly ? styles.centerPlayBtnSm : null,
+              ]}
+            >
+              <MaterialCommunityIcons
+                name="play"
+                size={26}
+                color="#16181c"
+                style={{ marginLeft: 4 }}
+              />
+            </View>
+          )}
         </Pressable>
       ) : null}
 
       {seekFlash != null ? (
         <View style={styles.seekFlashWrap} pointerEvents="none">
-          <MaterialCommunityIcons
-            name={seekFlash > 0 ? 'fast-forward' : 'rewind'}
-            size={22}
-            color="#fff"
-          />
-          <Text style={styles.seekFlashText}>
-            {seekFlash > 0 ? `+${seekFlash}s` : `${seekFlash}s`}
-          </Text>
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              borderRadius={20}
+              tintColor="rgba(16,17,22,0.42)"
+              style={styles.seekFlashGlass}
+            >
+              <MaterialCommunityIcons
+                name={seekFlash > 0 ? 'fast-forward' : 'rewind'}
+                size={20}
+                color="#fff"
+              />
+              <Text style={styles.seekFlashText}>
+                {seekFlash > 0 ? `+${seekFlash}s` : `${seekFlash}s`}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <>
+              <MaterialCommunityIcons
+                name={seekFlash > 0 ? 'fast-forward' : 'rewind'}
+                size={22}
+                color="#fff"
+              />
+              <Text style={styles.seekFlashText}>
+                {seekFlash > 0 ? `+${seekFlash}s` : `${seekFlash}s`}
+              </Text>
+            </>
+          )}
         </View>
       ) : null}
 
       <Pressable
-        style={StyleSheet.absoluteFill}
+        style={[StyleSheet.absoluteFill, styles.tapCatcher]}
         onPress={(e) => {
+          if (kbHeight > 0 || Keyboard.isVisible()) {
+            Keyboard.dismiss();
+            return;
+          }
+          if (tabletopMode) return;
           if (inline && !fullscreen) {
             if (source.kind === 'audio' || source.audioOnly) {
               togglePlay();
@@ -959,7 +1382,7 @@ export function PlayerChrome({
           onVideoTap(x < screenW / 2 ? 'l' : 'r');
         }}
       />
-      {pocket && danmakuOn && danmakuEnabled && !cardMode && pocketComments.length ? (
+      {!tabletopMode && pocket && danmakuOn && danmakuEnabled && !cardMode && pocketComments.length ? (
         <PocketCommentFeed
           key={source.liveId || source.url}
           comments={pocketComments}
@@ -969,24 +1392,35 @@ export function PlayerChrome({
           opacity={danmakuOpacity}
           bottom={
             Math.max(navigationInset ?? insets.bottom, 10) +
-            (controlsVisible ? (isLive ? 56 : 120) : 16) +
+            (controlsVisible ? (isLive ? 56 : 78) : 16) +
             kbLift
           }
+          leftInset={safePadLeft}
+          rightInset={safePadRight}
         />
       ) : null}
-      {!cardMode ? (
+      {!cardMode && !tabletopMode && (Platform.OS !== 'ios' || controlsVisible) ? (
+        (() => {
+          const DockHost = Platform.OS === 'ios' ? View : Animated.View;
+          const ShadeHost = Platform.OS === 'ios' ? View : Animated.View;
+          return (
         <View style={StyleSheet.absoluteFill} pointerEvents={controlsVisible ? 'box-none' : 'none'}>
-          <Animated.View pointerEvents="none" style={{ opacity: controlsOpacity }}>
+          <ShadeHost
+            pointerEvents="none"
+            style={Platform.OS !== 'ios' ? { opacity: controlsOpacity } : undefined}
+          >
             <LinearGradient
-              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.68)']}
+              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.48)']}
               style={styles.bottomShade}
             />
-          </Animated.View>
-          <Animated.View
+          </ShadeHost>
+          <DockHost
             style={[
               styles.dockWrap,
               {
-                opacity: controlsOpacity,
+                ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
+                paddingLeft: safePadLeft,
+                paddingRight: safePadRight,
                 paddingBottom:
                   Math.max(
                     pocket ? (navigationInset ?? insets.bottom) : insets.bottom,
@@ -999,477 +1433,834 @@ export function PlayerChrome({
             pointerEvents="box-none"
           >
             {!isLive ? (
-              <View style={styles.progressRow}>
-                <Text style={styles.timeText}>{formatPlayTime(shownPos)}</Text>
-                <View
-                  ref={progTrackRef}
-                  style={styles.progressTouch}
-                  onLayout={(e) => {
-                    progW.current = e.nativeEvent.layout.width;
-                    progTrackRef.current?.measureInWindow?.((x) => {
-                      progX.current = x;
-                    });
-                  }}
-                  {...progPan.panHandlers}
-                >
-                  <View style={styles.progressTrackBg}>
-                    <View style={[styles.progressFill, { width: `${shownRatio * 100}%` }]} />
-                  </View>
-                  <View style={[styles.progressThumb, { left: `${shownRatio * 100}%` }]} />
+              Platform.OS === 'ios' ? (
+                <View style={styles.iosReplayBarRow}>
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={22}
+                    style={[styles.progressRow, styles.iosProgressGlass, styles.iosProgressGlassFlex]}
+                  >
+                    <Text style={[styles.timeText, { color: adaptiveFg }]}>
+                      {formatPlayTime(shownPos)}
+                    </Text>
+                    <View
+                      ref={progTrackRef}
+                      style={styles.progressTouch}
+                      onLayout={(e) => {
+                        progW.current = e.nativeEvent.layout.width;
+                        progTrackRef.current?.measureInWindow?.((x) => {
+                          progX.current = x;
+                        });
+                      }}
+                      {...progPan.panHandlers}
+                    >
+                      <View
+                        style={[
+                          styles.progressTrackBg,
+                          styles.iosProgressTrack,
+                          { backgroundColor: adaptiveTrackFg },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.progressFill,
+                            styles.iosProgressFill,
+                            { width: `${shownRatio * 100}%`, backgroundColor: adaptiveFg },
+                          ]}
+                        />
+                      </View>
+                      <View
+                        style={[
+                          styles.progressThumb,
+                          styles.iosProgressThumb,
+                          { left: `${shownRatio * 100}%`, backgroundColor: adaptiveFg },
+                        ]}
+                      />
+                    </View>
+                    <Text style={[styles.timeText, { color: adaptiveFg }]}>
+                      {formatPlayTime(duration)}
+                    </Text>
+                  </LiquidGlassView>
+                  <TouchableOpacity
+                    onPress={togglePlay}
+                    activeOpacity={0.85}
+                    accessibilityLabel={playing ? t('暂停') : t('播放')}
+                  >
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={22}
+                      style={[styles.pocketCircle, styles.pocketGlassHost]}
+                    >
+                      <MaterialCommunityIcons
+                        name={playing ? 'pause' : 'play'}
+                        size={23}
+                        color={adaptiveFg}
+                        style={!playing ? { marginLeft: 2 } : undefined}
+                      />
+                    </LiquidGlassView>
+                  </TouchableOpacity>
                 </View>
-                <Text style={styles.timeText}>{formatPlayTime(duration)}</Text>
-              </View>
+              ) : (
+                <View style={styles.progressRow}>
+                  <Text style={styles.timeText}>{formatPlayTime(shownPos)}</Text>
+                  <View
+                    ref={progTrackRef}
+                    style={styles.progressTouch}
+                    onLayout={(e) => {
+                      progW.current = e.nativeEvent.layout.width;
+                      progTrackRef.current?.measureInWindow?.((x) => {
+                        progX.current = x;
+                      });
+                    }}
+                    {...progPan.panHandlers}
+                  >
+                    <View style={styles.progressTrackBg}>
+                      <View style={[styles.progressFill, { width: `${shownRatio * 100}%` }]} />
+                    </View>
+                    <View style={[styles.progressThumb, { left: `${shownRatio * 100}%` }]} />
+                  </View>
+                  <Text style={styles.timeText}>{formatPlayTime(duration)}</Text>
+                </View>
+              )
             ) : null}
 
-            {!pocket && barrageInput ? (
+            {!tabletopMode && !pocket && barrageInput ? (
               <View style={[styles.dockBarrageRow, { marginBottom: Math.round(8 * dockScale) }]}>
                 {barrageInput}
               </View>
             ) : null}
 
             {pocket ? (
-              <View style={styles.pocketBottomRow}>
-                {isLive && barrageInput ? (
+              useVerticalPlayerBar && !isLive ? null : (
+                <View style={styles.pocketBottomRow}>
+                {!tabletopMode && isLive && barrageInput ? (
                   <View style={styles.pocketInputWrap}>{barrageInput}</View>
-                ) : (
+                ) : !useVerticalPlayerBar && (Platform.OS !== 'ios' || isLive) ? (
                   <>
                     <TouchableOpacity
-                      style={styles.pocketCircle}
                       onPress={togglePlay}
+                      activeOpacity={0.85}
                       accessibilityLabel={playing ? t('暂停') : t('播放')}
                     >
-                      <MaterialCommunityIcons
-                        name={playing ? 'pause' : 'play'}
-                        size={23}
-                        color="#fff"
-                      />
+                      {Platform.OS === 'ios' ? (
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={22}
+                          style={[styles.pocketCircle, styles.pocketGlassHost]}
+                        >
+                          <MaterialCommunityIcons
+                            name={playing ? 'pause' : 'play'}
+                            size={23}
+                            color={adaptiveFg}
+                          />
+                        </LiquidGlassView>
+                      ) : (
+                        <View style={styles.pocketCircle}>
+                          <MaterialCommunityIcons
+                            name={playing ? 'pause' : 'play'}
+                            size={23}
+                            color="#fff"
+                          />
+                        </View>
+                      )}
                     </TouchableOpacity>
                     <View style={{ flex: 1 }} />
                   </>
+                ) : (
+                  <View style={{ flex: 1 }} />
                 )}
-                <TouchableOpacity
-                  style={styles.pocketCircle}
-                  onPress={() => setMoreVisible(true)}
-                  accessibilityLabel={t('更多')}
-                >
-                  <MaterialCommunityIcons name="dots-vertical" size={24} color="#fff" />
-                </TouchableOpacity>
-                {isLive && extraActions.find((action) => action.key === 'gift') ? (
+                {!useVerticalPlayerBar ? (
                   <TouchableOpacity
-                    style={styles.pocketCircle}
-                    onPress={() => extraActions.find((action) => action.key === 'gift')?.onPress()}
+                    onPress={() => setMoreVisible(true)}
+                    activeOpacity={0.85}
+                    accessibilityLabel={t('更多')}
+                  >
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={22}
+                        style={[styles.pocketCircle, styles.pocketGlassHost]}
+                      >
+                        <MaterialCommunityIcons name="dots-vertical" size={23} color={adaptiveFg} />
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={styles.pocketCircle}>
+                        <MaterialCommunityIcons name="dots-vertical" size={24} color="#fff" />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ) : null}
+                {!useVerticalPlayerBar && isLive && giftAction ? (
+                  <TouchableOpacity
+                    onPress={() => giftAction.onPress()}
+                    activeOpacity={0.85}
                     accessibilityLabel={t('礼物')}
                   >
-                    <MaterialCommunityIcons name="gift-outline" size={24} color="#fff" />
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={22}
+                        style={[styles.pocketCircle, styles.pocketGlassHost]}
+                      >
+                        <MaterialCommunityIcons name="gift-outline" size={23} color={adaptiveFg} />
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={styles.pocketCircle}>
+                        <MaterialCommunityIcons name="gift-outline" size={24} color="#fff" />
+                      </View>
+                    )}
                   </TouchableOpacity>
-                ) : !isLive ? (
+                ) : !useVerticalPlayerBar && !isLive ? (
                   <TouchableOpacity
-                    style={styles.pocketCircle}
                     onPress={() => {
                       clearGiftEffectQueue();
                       usePlayerStore.getState().setCleanScreen(true);
                     }}
+                    activeOpacity={0.85}
                     accessibilityLabel={t('清屏播放')}
                   >
-                    <MaterialCommunityIcons name="eye-off-outline" size={23} color="#fff" />
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={22}
+                        style={[styles.pocketCircle, styles.pocketGlassHost]}
+                      >
+                        <MaterialCommunityIcons name="eye-off-outline" size={22} color={adaptiveFg} />
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={styles.pocketCircle}>
+                        <MaterialCommunityIcons name="eye-off-outline" size={23} color="#fff" />
+                      </View>
+                    )}
                   </TouchableOpacity>
                 ) : null}
               </View>
+              )
             ) : (
               <View style={styles.ctrlRow}>
-                <TouchableOpacity style={styles.playBtn} onPress={togglePlay} activeOpacity={0.85}>
-                  <MaterialCommunityIcons
-                    name={playing ? 'pause' : 'play'}
-                    size={24}
-                    color="#16181c"
-                    style={!playing ? { marginLeft: 3 } : undefined}
-                  />
-                </TouchableOpacity>
+                {Platform.OS !== 'ios' || isLive ? (
+                  <TouchableOpacity onPress={togglePlay} activeOpacity={0.85}>
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={22}
+                        style={[styles.pocketCircle, styles.pocketGlassHost]}
+                      >
+                        <MaterialCommunityIcons
+                          name={playing ? 'pause' : 'play'}
+                          size={24}
+                          color={adaptiveFg}
+                          style={!playing ? { marginLeft: 3 } : undefined}
+                        />
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={styles.playBtn}>
+                        <MaterialCommunityIcons
+                          name={playing ? 'pause' : 'play'}
+                          size={24}
+                          color="#16181c"
+                          style={!playing ? { marginLeft: 3 } : undefined}
+                        />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ) : null}
                 <Text style={styles.ctrlHintText} numberOfLines={1}>
                   {source.audioOnly ? t('纯音频') : ''}
                 </Text>
                 <View style={{ flex: 1 }} />
-                {features.rate && !isLive && !useWebKernel ? (
-                  <TouchableOpacity
-                    style={styles.ctrlBtn}
-                    onPress={() => setRateSheetVisible(true)}
-                    activeOpacity={0.75}
-                  >
-                    <Text style={[styles.rateText, rate !== 1 && { color: TINT }]}>{rate}x</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {features.danmaku && !useWebKernel ? (
-                  <TouchableOpacity
-                    style={styles.ctrlBtn}
-                    onPress={toggleDanmaku}
-                    activeOpacity={0.75}
-                  >
-                    <MaterialCommunityIcons
-                      name={danmakuOn ? 'comment-text-multiple' : 'comment-text-multiple-outline'}
-                      size={20}
-                      color={danmakuOn ? TINT : 'rgba(255,255,255,0.9)'}
-                    />
-                  </TouchableOpacity>
-                ) : null}
-
                 {(() => {
                   const pipAction = extraActions.find((a) => a.key === 'pip');
-                  if (!pipAction) return null;
-                  return (
-                    <TouchableOpacity
-                      style={styles.ctrlBtn}
-                      onPress={() => {
-                        pipAction.onPress();
-                        showControls();
-                      }}
-                      activeOpacity={0.75}
+                  const showRate = Boolean(features.rate && !isLive && !useWebKernel);
+                  const showDanmaku = Boolean(features.danmaku && !useWebKernel);
+                  const showPip = Boolean(pipAction);
+                  const showFullscreen = !inline || fullscreen;
+                  if (!showRate && !showDanmaku && !showPip && !showFullscreen) return null;
+                  const rightCtrlItems = (
+                    <>
+                      {showRate ? (
+                        <TouchableOpacity
+                          style={styles.ctrlBtn}
+                          onPress={() => setRateSheetVisible(true)}
+                          activeOpacity={0.75}
+                        >
+                          <Text
+                            style={[
+                              styles.rateText,
+                              Platform.OS === 'ios' ? { color: adaptiveFg, textShadowRadius: 0 } : null,
+                              rate !== 1 && { color: TINT },
+                            ]}
+                          >
+                            {rate}x
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                      {showDanmaku ? (
+                        <TouchableOpacity
+                          style={styles.ctrlBtn}
+                          onPress={toggleDanmaku}
+                          activeOpacity={0.75}
+                        >
+                          <MaterialCommunityIcons
+                            name={
+                              danmakuOn ? 'comment-text-multiple' : 'comment-text-multiple-outline'
+                            }
+                            size={20}
+                            color={
+                              danmakuOn
+                                ? TINT
+                                : Platform.OS === 'ios'
+                                  ? adaptiveFg
+                                  : 'rgba(255,255,255,0.92)'
+                            }
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      {pipAction ? (
+                        <TouchableOpacity
+                          style={styles.ctrlBtn}
+                          onPress={() => {
+                            pipAction.onPress();
+                            showControls();
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <MaterialCommunityIcons
+                            name="picture-in-picture-bottom-right-outline"
+                            size={20}
+                            color={Platform.OS === 'ios' ? adaptiveFg : 'rgba(255,255,255,0.92)'}
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      {showFullscreen ? (
+                        <TouchableOpacity
+                          style={styles.ctrlBtn}
+                          onPress={toggleFullscreen}
+                          activeOpacity={0.75}
+                        >
+                          <MaterialCommunityIcons
+                            name={fullscreen ? 'fullscreen-exit' : 'fullscreen'}
+                            size={21}
+                            color={Platform.OS === 'ios' ? adaptiveFg : 'rgba(255,255,255,0.92)'}
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                    </>
+                  );
+                  return Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={22}
+                      style={[styles.iosCtrlIsland, styles.pocketGlassHost]}
                     >
-                      <MaterialCommunityIcons
-                        name="picture-in-picture-bottom-right-outline"
-                        size={20}
-                        color="rgba(255,255,255,0.92)"
-                      />
-                    </TouchableOpacity>
+                      {rightCtrlItems}
+                    </LiquidGlassView>
+                  ) : (
+                    rightCtrlItems
                   );
                 })()}
-                {!inline || fullscreen ? (
-                  <TouchableOpacity
-                    style={styles.ctrlBtn}
-                    onPress={toggleFullscreen}
-                    activeOpacity={0.75}
-                  >
-                    <MaterialCommunityIcons
-                      name={fullscreen ? 'fullscreen-exit' : 'fullscreen'}
-                      size={21}
-                      color="rgba(255,255,255,0.92)"
-                    />
-                  </TouchableOpacity>
-                ) : null}
               </View>
             )}
-          </Animated.View>
+          </DockHost>
         </View>
+          );
+        })()
       ) : null}
 
-      <Modal
-        visible={rateSheetVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setRateSheetVisible(false)}
-      >
-        <TouchableOpacity
-          activeOpacity={1}
-          style={styles.rateMask}
-          onPress={() => setRateSheetVisible(false)}
-        >
-          <View style={[styles.rateSheet, { backgroundColor: palette.surface }]}>
-            <Text style={[styles.rateSheetTitle, { color: palette.labelSecondary }]}>
-              {t('播放速度')}
-            </Text>
-            <View style={styles.rateGrid}>
-              {RATES.map((r) => (
-                <TouchableOpacity
-                  key={r}
-                  style={[
-                    styles.rateChip,
-                    {
-                      backgroundColor: rate === r ? palette.tintSoft : palette.fill2,
-                      borderColor: rate === r ? palette.tint : 'transparent',
-                    },
-                  ]}
-                  onPress={() => pickRate(r)}
-                  activeOpacity={0.75}
-                >
-                  <Text
-                    style={[
-                      styles.rateChipText,
-                      { color: rate === r ? palette.tint : palette.label },
-                    ]}
-                  >
-                    {r}x
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      <Modal
-        visible={moreVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setMoreVisible(false)}
-      >
-        <View style={styles.modalShade}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setMoreVisible(false)} />
-          <View
-            style={[
-              styles.morePanel,
-              { backgroundColor: pocket ? '#181923' : palette.surface },
-              pocket && { paddingBottom: Math.max(insets.bottom, 24) },
-            ]}
+      {rateSheetVisible ? (
+        Platform.OS === 'ios' ? (
+          <Modal
+            visible
+            transparent={false}
+            presentationStyle="formSheet"
+            allowSwipeDismissal
+            animationType="slide"
+            supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
+            onRequestClose={() => setRateSheetVisible(false)}
           >
-            {!pocket && (
-              <View style={styles.moreHeader}>
-                <Text style={[styles.moreTitle, { color: palette.label }]}>{t('播放器功能')}</Text>
-                <TouchableOpacity
-                  onPress={() => setMoreVisible(false)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            <View style={styles.iosSheetRoot}>
+              <NativeSheetDetent
+                detentHeight={rateSheetHeight}
+                theme={pocket || palette.name === 'dark' ? 'dark' : 'light'}
+                grabberVisible
+              />
+              <ScrollView
+                bounces={false}
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.iosSheetScroll}
+              >
+                <View
+                  onLayout={handleRateSheetLayout}
+                  style={[
+                    styles.iosSheetInner,
+                    { paddingBottom: Math.max(24, insets.bottom + 14) },
+                  ]}
                 >
-                  <MaterialCommunityIcons name="close" size={20} color={palette.labelSecondary} />
-                </TouchableOpacity>
-              </View>
-            )}
-            <ScrollView style={{ maxHeight: screenH * 0.6 }}>
-              <View style={styles.moreGrid}>
-                {pocket && features.danmaku ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      toggleDanmaku();
-                      setMoreVisible(false);
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name={
-                        danmakuOn && danmakuEnabled ? 'comment-off-outline' : 'comment-text-outline'
-                      }
-                      size={28}
-                      color={danmakuOn && danmakuEnabled ? '#fff' : '#9294a0'}
-                    />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>
-                      {t(danmakuOn && danmakuEnabled ? '屏蔽弹幕' : '显示弹幕')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && isLive ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      usePlayerStore.getState().toggleEnter();
-                      setMoreVisible(false);
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name="account-arrow-right-outline"
-                      size={28}
-                      color={hideEnter ? '#9294a0' : '#fff'}
-                    />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>
-                      {t(hideEnter ? '显示进场' : '屏蔽进场')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && isLive ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      if (!hideEffects) clearGiftEffectQueue();
-                      usePlayerStore.getState().toggleEffects();
-                      setMoreVisible(false);
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name="creation"
-                      size={28}
-                      color={hideEffects ? '#9294a0' : '#fff'}
-                    />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>
-                      {t(hideEffects ? '显示特效' : '屏蔽特效')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && Platform.OS === 'android' ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      setMoreVisible(false);
-                      Linking.sendIntent('android.settings.CAST_SETTINGS')
-                        .catch(() => Linking.sendIntent('android.settings.WIFI_DISPLAY_SETTINGS'))
-                        .catch(() => showToast(t('当前设备无法打开系统投屏')));
-                    }}
-                  >
-                    <MaterialCommunityIcons name="cast" size={28} color="#fff" />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>{t('投屏')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && isLive ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      setMoreVisible(false);
-                      togglePlay();
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name={playing ? 'pause' : 'play'}
-                      size={28}
-                      color="#fff"
-                    />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>
-                      {t(playing ? '暂停' : '播放')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && (!inline || fullscreen) ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      setMoreVisible(false);
-                      toggleFullscreen();
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name={fullscreen ? 'fullscreen-exit' : 'fullscreen'}
-                      size={28}
-                      color={fullscreen ? palette.tint : '#fff'}
-                    />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>
-                      {t(fullscreen ? '退出全屏' : '横屏')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && isLive ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      setMoreVisible(false);
-                      clearGiftEffectQueue();
-                      usePlayerStore.getState().setCleanScreen(true);
-                    }}
-                  >
-                    <MaterialCommunityIcons name="eye-off-outline" size={28} color="#fff" />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>{t('清屏播放')}</Text>
-                  </TouchableOpacity>
-                ) : null}
-                {pocket && features.rate && !isLive && !useWebKernel ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      setMoreVisible(false);
-                      setRateSheetVisible(true);
-                    }}
-                  >
-                    <MaterialCommunityIcons name="speedometer" size={28} color="#fff" />
-                    <Text style={[styles.moreLabel, styles.pocketMoreLabel]}>
-                      {t('播放速度')} {rate}x
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-
-                <TouchableOpacity
-                  style={styles.moreItem}
-                  onPress={() => {
-                    const st = usePlayerStore.getState();
-                    st.setRotateDeg((st.rotateDeg + 90) % 360);
-                    setMoreVisible(false);
-                    showControls();
-                  }}
-                >
-                  <MaterialCommunityIcons
-                    name="sync"
-                    size={pocket ? 28 : 22}
-                    color={pocket ? '#fff' : palette.labelSecondary}
-                  />
-                  <Text
-                    style={[styles.moreLabel, { color: pocket ? '#fff' : palette.labelSecondary }]}
-                  >
-                    {rotateDeg ? t('旋转 {deg}°', { deg: rotateDeg }) : t('旋转')}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.moreItem}
-                  onPress={() => {
-                    const st = usePlayerStore.getState();
-                    const next =
-                      st.mirrorMode === 'none'
-                        ? 'horizontal'
-                        : st.mirrorMode === 'horizontal'
-                          ? 'vertical'
-                          : 'none';
-                    st.setMirrorMode(next);
-                    setMoreVisible(false);
-                    showControls();
-                  }}
-                >
-                  <MaterialCommunityIcons
-                    name="flip-horizontal"
-                    size={pocket ? 28 : 22}
-                    color={pocket ? '#fff' : palette.labelSecondary}
-                  />
-                  <Text
-                    style={[styles.moreLabel, { color: pocket ? '#fff' : palette.labelSecondary }]}
-                  >
-                    {mirrorMode === 'none'
-                      ? t('镜像')
-                      : mirrorMode === 'horizontal'
-                        ? t('水平镜像')
-                        : t('垂直镜像')}
-                  </Text>
-                </TouchableOpacity>
-                {moreActions.map((action) => (
-                  <TouchableOpacity
-                    key={action.key}
-                    style={styles.moreItem}
-                    onPress={() => {
-                      setMoreVisible(false);
-                      action.onPress();
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name={action.icon as any}
-                      size={pocket ? 28 : 22}
-                      color={
-                        action.active ? palette.tint : pocket ? '#fff' : palette.labelSecondary
-                      }
-                    />
+                  <View style={styles.iosSheetHeader}>
                     <Text
                       style={[
-                        styles.moreLabel,
+                        styles.iosSheetTitle,
+                        { color: pocket || palette.name === 'dark' ? '#FFFFFF' : palette.label },
+                      ]}
+                    >
+                      {t('播放速度')}
+                    </Text>
+                    <Pressable
+                      onPress={() => setRateSheetVisible(false)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('关闭')}
+                    >
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={18}
+                        style={styles.iosSheetCloseBtn}
+                      >
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={18}
+                          color={pocket || palette.name === 'dark' ? '#FFFFFF' : palette.label}
+                        />
+                      </LiquidGlassView>
+                    </Pressable>
+                  </View>
+                  <View style={styles.iosRateGrid}>
+                    {RATES.map((r) => {
+                      const active = rate === r;
+                      return (
+                        <Pressable
+                          key={r}
+                          style={styles.iosRateCell}
+                          onPress={() => pickRate(r)}
+                        >
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={22}
+                            tintColor={active ? palette.tint : undefined}
+                            style={styles.iosRatePill}
+                          >
+                            <Text
+                              style={[
+                                styles.rateChipText,
+                                {
+                                  color: active
+                                    ? palette.onTint
+                                    : pocket || palette.name === 'dark'
+                                      ? '#FFFFFF'
+                                      : palette.label,
+                                },
+                              ]}
+                            >
+                              {r}x
+                            </Text>
+                          </LiquidGlassView>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              </ScrollView>
+            </View>
+          </Modal>
+        ) : (
+          <View style={styles.inlineSheetRoot} pointerEvents="auto">
+            <TouchableOpacity
+              activeOpacity={1}
+              style={styles.rateMask}
+              onPress={() => setRateSheetVisible(false)}
+            >
+              <View style={[styles.rateSheet, { backgroundColor: palette.surface }]}>
+                <Text style={[styles.rateSheetTitle, { color: palette.labelSecondary }]}>
+                  {t('播放速度')}
+                </Text>
+                <View style={styles.rateGrid}>
+                  {RATES.map((r) => (
+                    <TouchableOpacity
+                      key={r}
+                      style={[
+                        styles.rateChip,
                         {
-                          color: action.active
-                            ? palette.tint
-                            : pocket
-                              ? '#fff'
-                              : palette.labelSecondary,
+                          backgroundColor: rate === r ? palette.tintSoft : palette.fill2,
+                          borderColor: rate === r ? palette.tint : 'transparent',
                         },
                       ]}
+                      onPress={() => pickRate(r)}
+                      activeOpacity={0.75}
                     >
-                      {action.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-                {features.kernelSwitch && (!isRtmpUrl(source.url) || useWebKernel) ? (
-                  <TouchableOpacity
-                    style={styles.moreItem}
-                    onPress={() => {
-                      const s = usePlayerStore.getState();
-                      s.setUseWebKernel(!s.useWebKernel);
-                      s.clearError();
-                      setMoreVisible(false);
-                    }}
+                      <Text
+                        style={[
+                          styles.rateChipText,
+                          { color: rate === r ? palette.tint : palette.label },
+                        ]}
+                      >
+                        {r}x
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        )
+      ) : null}
+
+      {moreVisible ? (
+        (() => {
+          const isDarkMore = Boolean(pocket) || palette.name === 'dark';
+          const moreTextColor = isDarkMore ? '#FFFFFF' : palette.label;
+          const moreMutedColor = isDarkMore ? 'rgba(255,255,255,0.58)' : palette.labelSecondary;
+          const menuItems: Array<{
+            key: string;
+            icon: string;
+            label: string;
+            active?: boolean;
+            muted?: boolean;
+            onPress: () => void;
+          }> = [];
+          if (pocket && features.danmaku) {
+            menuItems.push({
+              key: 'danmaku',
+              icon:
+                danmakuOn && danmakuEnabled ? 'comment-off-outline' : 'comment-text-outline',
+              label: t(danmakuOn && danmakuEnabled ? '屏蔽弹幕' : '显示弹幕'),
+              muted: !(danmakuOn && danmakuEnabled),
+              onPress: () => {
+                toggleDanmaku();
+                setMoreVisible(false);
+              },
+            });
+          }
+          if (pocket && isLive) {
+            menuItems.push({
+              key: 'enter',
+              icon: 'account-arrow-right-outline',
+              label: t(hideEnter ? '显示进场' : '屏蔽进场'),
+              muted: hideEnter,
+              onPress: () => {
+                usePlayerStore.getState().toggleEnter();
+                setMoreVisible(false);
+              },
+            });
+            menuItems.push({
+              key: 'effects',
+              icon: 'creation',
+              label: t(hideEffects ? '显示特效' : '屏蔽特效'),
+              muted: hideEffects,
+              onPress: () => {
+                if (!hideEffects) clearGiftEffectQueue();
+                usePlayerStore.getState().toggleEffects();
+                setMoreVisible(false);
+              },
+            });
+          }
+          if (pocket && Platform.OS === 'android') {
+            menuItems.push({
+              key: 'cast',
+              icon: 'cast',
+              label: t('投屏'),
+              onPress: () => {
+                setMoreVisible(false);
+                Linking.sendIntent('android.settings.CAST_SETTINGS')
+                  .catch(() => Linking.sendIntent('android.settings.WIFI_DISPLAY_SETTINGS'))
+                  .catch(() => showToast(t('当前设备无法打开系统投屏')));
+              },
+            });
+          }
+          if (pocket && isLive) {
+            menuItems.push({
+              key: 'play-toggle',
+              icon: playing ? 'pause' : 'play',
+              label: t(playing ? '暂停' : '播放'),
+              onPress: () => {
+                setMoreVisible(false);
+                togglePlay();
+              },
+            });
+          }
+          if (pocket && (!inline || fullscreen)) {
+            menuItems.push({
+              key: 'fullscreen',
+              icon: fullscreen ? 'fullscreen-exit' : 'fullscreen',
+              label: t(fullscreen ? '退出全屏' : '横屏'),
+              active: fullscreen,
+              onPress: () => {
+                setMoreVisible(false);
+                toggleFullscreen();
+              },
+            });
+          }
+          if (pocket && isLive) {
+            menuItems.push({
+              key: 'clean',
+              icon: 'eye-off-outline',
+              label: t('清屏播放'),
+              onPress: () => {
+                setMoreVisible(false);
+                clearGiftEffectQueue();
+                usePlayerStore.getState().setCleanScreen(true);
+              },
+            });
+          }
+          if (pocket && features.rate && !isLive && !useWebKernel) {
+            menuItems.push({
+              key: 'rate',
+              icon: 'speedometer',
+              label: `${t('播放速度')} ${rate}x`,
+              active: rate !== 1,
+              onPress: () => {
+                setMoreVisible(false);
+                setRateSheetVisible(true);
+              },
+            });
+          }
+          menuItems.push({
+            key: 'rotate',
+            icon: 'sync',
+            label: rotateDeg ? t('旋转 {deg}°', { deg: rotateDeg }) : t('旋转'),
+            active: rotateDeg !== 0,
+            onPress: () => {
+              const st = usePlayerStore.getState();
+              st.setRotateDeg((st.rotateDeg + 90) % 360);
+              setMoreVisible(false);
+              showControls();
+            },
+          });
+          menuItems.push({
+            key: 'mirror',
+            icon: 'flip-horizontal',
+            label:
+              mirrorMode === 'none'
+                ? t('镜像')
+                : mirrorMode === 'horizontal'
+                  ? t('水平镜像')
+                  : t('垂直镜像'),
+            active: mirrorMode !== 'none',
+            onPress: () => {
+              const st = usePlayerStore.getState();
+              const next =
+                st.mirrorMode === 'none'
+                  ? 'horizontal'
+                  : st.mirrorMode === 'horizontal'
+                    ? 'vertical'
+                    : 'none';
+              st.setMirrorMode(next);
+              setMoreVisible(false);
+              showControls();
+            },
+          });
+          for (const action of moreActions) {
+            menuItems.push({
+              key: action.key,
+              icon: action.icon,
+              label: action.label,
+              active: action.active,
+              onPress: () => {
+                setMoreVisible(false);
+                action.onPress();
+              },
+            });
+          }
+          if (features.kernelSwitch && (!isRtmpUrl(source.url) || useWebKernel)) {
+            menuItems.push({
+              key: 'kernel',
+              icon: 'monitor',
+              label: useWebKernel ? t('切回原生播放器') : t('切换网页播放器'),
+              active: useWebKernel,
+              onPress: () => {
+                const s = usePlayerStore.getState();
+                s.setUseWebKernel(!s.useWebKernel);
+                s.clearError();
+                setMoreVisible(false);
+              },
+            });
+          }
+
+          if (Platform.OS === 'ios') {
+            return (
+              <Modal
+                visible
+                transparent={false}
+                presentationStyle="formSheet"
+                allowSwipeDismissal
+                animationType="slide"
+                supportedOrientations={[
+                  'portrait',
+                  'landscape',
+                  'landscape-left',
+                  'landscape-right',
+                ]}
+                onRequestClose={() => setMoreVisible(false)}
+              >
+                <View style={styles.iosSheetRoot}>
+                  <NativeSheetDetent
+                    detentHeight={moreSheetHeight}
+                    theme={isDarkMore ? 'dark' : 'light'}
+                    grabberVisible
+                  />
+                  <ScrollView
+                    bounces={false}
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={styles.iosSheetScroll}
                   >
-                    <MaterialCommunityIcons
-                      name="monitor"
-                      size={pocket ? 28 : 22}
-                      color={pocket ? '#fff' : palette.labelSecondary}
-                    />
-                    <Text
+                    <View
+                      onLayout={handleMoreSheetLayout}
                       style={[
-                        styles.moreLabel,
-                        { color: pocket ? '#fff' : palette.labelSecondary },
+                        styles.iosSheetInner,
+                        { paddingBottom: Math.max(24, insets.bottom + 14) },
                       ]}
                     >
-                      {useWebKernel ? t('切回原生播放器') : t('切换网页播放器')}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
+                      <View style={styles.iosSheetHeader}>
+                        <Text style={[styles.iosSheetTitle, { color: moreTextColor }]}>
+                          {t('播放器功能')}
+                        </Text>
+                        <Pressable
+                          onPress={() => setMoreVisible(false)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          accessibilityRole="button"
+                          accessibilityLabel={t('关闭')}
+                        >
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={18}
+                            style={styles.iosSheetCloseBtn}
+                          >
+                            <MaterialCommunityIcons
+                              name="close"
+                              size={18}
+                              color={moreTextColor}
+                            />
+                          </LiquidGlassView>
+                        </Pressable>
+                      </View>
+                      <View style={styles.iosMoreGrid}>
+                        {menuItems.map((item) => {
+                          const tintActive = Boolean(item.active);
+                          const iconCol = tintActive
+                            ? palette.onTint
+                            : item.muted
+                              ? moreMutedColor
+                              : moreTextColor;
+                          return (
+                            <Pressable
+                              key={item.key}
+                              style={styles.iosMoreCell}
+                              onPress={item.onPress}
+                              accessibilityRole="button"
+                              accessibilityLabel={item.label}
+                            >
+                              <LiquidGlassView
+                                variant="regular"
+                                interactive
+                                borderRadius={22}
+                                tintColor={tintActive ? palette.tint : undefined}
+                                style={styles.iosMorePill}
+                              >
+                                <MaterialCommunityIcons
+                                  name={item.icon as any}
+                                  size={20}
+                                  color={iconCol}
+                                />
+                                <Text
+                                  numberOfLines={1}
+                                  style={[styles.iosMorePillText, { color: iconCol }]}
+                                >
+                                  {item.label}
+                                </Text>
+                              </LiquidGlassView>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </ScrollView>
+                </View>
+              </Modal>
+            );
+          }
+
+          return (
+            <View style={styles.inlineSheetRoot} pointerEvents="auto">
+              <View style={styles.modalShade}>
+                <Pressable style={StyleSheet.absoluteFill} onPress={() => setMoreVisible(false)} />
+                <View
+                  style={[
+                    styles.morePanel,
+                    {
+                      backgroundColor: pocket ? '#181923' : palette.surface,
+                      paddingLeft: Math.max(14, duoStageInsets.left + 12),
+                      paddingRight: Math.max(14, duoStageInsets.right + 12),
+                      paddingBottom: Math.max(insets.bottom + 12, 24),
+                    },
+                  ]}
+                >
+                  {!pocket && (
+                    <View style={styles.moreHeader}>
+                      <Text style={[styles.moreTitle, { color: palette.label }]}>
+                        {t('播放器功能')}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => setMoreVisible(false)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={20}
+                          color={palette.labelSecondary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  <ScrollView style={{ maxHeight: screenH * 0.6 }}>
+                    <View style={styles.moreGrid}>
+                      {menuItems.map((item) => (
+                        <TouchableOpacity
+                          key={item.key}
+                          style={styles.moreItem}
+                          onPress={item.onPress}
+                        >
+                          <MaterialCommunityIcons
+                            name={item.icon as any}
+                            size={pocket ? 28 : 22}
+                            color={
+                              item.active
+                                ? palette.tint
+                                : item.muted
+                                  ? '#9294a0'
+                                  : pocket
+                                    ? '#fff'
+                                    : palette.labelSecondary
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.moreLabel,
+                              pocket ? styles.pocketMoreLabel : { color: palette.labelSecondary },
+                              item.active ? { color: palette.tint } : null,
+                            ]}
+                          >
+                            {item.label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </ScrollView>
+                </View>
               </View>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+            </View>
+          );
+        })()
+      ) : null}
     </>
   );
 }
@@ -1499,49 +2290,81 @@ const styles = StyleSheet.create({
     zIndex: 35,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 8,
   },
-  pocketIdentity: {
-    maxWidth: '50%',
+  pocketIdentityWrap: {
+    maxWidth: '46%',
     minWidth: 0,
     flexShrink: 1,
-    height: 34,
+  },
+  pocketIdentity: {
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 18,
-    paddingRight: 8,
+    borderRadius: 22,
+    paddingLeft: 4,
+    paddingRight: 12,
     backgroundColor: 'rgba(20,20,24,0.42)',
   },
-  pocketAvatar: { flexShrink: 0, width: 32, height: 32, borderRadius: 16, marginRight: 4 },
+  pocketAnnounceWrap: { flexShrink: 0 },
+  pocketAnnouncePill: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 13,
+    borderRadius: 22,
+    backgroundColor: 'rgba(20,20,24,0.42)',
+  },
+  pocketAnnounceText: {
+    color: '#fff',
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  pocketAvatar: { flexShrink: 0, width: 36, height: 36, borderRadius: 18, marginRight: 6 },
   pocketAvatarFallback: {
     flexShrink: 0,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    marginRight: 4,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    marginRight: 6,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
-  pocketName: { color: '#fff', fontSize: 12, fontFamily: fontFamily.system, flexShrink: 1 },
+  pocketName: {
+    color: '#fff',
+    fontSize: 14,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
   pocketAudience: {
     flexShrink: 0,
-    height: 32,
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    borderRadius: 16,
+    gap: 5,
+    paddingHorizontal: 12,
+    borderRadius: 22,
     backgroundColor: 'rgba(20,20,24,0.42)',
   },
-  pocketAudienceText: { color: '#fff', fontSize: 12, fontFamily: fontFamily.system, flexShrink: 0 },
-  pocketRank: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', minHeight: 34 },
+  pocketAudienceText: {
+    color: '#fff',
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    flexShrink: 0,
+  },
+  pocketRankWrap: { flexShrink: 0 },
+  pocketRank: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', minHeight: 44 },
   pocketRankAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.7)',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.8)',
   },
   pocketRankAvatarFallback: {
     alignItems: 'center',
@@ -1549,23 +2372,34 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(20,20,24,0.5)',
   },
   pocketRankFallback: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(20,20,24,0.42)',
   },
   pocketCircle: {
     flexShrink: 0,
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(20,20,24,0.45)',
   },
-  pocketClose: { width: 36, height: 36, borderRadius: 18 },
+  pocketClose: { width: 44, height: 44, borderRadius: 22 },
+  titleGlassPill: {
+    height: 44,
+    maxWidth: '68%',
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    justifyContent: 'center',
+  },
+  inlineSheetRoot: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 90,
+  },
   pocketBottomRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   pocketInputWrap: { flex: 1, minWidth: 0 },
   pocketComments: {
@@ -1576,7 +2410,12 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 5,
   },
+  pocketCommentsDeck: {
+    flex: 1,
+    width: '100%',
+  },
   pocketHistoryList: { height: 160, width: '100%' },
+  pocketHistoryListDeck: { flex: 1, width: '100%' },
   pocketScrollBottom: {
     position: 'absolute',
     right: 0,
@@ -1589,21 +2428,49 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(30,30,36,0.78)',
     elevation: 4,
   },
+  pocketScrollBottomIos: {
+    position: 'absolute',
+    right: 0,
+    bottom: 4,
+  },
+  pocketScrollBottomInner: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pocketHistoryContent: {
     alignItems: 'flex-start',
     gap: 5,
   },
+  pocketGlassHost: {
+    backgroundColor: 'transparent',
+    overflow: 'hidden',
+  },
+  pocketRankGlass: {
+    height: 44,
+    paddingHorizontal: 6,
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
   pocketComment: {
     maxWidth: '100%',
-    minHeight: 30,
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 5,
-    backgroundColor: 'rgba(18,18,22,0.32)',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 18,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(10,11,16,0.64)',
   },
-  pocketCommentHighlight: { backgroundColor: 'rgba(103,73,187,0.58)' },
+  pocketCommentHighlight: {
+    backgroundColor: 'rgba(103,73,187,0.74)',
+    borderColor: 'rgba(255,255,255,0.24)',
+  },
   pocketCommentAvatar: { width: 20, height: 20, borderRadius: 10, marginRight: 4 },
   pocketCommentAvatarFallback: {
     width: 20,
@@ -1889,6 +2756,127 @@ const styles = StyleSheet.create({
   moreGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12 },
   moreItem: { width: '25%', alignItems: 'center', paddingVertical: 12 },
   moreLabel: { fontSize: 11, marginTop: 5, textAlign: 'center' },
+  centerPlayGlass: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  centerPlayGlassSm: { width: 40, height: 40, borderRadius: 20 },
+  seekFlashGlass: {
+    height: 40,
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    overflow: 'visible',
+  },
+  iosProgressGlass: {
+    height: 44,
+    borderRadius: 22,
+    paddingHorizontal: 10,
+    overflow: 'visible',
+  },
+  iosReplayBarRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  iosProgressGlassFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  tapCatcher: {
+    zIndex: 12,
+  },
+  iosProgressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  iosProgressFill: { height: 4, borderRadius: 2 },
+  iosProgressThumb: {
+    top: 15,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    marginLeft: -7,
+  },
+  iosCtrlIsland: {
+    height: 44,
+    borderRadius: 22,
+    paddingHorizontal: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  iosSheetRoot: { flex: 1, backgroundColor: 'transparent' },
+  iosSheetScroll: { flexGrow: 1 },
+  iosSheetInner: { paddingHorizontal: 20, paddingTop: 22 },
+  iosSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+  },
+  iosSheetTitle: {
+    fontSize: 18,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+  },
+  iosSheetCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosMoreGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  iosMoreCell: {
+    width: '48%',
+    flexGrow: 1,
+  },
+  iosMorePill: {
+    height: 46,
+    borderRadius: 22,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    overflow: 'visible',
+  },
+  iosMorePillText: {
+    fontSize: 14,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  iosRateGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  iosRateCell: {
+    width: '30%',
+    flexGrow: 1,
+  },
+  iosRatePill: {
+    height: 46,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
 });
 
 export default PlayerChrome;

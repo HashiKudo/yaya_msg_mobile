@@ -21,6 +21,15 @@ import {
   ensureDeviceId,
 } from './pocketHeaders';
 
+function isIosRuntime(): boolean {
+  try {
+    const rn = require('react-native') as { Platform?: { OS?: string } };
+    return rn?.Platform?.OS === 'ios';
+  } catch {
+    return false;
+  }
+}
+
 function tokenFromStore(): string {
   return normalizePocketToken(useSettingsStore.getState().settings.p48Token);
 }
@@ -1254,27 +1263,28 @@ export const pocketApi = {
 
   async getOpenLiveOne(liveId: string) {
     const id = String(liveId);
+    const hlsReq = {
+      url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
+      payload: { liveId: id, streamProtocol: 'HLS' },
+      tokenRequired: false,
+      label: 'open live one hls',
+    };
+    const defaultReq = {
+      url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
+      payload: { liveId: id },
+      tokenRequired: false,
+      label: 'open live one',
+    };
+    const flvReq = {
+      url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
+      payload: { liveId: id, streamProtocol: 'FLV' },
+      tokenRequired: false,
+      label: 'open live one flv',
+    };
+    // iOS AVPlayer cannot decode raw RTMP/FLV streams (AVFoundationErrorDomain -11828);
+    // request signed HTTPS HLS (.m3u8) first on iOS.
     return tryPocketPost(
-      [
-        {
-          url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
-          payload: { liveId: id },
-          tokenRequired: false,
-          label: 'open live one',
-        },
-        {
-          url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
-          payload: { liveId: id, streamProtocol: 'FLV' },
-          tokenRequired: false,
-          label: 'open live one flv',
-        },
-        {
-          url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
-          payload: { liveId: id, streamProtocol: 'HLS' },
-          tokenRequired: false,
-          label: 'open live one hls',
-        },
-      ],
+      isIosRuntime() ? [hlsReq, defaultReq, flvReq] : [defaultReq, flvReq, hlsReq],
       '获取公演详情失败',
     );
   },
@@ -1300,27 +1310,26 @@ export const pocketApi = {
 
   async getLiveOne(liveId: string) {
     const id = String(liveId);
+    const hlsReq = {
+      url: `${BASE}/live/api/v1/live/getLiveOne`,
+      payload: { liveId: id, streamProtocol: 'HLS' },
+      tokenRequired: false,
+      label: 'live one hls',
+    };
+    const defaultReq = {
+      url: `${BASE}/live/api/v1/live/getLiveOne`,
+      payload: { liveId: id },
+      tokenRequired: false,
+      label: 'live one',
+    };
+    const flvReq = {
+      url: `${BASE}/live/api/v1/live/getLiveOne`,
+      payload: { liveId: id, streamProtocol: 'FLV' },
+      tokenRequired: false,
+      label: 'live one flv',
+    };
     return tryPocketPost(
-      [
-        {
-          url: `${BASE}/live/api/v1/live/getLiveOne`,
-          payload: { liveId: id },
-          tokenRequired: false,
-          label: 'live one',
-        },
-        {
-          url: `${BASE}/live/api/v1/live/getLiveOne`,
-          payload: { liveId: id, streamProtocol: 'FLV' },
-          tokenRequired: false,
-          label: 'live one flv',
-        },
-        {
-          url: `${BASE}/live/api/v1/live/getLiveOne`,
-          payload: { liveId: id, streamProtocol: 'HLS' },
-          tokenRequired: false,
-          label: 'live one hls',
-        },
-      ],
+      isIosRuntime() ? [hlsReq, defaultReq, flvReq] : [defaultReq, flvReq, hlsReq],
       '获取直播详情失败',
     );
   },
@@ -2186,7 +2195,7 @@ export const pocketApi = {
       'https://meetapi-v2.meet48.xyz/meet48-api/live/api/v1/live/getLiveOne',
       {
         method: 'POST',
-        body: { liveId: String(liveId), streamProtocol: 'RTMP' },
+        body: { liveId: String(liveId), streamProtocol: isIosRuntime() ? 'HLS' : 'RTMP' },
         headers: createMeet48Headers(),
       },
     );

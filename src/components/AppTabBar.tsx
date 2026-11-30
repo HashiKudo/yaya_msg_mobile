@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing,
@@ -10,7 +10,10 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassSurface } from './GlassSurface';
+import { useDuoLayout } from '../hooks/useDuoLayout';
+import { triggerDuoSelectionHaptic } from '../native/DuoLayout';
 import { usePalette, motion } from '../theme';
 import { typography } from '../theme/typography';
 
@@ -32,31 +35,29 @@ const BAR_HEIGHT = 64;
 const BAR_PAD = 4;
 const INNER_RADIUS = (BAR_HEIGHT - BAR_PAD * 2) / 2;
 
-const PILL_SPRING = { damping: 22, stiffness: 300 } as const;
+const PILL_TIMING = { duration: 170, easing: Easing.out(Easing.cubic) } as const;
+const LENS_SPRING = { damping: 24, stiffness: 460, mass: 0.7 } as const;
 
 const TabCell = React.memo(function TabCell({
   item,
   active,
+  hovered,
   width,
 }: {
   item: TabBarItem;
   active: boolean;
+  hovered: boolean;
   width: number;
 }) {
   const palette = usePalette();
   const popSV = useSharedValue(1);
-  const prevActiveRef = useRef(active);
 
   useEffect(() => {
-    const prev = prevActiveRef.current;
-    prevActiveRef.current = active;
-    if (active && !prev) {
-      popSV.value = 0.92;
-      popSV.value = withSpring(1, { damping: 20, stiffness: 320 });
-    } else if (!active && prev) {
-      popSV.value = 1;
-    }
-  }, [active, popSV]);
+    popSV.value = withTiming(hovered ? 1.07 : 1, {
+      duration: 110,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [hovered, popSV]);
 
   const iconAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: popSV.value }],
@@ -107,22 +108,24 @@ export const AppTabBar = React.memo(function AppTabBar({
 }: AppTabBarProps) {
   const palette = usePalette();
   const isDark = palette.name === 'dark';
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, bottomBarInsets } = useDuoLayout();
+  const padLeft = Math.max(16, bottomBarInsets.left + 12);
+  const padRight = Math.max(16, bottomBarInsets.right + 12);
+  const padBottom = Platform.OS === 'ios' ? Math.max(12, bottomBarInsets.bottom) : 16;
 
   const activeIndex = Math.max(
     0,
     items.findIndex((it) => it.key === activeKey),
   );
 
-  const availableW = Math.min(winW, 520) - 32 - BAR_PAD * 2;
+  const availableW = Math.min(Math.max(160, winW - padLeft - padRight), 520 - 32) - BAR_PAD * 2;
   const cellW = Math.max(1, Math.floor(availableW / Math.max(1, items.length)));
 
   const posSV = useSharedValue(activeIndex * cellW);
-  const dragStartSV = useSharedValue(activeIndex * cellW);
   const dragScaleSV = useSharedValue(1);
   const dragStretchSV = useSharedValue(1);
+  const liftSV = useSharedValue(0);
   const draggingSV = useSharedValue(false);
-  const followFingerSV = useSharedValue(false);
   const cellWSV = useSharedValue(cellW);
   const countSV = useSharedValue(items.length);
   const idxSV = useSharedValue(activeIndex);
@@ -172,7 +175,7 @@ export const AppTabBar = React.memo(function AppTabBar({
     targetIdxSV.value = activeIndex;
     if (!draggingSV.value && (idxChanged || widthChanged)) {
       lastSpringIdxRef.current = activeIndex;
-      posSV.value = withSpring(activeIndex * cellW, PILL_SPRING);
+      posSV.value = withTiming(activeIndex * cellW, PILL_TIMING);
     }
   }, [activeIndex, cellW, items.length, cellWSV, countSV, draggingSV, idxSV, posSV, targetIdxSV]);
 
@@ -201,7 +204,7 @@ export const AppTabBar = React.memo(function AppTabBar({
         if (!draggingSV.value && activeIndexRef.current !== nextIdx) {
           lastSpringIdxRef.current = activeIndexRef.current;
           targetIdxSV.value = activeIndexRef.current;
-          posSV.value = withSpring(activeIndexRef.current * cellWRef.current, PILL_SPRING);
+          posSV.value = withTiming(activeIndexRef.current * cellWRef.current, PILL_TIMING);
         }
       }, 1800);
     },
@@ -216,87 +219,17 @@ export const AppTabBar = React.memo(function AppTabBar({
     [commitIndex],
   );
 
+  const fireHaptic = useCallback(() => {
+    triggerDuoSelectionHaptic();
+  }, []);
+
+  // Tap-first + fluid Liquid Glass horizontal slide:
+  // Single taps always win immediately with crisp short glide; dragging >= 6pt activates
+  // 1:1 finger tracking with subtle lens lift and Taptic ticks across tabs.
   const composedGesture = useMemo(() => {
-    const pan = Gesture.Pan()
-      .activeOffsetX([-14, 14])
-      .failOffsetY([-12, 12])
-      .maxPointers(1)
-      .onStart((e) => {
-        'worklet';
-        const cw = cellWSV.value;
-        const n = countSV.value;
-        if (cw <= 0 || n <= 1) return;
-        const limit = (n - 1) * cw;
-        draggingSV.value = true;
-        dragScaleSV.value = withSpring(1.08, { damping: 20, stiffness: 320 });
-        dragStretchSV.value = withSpring(1.04, { damping: 20, stiffness: 320 });
-        const fingerX = e.x - BAR_PAD;
-        const indCenter = posSV.value + cw / 2;
-        if (Math.abs(fingerX - indCenter) <= cw * 0.65) {
-          followFingerSV.value = false;
-          dragStartSV.value = posSV.value;
-        } else {
-          followFingerSV.value = true;
-          const next = Math.min(limit, Math.max(0, fingerX - cw / 2));
-          dragStartSV.value = next;
-          posSV.value = withSpring(next, { damping: 24, stiffness: 360 });
-        }
-        const h = Math.min(n - 1, Math.max(0, Math.round(posSV.value / cw)));
-        lastHoverSV.value = h;
-        runOnJS(setHoverIndex)(h);
-      })
-      .onUpdate((e) => {
-        'worklet';
-        const cw = cellWSV.value;
-        const n = countSV.value;
-        if (cw <= 0 || n <= 1) return;
-        const limit = (n - 1) * cw;
-        const nx = followFingerSV.value
-          ? Math.min(limit, Math.max(0, e.x - BAR_PAD - cw / 2))
-          : Math.min(limit, Math.max(0, dragStartSV.value + e.translationX));
-        posSV.value = nx;
-        const moved = Math.abs(nx - dragStartSV.value) / cw;
-        dragStretchSV.value = Math.min(1.24, 1.04 + moved * 0.2);
-        const h = Math.min(n - 1, Math.max(0, Math.round(nx / cw)));
-        if (h !== lastHoverSV.value) {
-          lastHoverSV.value = h;
-          runOnJS(setHoverIndex)(h);
-        }
-      })
-      .onEnd((e, success) => {
-        'worklet';
-        const cw = cellWSV.value;
-        const n = countSV.value;
-        draggingSV.value = false;
-        dragScaleSV.value = withSpring(1, PILL_SPRING);
-        dragStretchSV.value = withSpring(1, PILL_SPRING);
-        lastHoverSV.value = -1;
-        if (cw <= 0 || n <= 0) {
-          runOnJS(finishDrag)(idxSV.value, false);
-          return;
-        }
-        const curIdx = idxSV.value;
-        if (!success) {
-          posSV.value = withSpring(curIdx * cw, PILL_SPRING);
-          runOnJS(finishDrag)(curIdx, false);
-          return;
-        }
-        let h = Math.min(n - 1, Math.max(0, Math.round(posSV.value / cw)));
-
-        if (
-          !followFingerSV.value &&
-          h === curIdx &&
-          (Math.abs(e.translationX) >= Math.min(18, cw * 0.22) || Math.abs(e.velocityX) >= 120)
-        ) {
-          h = Math.min(n - 1, Math.max(0, curIdx + (e.translationX > 0 ? 1 : -1)));
-        }
-        targetIdxSV.value = h;
-        posSV.value = withSpring(h * cw, PILL_SPRING);
-        runOnJS(finishDrag)(h, h !== curIdx);
-      });
-
     const tap = Gesture.Tap()
       .maxDistance(12)
+      .maxDuration(350)
       .onEnd((e, success) => {
         'worklet';
         if (!success) return;
@@ -306,24 +239,109 @@ export const AppTabBar = React.memo(function AppTabBar({
         const h = Math.min(n - 1, Math.max(0, Math.floor((e.x - BAR_PAD) / cw)));
         if (h !== targetIdxSV.value) {
           targetIdxSV.value = h;
-          posSV.value = withSpring(h * cw, PILL_SPRING);
+          posSV.value = withTiming(h * cw, PILL_TIMING);
+          runOnJS(fireHaptic)();
           runOnJS(commitIndex)(h);
         }
       });
 
-    return Gesture.Race(pan, tap);
+    const pan = Gesture.Pan()
+      .activeOffsetX([-6, 6])
+      .failOffsetY([-18, 18])
+      .maxPointers(1)
+      .onStart((e) => {
+        'worklet';
+        const cw = cellWSV.value;
+        const n = countSV.value;
+        if (cw <= 0 || n <= 1) return;
+        const limit = (n - 1) * cw;
+        draggingSV.value = true;
+        liftSV.value = withTiming(1, { duration: 80 });
+        dragScaleSV.value = withSpring(1.1, LENS_SPRING);
+        dragStretchSV.value = withSpring(1.1, LENS_SPRING);
+        const clamped = Math.min(limit, Math.max(0, e.x - BAR_PAD - cw / 2));
+        posSV.value = clamped;
+        const h = Math.min(n - 1, Math.max(0, Math.round(clamped / cw)));
+        lastHoverSV.value = h;
+        runOnJS(setHoverIndex)(h);
+        if (h !== idxSV.value) {
+          runOnJS(fireHaptic)();
+        }
+      })
+      .onUpdate((e) => {
+        'worklet';
+        const cw = cellWSV.value;
+        const n = countSV.value;
+        if (cw <= 0 || n <= 1) return;
+        const limit = (n - 1) * cw;
+        const raw = e.x - BAR_PAD - cw / 2;
+        let nx = raw;
+        if (raw < 0) nx = raw * 0.2;
+        else if (raw > limit) nx = limit + (raw - limit) * 0.2;
+        posSV.value = nx;
+        const speedFactor = Math.min(1, Math.abs(e.velocityX) / 1000);
+        dragStretchSV.value = 1.1 + speedFactor * 0.1;
+        dragScaleSV.value = 1.1 - speedFactor * 0.04;
+        const h = Math.min(n - 1, Math.max(0, Math.round(Math.min(limit, Math.max(0, raw)) / cw)));
+        if (h !== lastHoverSV.value) {
+          lastHoverSV.value = h;
+          runOnJS(setHoverIndex)(h);
+          runOnJS(fireHaptic)();
+        }
+      })
+      .onEnd((e, success) => {
+        'worklet';
+        const cw = cellWSV.value;
+        const n = countSV.value;
+        draggingSV.value = false;
+        liftSV.value = withTiming(0, { duration: 120 });
+        dragScaleSV.value = withTiming(1, PILL_TIMING);
+        dragStretchSV.value = withTiming(1, PILL_TIMING);
+        lastHoverSV.value = -1;
+        if (cw <= 0 || n <= 0) {
+          runOnJS(finishDrag)(idxSV.value, false);
+          return;
+        }
+        const curIdx = idxSV.value;
+        if (!success) {
+          posSV.value = withTiming(curIdx * cw, PILL_TIMING);
+          runOnJS(finishDrag)(curIdx, false);
+          return;
+        }
+        const limit = (n - 1) * cw;
+        const raw = e.x - BAR_PAD - cw / 2;
+        const clamped = Math.min(limit, Math.max(0, raw));
+        const h = Math.min(n - 1, Math.max(0, Math.round(clamped / cw)));
+        targetIdxSV.value = h;
+        posSV.value = withTiming(h * cw, PILL_TIMING);
+        runOnJS(finishDrag)(h, h !== curIdx);
+      })
+      .onFinalize(() => {
+        'worklet';
+        if (draggingSV.value) {
+          draggingSV.value = false;
+          liftSV.value = withTiming(0, { duration: 120 });
+          dragScaleSV.value = withTiming(1, PILL_TIMING);
+          dragStretchSV.value = withTiming(1, PILL_TIMING);
+          lastHoverSV.value = -1;
+          posSV.value = withTiming(idxSV.value * cellWSV.value, PILL_TIMING);
+          runOnJS(setHoverIndex)(null);
+        }
+      });
+
+    return Gesture.Race(tap, pan);
   }, [
     cellWSV,
     commitIndex,
     countSV,
     dragScaleSV,
-    dragStartSV,
     dragStretchSV,
     draggingSV,
     finishDrag,
-    followFingerSV,
+    fireHaptic,
     idxSV,
     lastHoverSV,
+    liftSV,
     posSV,
     targetIdxSV,
   ]);
@@ -334,6 +352,7 @@ export const AppTabBar = React.memo(function AppTabBar({
       { scaleX: dragStretchSV.value },
       { scaleY: dragScaleSV.value },
     ],
+    shadowOpacity: 0.05 + liftSV.value * 0.16,
   }));
 
   const barVisibility = useSharedValue(hidden ? 0 : 1);
@@ -351,43 +370,99 @@ export const AppTabBar = React.memo(function AppTabBar({
   }));
 
   const litIndex = hoverIndex ?? activeIndex;
+  const useNativeLiquidGlass = Platform.OS === 'ios';
+  const totalBarW = items.length * cellW + BAR_PAD * 2;
+
+  const barInner = (
+    <>
+      <Reanimated.View
+        pointerEvents="none"
+        style={[styles.indicator, { width: cellW }, indicatorAnimStyle]}
+      >
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: INNER_RADIUS,
+              borderCurve: 'continuous',
+              backgroundColor: useNativeLiquidGlass
+                ? hoverIndex !== null
+                  ? isDark
+                    ? 'rgba(255,255,255,0.22)'
+                    : 'rgba(255,255,255,0.42)'
+                  : isDark
+                    ? 'rgba(255,255,255,0.16)'
+                    : 'rgba(255,255,255,0.56)'
+                : hoverIndex !== null
+                  ? isDark
+                    ? 'rgba(255,255,255,0.11)'
+                    : 'rgba(255,255,255,0.62)'
+                  : isDark
+                    ? 'rgba(255,255,255,0.16)'
+                    : 'rgba(255,255,255,0.78)',
+              borderWidth: useNativeLiquidGlass ? 1 : StyleSheet.hairlineWidth,
+              borderColor: useNativeLiquidGlass
+                ? isDark
+                  ? 'rgba(255,255,255,0.28)'
+                  : 'rgba(255,255,255,0.82)'
+                : isDark
+                  ? 'rgba(255,255,255,0.18)'
+                  : 'rgba(255,255,255,0.88)',
+            },
+          ]}
+        />
+      </Reanimated.View>
+      {items.map((item, i) => (
+        <TabCell
+          key={item.key}
+          item={item}
+          active={i === litIndex}
+          hovered={hoverIndex === i}
+          width={cellW}
+        />
+      ))}
+    </>
+  );
+
+  if (useNativeLiquidGlass) {
+    if (hidden) return null;
+    return (
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.outer,
+          { paddingLeft: padLeft, paddingRight: padRight, paddingBottom: padBottom },
+        ]}
+      >
+        <GestureDetector gesture={composedGesture}>
+          <View style={[styles.liquidBarHost, { width: totalBarW }]}>
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={BAR_HEIGHT / 2}
+              style={StyleSheet.absoluteFill}
+            />
+            {barInner}
+          </View>
+        </GestureDetector>
+      </View>
+    );
+  }
 
   return (
     <Reanimated.View
       pointerEvents={hidden ? 'none' : 'box-none'}
       accessibilityElementsHidden={hidden}
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
-      style={[styles.outer, { paddingBottom: 16 }, barAnimStyle]}
+      style={[
+        styles.outer,
+        { paddingLeft: padLeft, paddingRight: padRight, paddingBottom: padBottom },
+        barAnimStyle,
+      ]}
     >
       <GestureDetector gesture={composedGesture}>
         <GlassSurface role="bar" radius={BAR_HEIGHT / 2} frostedOnly={hidden} style={styles.bar}>
-          <Reanimated.View
-            pointerEvents="none"
-            style={[styles.indicator, { width: cellW }, indicatorAnimStyle]}
-          >
-            <View
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  borderRadius: INNER_RADIUS,
-                  borderCurve: 'continuous',
-                  backgroundColor:
-                    hoverIndex !== null
-                      ? isDark
-                        ? 'rgba(255,255,255,0.11)'
-                        : 'rgba(255,255,255,0.62)'
-                      : isDark
-                        ? 'rgba(255,255,255,0.16)'
-                        : 'rgba(255,255,255,0.78)',
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: isDark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.88)',
-                },
-              ]}
-            />
-          </Reanimated.View>
-          {items.map((item, i) => (
-            <TabCell key={item.key} item={item} active={i === litIndex} width={cellW} />
-          ))}
+          {barInner}
         </GlassSurface>
       </GestureDetector>
     </Reanimated.View>
@@ -423,13 +498,40 @@ const styles = StyleSheet.create({
       default: null,
     }),
   },
-
+  liquidBarHost: {
+    flexDirection: 'row',
+    borderRadius: BAR_HEIGHT / 2,
+    borderCurve: 'continuous',
+    paddingVertical: BAR_PAD,
+    paddingHorizontal: BAR_PAD,
+    height: BAR_HEIGHT,
+    minHeight: BAR_HEIGHT,
+    overflow: 'visible',
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.12,
+        shadowRadius: 16,
+      },
+      default: null,
+    }),
+  },
   indicator: {
     position: 'absolute',
     top: BAR_PAD,
     bottom: BAR_PAD,
     left: BAR_PAD,
     borderRadius: INNER_RADIUS,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 3 },
+        shadowOpacity: 0.08,
+        shadowRadius: 10,
+      },
+      default: null,
+    }),
   },
   cell: {
     alignItems: 'center',

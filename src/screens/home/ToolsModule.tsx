@@ -12,23 +12,38 @@ import type { NavItem } from './types';
 export interface ToolsModuleProps {
   toolChips: NavItem[];
   quickCellW: number;
+  stageInsets?: { left: number; right: number };
   onPressItem: (item: NavItem) => void;
 }
 
-export default function ToolsModule({ toolChips, quickCellW, onPressItem }: ToolsModuleProps) {
+export default function ToolsModule({
+  toolChips,
+  quickCellW,
+  stageInsets,
+  onPressItem,
+}: ToolsModuleProps) {
   const { t } = useI18n();
   const palette = usePalette();
+  const insetLeft = stageInsets?.left ?? 0;
+  const insetRight = stageInsets?.right ?? 0;
 
   return (
-    <View style={styles.sectionOuter}>
-      <SectionTitle icon="tools" title={t('工具')} />
+    <View style={{ marginBottom: 12 }}>
+      <View style={{ paddingLeft: spacing.md + insetLeft, paddingRight: spacing.md + insetRight }}>
+        <SectionTitle icon="tools" title={t('工具')} />
+      </View>
       <FadeInView delay={0} duration={320}>
         <View style={{ position: 'relative' }}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.toolChipsContent}
-            style={{ marginHorizontal: -spacing.md }}
+            contentContainerStyle={[
+              styles.toolChipsContent,
+              {
+                paddingLeft: spacing.md + insetLeft,
+                paddingRight: spacing.md + insetRight,
+              },
+            ]}
           >
             {toolChips.map((item) => (
               <ScalePressable

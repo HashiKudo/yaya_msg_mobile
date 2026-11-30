@@ -3,7 +3,7 @@
     "name": "牙牙消息",
     "slug": "yaya-msg-mobile",
     "version": "2.10.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -11,6 +11,49 @@
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#ECEDF1"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.yk1z.yayamsg",
+      "buildNumber": "3000018",
+      "infoPlist": {
+        "UIRequiresFullScreen": false,
+        "UIBackgroundModes": ["audio"],
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        },
+        "NSPhotoLibraryUsageDescription": "用于选择图片发送房间消息或自定义应用背景",
+        "NSPhotoLibraryAddUsageDescription": "用于保存成员图片与视频到系统相册",
+        "NSCameraUsageDescription": "用于扫码登录及拍摄图片",
+        "NSMicrophoneUsageDescription": "用于录制语音消息",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "UIAppFonts": ["MaterialCommunityIcons.ttf"],
+        "UIApplicationSceneManifest": {
+          "UIApplicationSupportsMultipleScenes": false,
+          "UISceneConfigurations": {
+            "UIWindowSceneSessionRoleApplication": [
+              {
+                "UISceneConfigurationName": "Default Configuration",
+                "UISceneDelegateClassName": "SceneDelegate"
+              }
+            ]
+          }
+        },
+        "CFBundleLocalizations": ["zh_CN", "zh_TW", "en", "ja", "ko"],
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {

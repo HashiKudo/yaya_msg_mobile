@@ -1,4 +1,4 @@
-import { DeviceEventEmitter, NativeModules, Platform } from 'react-native';
+import { DeviceEventEmitter, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
 interface PocketNimQChatNative {
   connect(appKey: string, account: string, token: string): Promise<boolean>;
@@ -15,9 +15,15 @@ interface PocketNimQChatNative {
 }
 
 const native: PocketNimQChatNative | undefined = (NativeModules as any)?.PocketNimQChat;
+let iosEmitter: NativeEventEmitter | null = null;
+function getIosEmitter(): NativeEventEmitter | null {
+  if (Platform.OS !== 'ios' || !native) return null;
+  if (!iosEmitter) iosEmitter = new NativeEventEmitter(native as any);
+  return iosEmitter;
+}
 
 export function isPocketNimQChatAvailable(): boolean {
-  return Platform.OS === 'android' && !!native;
+  return (Platform.OS === 'android' || Platform.OS === 'ios') && !!native;
 }
 
 export interface QChatNativeMessage {
@@ -94,9 +100,16 @@ export async function qchatSendCustom(
 export function onQChatStatus(
   listener: (status: { state: string; detail: string }) => void,
 ): () => void {
-  const sub = DeviceEventEmitter.addListener('PocketNimQChat:status', (e: any) => {
+  const handler = (e: any) => {
     listener({ state: String(e?.state || 'idle'), detail: String(e?.detail || '') });
-  });
+  };
+  if (Platform.OS === 'ios') {
+    const emitter = getIosEmitter();
+    if (!emitter) return () => {};
+    const sub = emitter.addListener('PocketNimQChat:status', handler);
+    return () => sub.remove();
+  }
+  const sub = DeviceEventEmitter.addListener('PocketNimQChat:status', handler);
   return () => sub.remove();
 }
 
@@ -118,6 +131,14 @@ export function onQChatMessage(listener: (message: QChatNativeMessage) => void):
     msgIdClient: String(e?.msgIdClient || e?.uuid || ''),
     msgIdServer: String(e?.msgIdServer || ''),
   });
+  if (Platform.OS === 'ios') {
+    const emitter = getIosEmitter();
+    if (!emitter) return () => {};
+    const sub = emitter.addListener('PocketNimQChat:message', (e: any) => {
+      listener(mapOne(e));
+    });
+    return () => sub.remove();
+  }
   const subOld = DeviceEventEmitter.addListener('PocketNimQChat:message', (e: any) => {
     listener(mapOne(e));
   });

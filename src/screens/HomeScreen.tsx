@@ -6,6 +6,8 @@ import { CompositeNavigationProp } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { StackNavigationProp } from '@react-navigation/stack';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 import { usePocketAccountSummary } from '../hooks/usePocketAccountSummary';
 import { RootStackParamList, TabParamList } from '../navigation/types';
 import { useSettingsStore, useMemberStore, useUiStore } from '../store';
@@ -253,12 +255,16 @@ export default function HomeScreen() {
   const showPerformances = order.some((m) => m.key === 'performances');
   const palette = usePalette();
   const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const { t } = useI18n();
   const token = settings.p48Token;
   const account = usePocketAccountSummary(token);
 
   const { width: winW } = useWindowDimensions();
-  const quickCellW = (winW - spacing.md * 2 - 24) / 4;
+  const effectiveW = Math.max(220, winW - stageInsets.left - stageInsets.right);
+  const quickCellW = (effectiveW - spacing.md * 2 - 24) / 4;
 
   const [lives, setLives] = useState<LiveCardItem[]>([]);
   const [livesOk, setLivesOk] = useState(false);
@@ -1041,7 +1047,11 @@ export default function HomeScreen() {
     [navigation],
   );
 
-  const headerOffset = getFloatingHeaderOffset(insets.top);
+  const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
+  const stagePadStyle =
+    stageInsets.left > 0 || stageInsets.right > 0
+      ? { paddingLeft: stageInsets.left, paddingRight: stageInsets.right }
+      : undefined;
 
   return (
     <View style={[styles.outer, { backgroundColor: getPageBackground() }]}>
@@ -1085,12 +1095,19 @@ export default function HomeScreen() {
         contentContainerStyle={{
           paddingTop: headerOffset,
 
-          paddingBottom: 92 + insets.bottom,
+          paddingBottom:
+            (duo.railPlacement === 'bottom' ? 92 : 24) +
+            Math.max(insets.bottom, duo.bottomBarInsets.bottom),
         }}
         showsVerticalScrollIndicator={false}
       >
         {!token ? (
-          <View style={{ paddingHorizontal: spacing.md }}>
+          <View
+            style={{
+              paddingLeft: spacing.md + stageInsets.left,
+              paddingRight: spacing.md + stageInsets.right,
+            }}
+          >
             <ScalePressable
               style={{ marginBottom: spacing.xl }}
               onPress={() => handleNav({ title: '', desc: '', route: 'LoginScreen', icon: '' })}
@@ -1136,6 +1153,7 @@ export default function HomeScreen() {
                   livesError={livesError}
                   bannerCount={bannerCount}
                   safeBannerIndex={safeBannerIndex}
+                  stageInsets={stageInsets}
                   onRetry={fetchLives}
                   onPressAll={() => handleNav({ title: '', desc: '', route: 'Media', icon: '' })}
                   onPressLive={openLive}
@@ -1145,48 +1163,51 @@ export default function HomeScreen() {
               );
             case 'performances':
               return (
-                <PerformancesModule
-                  key={mod.key}
-                  gongyanOk={gongyanOk}
-                  gongyanError={gongyanError}
-                  liveRooms={liveGongyanRooms}
-                  gongyanInfo={gongyanInfo}
-                  onRetry={() => {
-                    setGongyanError('');
-                    fetchGongyanStatus();
-                  }}
-                  onPressAll={openGongyanAll}
-                  onPressRoom={openGongyanRoom}
-                />
+                <View key={mod.key} style={stagePadStyle}>
+                  <PerformancesModule
+                    gongyanOk={gongyanOk}
+                    gongyanError={gongyanError}
+                    liveRooms={liveGongyanRooms}
+                    gongyanInfo={gongyanInfo}
+                    onRetry={() => {
+                      setGongyanError('');
+                      fetchGongyanStatus();
+                    }}
+                    onPressAll={openGongyanAll}
+                    onPressRoom={openGongyanRoom}
+                  />
+                </View>
               );
             case 'quick':
               return (
-                <QuickModule
-                  key={mod.key}
-                  quick={quick}
-                  quickCellW={quickCellW}
-                  pmUnread={pmUnread}
-                  showPmBadge={settings.yaya_pm_unread_badge !== false}
-                  onPressItem={handleNav}
-                />
+                <View key={mod.key} style={stagePadStyle}>
+                  <QuickModule
+                    quick={quick}
+                    quickCellW={quickCellW}
+                    pmUnread={pmUnread}
+                    showPmBadge={settings.yaya_pm_unread_badge !== false}
+                    onPressItem={handleNav}
+                  />
+                </View>
               );
             case 'resume':
               return (
-                <ResumeModule
-                  key={mod.key}
-                  currentTrack={currentTrack}
-                  trackTitle={trackTitle}
-                  trackArtist={trackArtist}
-                  resumeLabel={resumeLabel}
-                  lyricLine={lyricLine}
-                  playbackState={musicPlaybackState}
-                  onOpenPlayer={openMusicPlayer}
-                  onOpenLibrary={openMusicLibrary}
-                  onPrev={handleMusicPrev}
-                  onNext={handleMusicNext}
-                  onToggle={handleMusicToggle}
-                  onStop={handleStopMusic}
-                />
+                <View key={mod.key} style={stagePadStyle}>
+                  <ResumeModule
+                    currentTrack={currentTrack}
+                    trackTitle={trackTitle}
+                    trackArtist={trackArtist}
+                    resumeLabel={resumeLabel}
+                    lyricLine={lyricLine}
+                    playbackState={musicPlaybackState}
+                    onOpenPlayer={openMusicPlayer}
+                    onOpenLibrary={openMusicLibrary}
+                    onPrev={handleMusicPrev}
+                    onNext={handleMusicNext}
+                    onToggle={handleMusicToggle}
+                    onStop={handleStopMusic}
+                  />
+                </View>
               );
             case 'tools':
               return (
@@ -1194,6 +1215,7 @@ export default function HomeScreen() {
                   key={mod.key}
                   toolChips={toolChips}
                   quickCellW={quickCellW}
+                  stageInsets={stageInsets}
                   onPressItem={handleNav}
                 />
               );
@@ -1210,10 +1232,11 @@ export default function HomeScreen() {
               textAlign: 'center',
               marginTop: spacing.xl,
               marginBottom: 24,
+              paddingLeft: stageInsets.left,
+              paddingRight: stageInsets.right,
             },
           ]}
         >
-          {t('Presented by Xenia')}
         </Text>
       </ScrollView>
     </View>

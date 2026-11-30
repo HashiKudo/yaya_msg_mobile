@@ -1,8 +1,10 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { RefreshControl, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { RouteProp, useRoute } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
 import ScreenHeader from '../components/ScreenHeader';
+import { FloatingHeaderAction } from '../components/FloatingTabHeader';
 import { HeaderAction } from '../components/HeaderAction';
 import { PerfFlatList } from '../components/PerfFlatList';
 import { NetworkImage } from '../components/NetworkImage';
@@ -17,13 +19,15 @@ import { buildPocketHeaders } from '../player/resolve/streamResolver';
 
 import pocketApi from '../api/pocket48';
 import { enqueueDownload } from '../services/downloads';
-import { useUiStore } from '../store';
+import { useMemberStore, useUiStore } from '../store';
+import type { RootStackParamList } from '../navigation/types';
 import { useI18n } from '../i18n';
 import { shareRemoteImage } from '../services/shareImage';
 import { errorMessage, normalizeUrl, parseMaybeJson, pickText, unwrapList } from '../utils/data';
 import { formatDuration } from '../utils/format';
 import { normalizeImageHost } from '../utils/imageThumb';
 import { usePalette, radiiAlias, fontFamily } from '../theme';
+import { useDuoLayout } from '../hooks/useDuoLayout';
 import { typography } from '../theme/typography';
 import type { Member } from '../types';
 
@@ -39,8 +43,6 @@ type AlbumItem = {
   duration: number;
   mode: RoomMode;
 };
-
-const COLUMNS = 2;
 
 const THUMB_W = 360;
 
@@ -172,12 +174,33 @@ function nextCursor(res: any, list: AlbumItem[]): number {
 }
 
 export default function RoomAlbumScreen() {
+  const route = useRoute<RouteProp<RootStackParamList, 'RoomAlbumScreen'>>();
+  const duo = useDuoLayout();
+  const columns = duo.isUnfolded ? (duo.isLandscape ? 5 : 4) : duo.isLandscape ? 4 : 3;
+  const cellWidthPct = `${100 / columns}%` as const;
   const palette = usePalette();
   const { t } = useI18n();
   const showToast = useUiStore((state) => state.showToast);
+  const members = useMemberStore((state) => state.members);
 
-  const [member, setMember] = useState<Member | null>(null);
-  const [mode, setMode] = useState<RoomMode>('big');
+  const routeMember = useMemo(() => {
+    const p = route.params;
+    if (p?.member) return p.member;
+    if (p?.memberId) {
+      const id = String(p.memberId).trim();
+      return (
+        members.find(
+          (m) => String(m.id || '') === id || String(m.userId || '') === id,
+        ) || null
+      );
+    }
+    return null;
+  }, [route.params, members]);
+  const initialRoomMode: RoomMode = route.params?.initialMode === 'small' ? 'small' : 'big';
+  const lockMember = Boolean(route.params?.lockMember && routeMember);
+
+  const [member, setMember] = useState<Member | null>(() => routeMember);
+  const [mode, setMode] = useState<RoomMode>(() => initialRoomMode);
   const [items, setItems] = useState<AlbumItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -188,6 +211,7 @@ export default function RoomAlbumScreen() {
   const reqRef = useRef(0);
   const busyRef = useRef(false);
   const cursorRef = useRef(0);
+  const autoLoadedSigRef = useRef('');
 
   const load = useCallback(
     async (target: Member, roomMode: RoomMode, append: boolean) => {
@@ -237,6 +261,19 @@ export default function RoomAlbumScreen() {
     },
     [t],
   );
+
+  useEffect(() => {
+    if (!routeMember) return;
+    const sig = `${routeMember.id || routeMember.userId || ''}:${routeMember.channelId || ''}:${routeMember.yklzId || ''}:${initialRoomMode}`;
+    if (autoLoadedSigRef.current === sig) return;
+    autoLoadedSigRef.current = sig;
+    setMember(routeMember);
+    setMode(initialRoomMode);
+    setItems([]);
+    setHasMore(false);
+    cursorRef.current = 0;
+    void load(routeMember, initialRoomMode, false);
+  }, [routeMember, initialRoomMode, load]);
 
   const pickMember = useCallback(
     (next: Member) => {
@@ -316,7 +353,7 @@ export default function RoomAlbumScreen() {
 
   const renderItem = useCallback(
     ({ item }: { item: AlbumItem }) => (
-      <View style={styles.cell}>
+      <View style={[styles.cell, { width: cellWidthPct as any }]}>
         <ScalePressable
           style={[styles.card, { backgroundColor: palette.fill3 }]}
           onPress={() => openItem(item)}
@@ -364,7 +401,7 @@ export default function RoomAlbumScreen() {
         </ScalePressable>
       </View>
     ),
-    [palette.fill3, openItem, download, t],
+    [cellWidthPct, palette.fill3, openItem, download, t],
   );
 
   const renderFooter = useCallback(() => {
@@ -398,29 +435,44 @@ export default function RoomAlbumScreen() {
     { key: 'small' as const, label: t('小房间') },
   ];
 
+  const albumTitle = lockMember && member?.ownerName
+    ? `${member.ownerName} · ${t('房间相册')}`
+    : t('房间相册');
+
   return (
     <View style={styles.container}>
       <ScreenHeader
-        title={t('房间相册')}
+        title={albumTitle}
         right={
           member ? (
-            <HeaderAction
-              label={t('刷新')}
-              onPress={refresh}
-              loading={loading && items.length > 0}
-            />
+            Platform.OS === 'ios' ? (
+              <FloatingHeaderAction
+                icon="refresh"
+                active={loading && items.length > 0}
+                accessibilityLabel={t('刷新')}
+                onPress={refresh}
+              />
+            ) : (
+              <HeaderAction
+                label={t('刷新')}
+                onPress={refresh}
+                loading={loading && items.length > 0}
+              />
+            )
           ) : undefined
         }
       />
 
       <View style={styles.top}>
-        <MemberPicker
-          compact
-          activeOnly
-          selectedMember={member}
-          onSelect={pickMember}
-          placeholder={t('输入成员名搜索，如“柏欣妤”')}
-        />
+        {!lockMember ? (
+          <MemberPicker
+            compact
+            activeOnly
+            selectedMember={member}
+            onSelect={pickMember}
+            placeholder={t('输入成员名搜索，如“柏欣妤”')}
+          />
+        ) : null}
         {member?.yklzId ? (
           <GlassSegmented options={modeOptions} value={mode} onChange={switchMode} />
         ) : null}
@@ -443,7 +495,7 @@ export default function RoomAlbumScreen() {
       ) : error ? (
         <ErrorState title={t('加载失败')} hint={error} onAction={refresh} />
       ) : loading && items.length === 0 ? (
-        <SkeletonGrid />
+        <SkeletonGrid columns={columns} />
       ) : items.length === 0 ? (
         <EmptyState
           icon="image-multiple-outline"
@@ -456,8 +508,9 @@ export default function RoomAlbumScreen() {
         />
       ) : (
         <PerfFlatList
+          key={`album-grid-${columns}`}
           data={items}
-          numColumns={COLUMNS}
+          numColumns={columns}
           keyExtractor={(item) => `${item.mode}-${item.id}`}
           renderItem={renderItem}
           contentContainerStyle={styles.grid}
@@ -503,13 +556,14 @@ export default function RoomAlbumScreen() {
   );
 }
 
-function SkeletonGrid() {
+function SkeletonGrid({ columns }: { columns: number }) {
+  const cellW = `${100 / columns}%` as any;
   return (
     <View style={styles.skeletonWrap}>
       {[0, 1, 2].map((row) => (
         <View key={row} style={styles.skeletonRow}>
-          {Array.from({ length: COLUMNS }).map((_, col) => (
-            <View key={col} style={styles.cell}>
+          {Array.from({ length: columns }).map((_, col) => (
+            <View key={col} style={[styles.cell, { width: cellW }]}>
               <Skeleton height={0} style={styles.skeletonCard} radius={radiiAlias.cardCompact} />
             </View>
           ))}
@@ -527,7 +581,7 @@ const styles = StyleSheet.create({
 
   grid: { paddingHorizontal: 11, paddingTop: 2, paddingBottom: 110 },
 
-  cell: { width: `${100 / COLUMNS}%` as any, padding: 5 },
+  cell: { padding: 4 },
   card: {
     width: '100%',
     aspectRatio: 3 / 4,

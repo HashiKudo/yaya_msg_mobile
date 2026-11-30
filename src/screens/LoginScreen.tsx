@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, StyleSheet, Linking, TouchableOpacity } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import * as ScreenOrientation from 'expo-screen-orientation';
+import { resetDefaultOrientation } from '../utils/orientation';
 import { useNavigation } from '@react-navigation/native';
 import QRCode from 'qrcode';
 import { WebView } from 'react-native-webview';
@@ -276,7 +276,7 @@ export default function LoginScreen() {
   };
 
   useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    resetDefaultOrientation();
   }, []);
   const [mode, setMode] = useState<LoginMode>('sms');
   const [phone, setPhone] = useState('');

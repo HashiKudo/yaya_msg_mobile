@@ -1,4 +1,5 @@
-import { AppState, DeviceEventEmitter, NativeModules, ToastAndroid } from 'react-native';
+import { AppState, DeviceEventEmitter, NativeModules } from 'react-native';
+import { showPlatformToast } from '../utils/platformToast';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   flushMusicPlayerStorage,
@@ -953,7 +954,7 @@ function installMusicBridge() {
         return;
       }
       if (!st.queue.length || st.playbackState === 'idle') {
-        if (action === 'favorite') ToastAndroid.show('当前没有正在播放的歌曲', ToastAndroid.SHORT);
+        if (action === 'favorite') showPlatformToast('当前没有正在播放的歌曲', 'short');
         return;
       }
       const cur = st.queue[st.currentIndex];
@@ -984,7 +985,7 @@ function installMusicBridge() {
           const was = st.isFavorite(key, cur);
           st.toggleFavorite(key, cur);
           syncFavoriteToNative();
-          ToastAndroid.show(was ? '已取消收藏' : '已收藏', ToastAndroid.SHORT);
+          showPlatformToast(was ? '已取消收藏' : '已收藏', 'short');
           break;
         }
         case 'stop':

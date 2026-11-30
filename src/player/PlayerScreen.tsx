@@ -4,8 +4,10 @@ import { usePlayerStore } from './store/playerStore';
 import { useMiniPlayerStore } from '../store/miniPlayerStore';
 import { PlayerCore } from './core/PlayerCore';
 import { PlayerChrome } from './chrome/PlayerChrome';
+import { TabletopDeck } from './chrome/TabletopDeck';
 import { FullscreenManager } from './chrome/FullscreenManager';
 import { PlayerScreenProps } from './types';
+import { useTabletopLayout } from '../hooks/useDuoLayout';
 import { logInfo } from '../utils/runtimeLog';
 import { setPipAspect, setPipAspectLive, setPipPlaying } from '../utils/pip';
 import { isSharePageUrl, resolveSharePageUrl } from './resolve/sharePage';
@@ -114,6 +116,9 @@ export function PlayerScreen({
   }, []);
 
   const win = useWindowDimensions();
+  const tabletop = useTabletopLayout();
+  const tabletopActive =
+    tabletop.isTabletop && !inline && !inPip && source.kind !== 'audio' && !source.audioOnly;
   useEffect(() => {
     if (detectedAspect && detectedAspect.w > 0 && detectedAspect.h > 0) {
       if (source.kind === 'live') {
@@ -208,7 +213,53 @@ export function PlayerScreen({
     }
   }, [storeOpenToken, sourceUrl]);
 
-  const content = (
+  const content = tabletopActive ? (
+    <View style={styles.container}>
+      <View style={[styles.tabletopTop, { height: tabletop.topHeight }]}>
+        <View style={StyleSheet.absoluteFill}>
+          <View style={[StyleSheet.absoluteFill, { transform: mediaTransform }]}>
+            <PlayerCore onVideoSize={onVideoSize} resumeAt={resumeAt} tabletopMode />
+          </View>
+        </View>
+        <View
+          nativeID="yaya.pip.overlay"
+          collapsable={false}
+          pointerEvents="box-none"
+          style={StyleSheet.absoluteFill}
+        >
+          {!chromeHidden && (
+            <PlayerChrome
+              pocket={pocket}
+              features={features}
+              extraActions={extraActions}
+              onClose={onClose}
+              inline={inline}
+              onRetry={onRetry}
+              tabletopMode
+            />
+          )}
+        </View>
+      </View>
+      <View style={[styles.tabletopCrease, { height: tabletop.creaseHeight }]} />
+      <View style={styles.tabletopBottom}>
+        <TabletopDeck
+          pocket={pocket}
+          meta={meta}
+          isLive={source.kind === 'live'}
+          hingeAngle={tabletop.hingeAngle}
+          extraActions={extraActions}
+          barrageInput={barrageInput}
+          onClose={onClose}
+        />
+      </View>
+      {!cleanScreen && children ? (
+        <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+          {children}
+        </View>
+      ) : null}
+      <FullscreenManager />
+    </View>
+  ) : (
     <View style={[styles.container, inline && !fullscreen ? styles.inline : null]}>
       <View style={StyleSheet.absoluteFill}>
         <View style={[StyleSheet.absoluteFill, { transform: mediaTransform }]}>
@@ -255,6 +306,9 @@ export function PlayerScreen({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000' },
   inline: { backgroundColor: 'transparent' },
+  tabletopTop: { width: '100%', backgroundColor: '#000', overflow: 'hidden' },
+  tabletopCrease: { width: '100%', backgroundColor: '#000' },
+  tabletopBottom: { flex: 1, backgroundColor: '#0E0F14', overflow: 'hidden' },
 });
 
 export default PlayerScreen;

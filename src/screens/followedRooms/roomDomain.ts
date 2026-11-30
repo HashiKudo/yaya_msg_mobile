@@ -128,7 +128,7 @@ export function messageRole(
 ): MessageRole {
   if (!item) return 'fan';
   const profile = senderProfile(item, room);
-  if (includeFans && currentUserId && profile.id && String(profile.id) === String(currentUserId))
+  if (currentUserId && profile.id && String(profile.id) === String(currentUserId))
     return 'mine';
   if (isIdolMessage(item, room, includeFans, profile)) return 'idol';
 
