@@ -42,6 +42,7 @@ export const LiveExoView =
           coverPortrait?: boolean;
 
           paused?: boolean;
+          muted?: boolean;
           onSize?: (e: { nativeEvent: LiveSizeEventData }) => void;
 
           onError?: (e: { nativeEvent: { message: string } }) => void;

@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-ff6f91" alt="license" /></a>
-  <a href="https://github.com/Xenia0922/yaya_msg_mobile/releases"><img src="https://img.shields.io/badge/release-v2.10.0-ff6f91" alt="release" /></a>
+  <a href="https://github.com/Xenia0922/yaya_msg_mobile/releases"><img src="https://img.shields.io/badge/release-v2.12-ff6f91" alt="release" /></a>
   <img src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android" alt="Android" />
 </p>
 
@@ -15,7 +15,7 @@
 
 口袋48 第三方移动客户端（React Native），基于 [yk1z/yaya_msg](https://github.com/yk1z/yaya_msg) 二次开发。
 
-当前版本：**v2.10.0**
+当前版本：**v2.12**
 
 ## 功能
 
@@ -27,41 +27,17 @@
 
 ## 安装
 
-- [下载页](https://gnz48.tech/app/)
+- [下载页](https://seine48.com/)
 - [夸克网盘](https://pan.quark.cn/s/5b103245218a)
 - [GitHub Releases](https://github.com/Xenia0922/yaya_msg_mobile/releases)
 
 Release 包说明：
 
-- `yaya-msg-mobile-v2.10.0-universal.apk`：通用包（全 ABI，体积最大）
-- `yaya-msg-mobile-v2.10.0-v8a.apk`：arm64 真机包（推荐）
-- `yaya-msg-mobile-v2.10.0-x64.apk`：x86_64 模拟器包
+- `yaya-msg-mobile-v2.12-universal.apk`：通用包（全 ABI，体积最大）
+- `yaya-msg-mobile-v2.12-v8a.apk`：arm64 真机包（推荐）
+- `yaya-msg-mobile-v2.12-x64.apk`：x86_64 模拟器包
 
-App 内「检查更新」始终提供通用包直链；真机如需最小体积，请在 Release 页面按架构下载。
-
-## 开发
-
-```sh
-npm install --legacy-peer-deps
-node scripts/build-apk.js
-```
-
-构建产物默认复制到仓库同级的 `APK/`。构建还可通过以下环境变量调整：
-
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `YAYA_APK_OUTPUT` | 仓库同级 `APK/` | APK 输出目录 |
-| `YAYA_ABIS` | `arm64-v8a,x86_64` | 逗号分隔的 ABI |
-| `YAYA_UNIVERSAL` | `true` | 是否额外构建 universal 包 |
-
-常用检查：
-
-```sh
-npm run typecheck
-npm run lint
-npm run test:core
-npm run check
-```
+App 内「检查更新」会按设备 ABI 自动优先匹配 R2 对应架构包（缺失时自动回退通用包与 GitHub Release）。
 
 ## 兼容
 
@@ -88,3 +64,7 @@ npm run check
 - 请勿将本应用及内容用于商业用途或盈利活动；
 - 使用本应用可能产生的风险（含账号安全风险）由使用者自行承担；
 - 如内容涉及侵权，请联系仓库维护者处理。
+
+---
+
+Copyright © 2026 [Xenia0922](https://github.com/Xenia0922) · 基于 [GPL-3.0](LICENSE) 协议开源

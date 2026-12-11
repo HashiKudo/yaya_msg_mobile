@@ -35,6 +35,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { setLiveImmersiveMode } from '../native/LivePlayer';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from '../components/DockPortal';
+import { useDockInset } from '../hooks/useDockInset';
 import { getPageBackground, usePalette, radii, fontFamily } from '../theme';
 import type { Palette } from '../theme/colors';
 import { GlassSurface } from '../components/GlassSurface';
@@ -113,6 +114,7 @@ export default function BilibiliLiveScreen() {
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
+  const bottomInset = useDockInset(24, false, 'BilibiliLiveScreen');
   const [rooms, setRooms] = useState<BilibiliLiveRoom[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
   const [candidateIndex, setCandidateIndex] = useState(0);
@@ -607,7 +609,7 @@ export default function BilibiliLiveScreen() {
       <PerfFlatList
         data={rooms}
         keyExtractor={(item, index) => item.roomId || String(index)}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: bottomInset }]}
         refreshControl={
           <RefreshControl
             refreshing={loading}
@@ -745,6 +747,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 18,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(20,20,22,0.88)',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,143,168,0.35)',
@@ -790,10 +793,11 @@ const styles = StyleSheet.create({
     width: 18,
     height: 18,
     borderRadius: 9,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  statusDot: { width: 8, height: 8, borderRadius: 4, borderCurve: 'continuous' },
   statusLabel: { fontSize: 10, fontFamily: fontFamily.system, fontWeight: '700' },
-  list: { padding: 8, paddingBottom: 40 },
+  list: { padding: 8 },
 });

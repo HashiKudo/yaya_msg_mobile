@@ -49,6 +49,7 @@ function LevelChip({
         height: size * 1.35,
         paddingHorizontal: size * 0.5,
         borderRadius: size * 0.75,
+        borderCurve: 'continuous',
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: onColoredPill ? 'rgba(255,255,255,0.42)' : 'rgba(255,111,145,0.55)',
         backgroundColor: onColoredPill ? 'rgba(255,255,255,0.22)' : 'rgba(255,111,145,0.12)',
@@ -70,7 +71,7 @@ function LevelChip({
   );
 }
 
-export function TeamLogoImage({
+export const TeamLogoImage = React.memo(function TeamLogoImage({
   uri,
   size,
   widthRatio = 1.6,
@@ -97,39 +98,58 @@ export function TeamLogoImage({
       onError={() => setFailed(true)}
     />
   );
-}
+});
 
-export function UserDecorRow({
-  decor,
-  size = 14,
-  onColoredPill = false,
-}: {
-  decor?: UserDecor | null;
-  size?: number;
-  onColoredPill?: boolean;
-}) {
-  if (!decor) return null;
-  const isMember = !!decor.isStar || [2, 3, 4, 5].includes(Number(decor.roleId));
-  const teamLogo = absDecorUrl(String(decor.teamLogo || ''));
-
-  if (teamLogo) {
-    return (
-      <View style={styles.row}>
-        <TeamLogoImage uri={teamLogo} size={size} />
-      </View>
-    );
-  }
-  if (isMember) return null;
-  const n = levelBadgeNumber(decor.level);
-  if (!n) return null;
+function userDecorEqual(a?: UserDecor | null, b?: UserDecor | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
   return (
-    <View style={styles.row}>
-      <LevelChip level={n} size={size} onColoredPill={onColoredPill} />
-    </View>
+    !!a.isStar === !!b.isStar &&
+    a.roleId === b.roleId &&
+    (a.teamLogo || '') === (b.teamLogo || '') &&
+    (a.pfUrl || '') === (b.pfUrl || '') &&
+    !!a.vip === !!b.vip &&
+    a.level === b.level
   );
 }
 
-export function AvatarWithFrame({
+export const UserDecorRow = React.memo(
+  function UserDecorRow({
+    decor,
+    size = 14,
+    onColoredPill = false,
+  }: {
+    decor?: UserDecor | null;
+    size?: number;
+    onColoredPill?: boolean;
+  }) {
+    if (!decor) return null;
+    const isMember = !!decor.isStar || [2, 3, 4, 5].includes(Number(decor.roleId));
+    const teamLogo = absDecorUrl(String(decor.teamLogo || ''));
+
+    if (teamLogo) {
+      return (
+        <View style={styles.row}>
+          <TeamLogoImage uri={teamLogo} size={size} />
+        </View>
+      );
+    }
+    if (isMember) return null;
+    const n = levelBadgeNumber(decor.level);
+    if (!n) return null;
+    return (
+      <View style={styles.row}>
+        <LevelChip level={n} size={size} onColoredPill={onColoredPill} />
+      </View>
+    );
+  },
+  (prev, next) =>
+    prev.size === next.size &&
+    prev.onColoredPill === next.onColoredPill &&
+    userDecorEqual(prev.decor, next.decor),
+);
+
+export const AvatarWithFrame = React.memo(function AvatarWithFrame({
   avatarUri,
   frameUri,
   size = 40,
@@ -155,7 +175,14 @@ export function AvatarWithFrame({
       {resolvedAvatar && !avatarFailed ? (
         <NetworkImage
           source={{ uri: resolvedAvatar }}
-          style={{ width: size, height: size, borderRadius: size / 2 }}
+          style={
+            {
+              width: size,
+              height: size,
+              borderRadius: size / 2,
+              borderCurve: 'continuous',
+            } as any
+          }
           thumbnail={AVATAR_THUMB_WIDTH}
           fallback={false}
           onError={() => setAvatarFailed(true)}
@@ -168,6 +195,7 @@ export function AvatarWithFrame({
               width: size,
               height: size,
               borderRadius: size / 2,
+              borderCurve: 'continuous',
               backgroundColor: fallbackBg || 'rgba(128,128,128,0.25)',
             },
           ]}
@@ -195,7 +223,7 @@ export function AvatarWithFrame({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },

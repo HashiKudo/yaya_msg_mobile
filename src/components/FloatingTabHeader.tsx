@@ -8,32 +8,23 @@ import React, {
   useState,
 } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { LiquidGlassContainer } from 'react-native-liquid-glassmorphism';
 import { useIsFocused } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import Reanimated, {
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
-import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useDuoLayout } from '../hooks/useDuoLayout';
 import { fontFamily, usePalette } from '../theme';
 import {
   removeTopDockEntry,
   removeVerticalToolbarEntry,
   setTopDockEntry,
   setVerticalToolbarEntry,
-  useBottomDockVisible,
   VerticalBarActionContext,
 } from './DockPortal';
-import { GlassSurface } from './GlassSurface';
+import { FLOATING_BAR_HEIGHT } from './FloatingTopDockBar';
 import { ScalePressable } from './Motion';
 import { NetworkImage } from './NetworkImage';
 import { AVATAR_THUMB_WIDTH } from '../utils/imageThumb';
 
-export const FLOATING_BAR_HEIGHT = 44;
+export { FLOATING_BAR_HEIGHT };
 
 export function getFloatingHeaderOffset(insetTop: number): number {
   return insetTop + 64;
@@ -51,6 +42,8 @@ interface FloatingTabHeaderProps {
   leftAccessibilityLabel?: string;
 
   leftIsland?: React.ReactNode;
+  leftStyle?: StyleProp<ViewStyle>;
+  leftFlush?: boolean;
 
   right?: React.ReactNode;
   frostedOnly?: boolean;
@@ -63,204 +56,58 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
   onLeftPress,
   leftAccessibilityLabel,
   leftIsland,
+  leftStyle,
+  leftFlush = false,
   right,
   frostedOnly = false,
   hidden = false,
   style,
 }: FloatingTabHeaderProps) {
-  const palette = usePalette();
-  const duo = useDuoLayout();
-  const dockVisible = useBottomDockVisible();
-  const stageInsets = computeDuoStageInsets(duo, dockVisible);
-  const { topBarInsets, railPlacement } = duo;
+  const { railPlacement } = useDuoLayout();
   const isVerticalBar = railPlacement !== 'bottom';
   const isFocused = useIsFocused();
-  const topPadLeft = Math.max(
-    stageInsets.left > 0 ? stageInsets.left + 12 : 12,
-    topBarInsets.left > 0 ? topBarInsets.left + 8 : 12,
-  );
-  const topPadRight = Math.max(
-    stageInsets.right > 0 ? stageInsets.right + 12 : 12,
-    topBarInsets.right > 0 ? topBarInsets.right + 8 : 12,
-  );
-  const portalId = useId();
-  const useFrosted = frostedOnly || !isFocused || hidden;
-  const isDark = palette.name === 'dark';
-
-  const scrimColors = useMemo<[string, string, string]>(
-    () =>
-      isDark
-        ? ['rgba(12,12,16,0.92)', 'rgba(12,12,16,0.55)', 'rgba(12,12,16,0)']
-        : ['rgba(242,243,248,0.92)', 'rgba(242,243,248,0.55)', 'rgba(242,243,248,0)'],
-    [isDark],
-  );
-
   const visible = isFocused && !hidden;
-  const dockOpacity = useSharedValue(visible ? 1 : 0);
+  const portalId = useId();
 
-  useEffect(() => {
-    dockOpacity.value = withTiming(visible ? 1 : 0, {
-      duration: 175,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [visible, dockOpacity]);
-
-  const overlayAnimStyle = useAnimatedStyle(() => ({
-    opacity: dockOpacity.value,
-  }));
-
-  const headerInner = (
-    <>
-      <LinearGradient
-        pointerEvents="none"
-        colors={scrimColors}
-        locations={[0, 0.58, 1]}
-        style={[styles.scrim, { height: topBarInsets.top + 18 }]}
-      />
-      {(() => {
-        const rowNode = (
-          <View
-            pointerEvents="box-none"
-            style={[
-              styles.row,
-              {
-                paddingTop: topBarInsets.top + 8,
-                paddingLeft: topPadLeft,
-                paddingRight: topPadRight,
-              },
-            ]}
-          >
-            {leftIsland ? (
-              <View style={styles.islandShadow}>{leftIsland}</View>
-            ) : left ? (
-              onLeftPress ? (
-                Platform.OS === 'ios' ? (
-                  <Pressable
-                    onPress={onLeftPress}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={leftAccessibilityLabel}
-                    style={[styles.leftPressWrap, styles.islandShadow]}
-                  >
-                    <GlassSurface
-                      role="bar"
-                      radius={FLOATING_BAR_HEIGHT / 2}
-                      frostedOnly={useFrosted}
-                      style={styles.leftGlass}
-                    >
-                      {left}
-                    </GlassSurface>
-                  </Pressable>
-                ) : (
-                  <ScalePressable
-                    onPress={onLeftPress}
-                    pressedScale={0.94}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={leftAccessibilityLabel}
-                    style={[styles.leftPressWrap, styles.islandShadow]}
-                  >
-                    <GlassSurface
-                      role="bar"
-                      radius={FLOATING_BAR_HEIGHT / 2}
-                      frostedOnly={useFrosted}
-                      style={styles.leftGlass}
-                    >
-                      {left}
-                    </GlassSurface>
-                  </ScalePressable>
-                )
-              ) : Platform.OS === 'ios' ? (
-                <View style={styles.plainTitleWrap}>{left}</View>
-              ) : (
-                <GlassSurface
-                  role="bar"
-                  radius={FLOATING_BAR_HEIGHT / 2}
-                  frostedOnly={useFrosted}
-                  style={[styles.leftGlass, styles.islandShadow]}
-                >
-                  {left}
-                </GlassSurface>
-              )
-            ) : (
-              <View />
-            )}
-
-            {right && !isVerticalBar ? (
-              <GlassSurface
-                role="bar"
-                radius={FLOATING_BAR_HEIGHT / 2}
-                frostedOnly={useFrosted}
-                style={[styles.rightGlass, styles.islandShadow]}
-              >
-                {right}
-              </GlassSurface>
-            ) : null}
-          </View>
-        );
-        return Platform.OS === 'ios' ? (
-          <LiquidGlassContainer spacing={12}>{rowNode}</LiquidGlassContainer>
-        ) : (
-          rowNode
-        );
-      })()}
-    </>
-  );
-
-  // On iOS, mount inside a plain View (no Reanimated opacity transition) so native
-  // LiquidGlassView UIGlassEffect never loses its backdrop on tab/orientation switches.
-  const headerNode = useMemo(
-    () =>
-      Platform.OS === 'ios' ? (
-        visible ? (
-          <View
-            pointerEvents="box-none"
-            style={[styles.overlay, { height: topBarInsets.top + 68 }, style]}
-          >
-            {headerInner}
-          </View>
-        ) : null
-      ) : isFocused ? (
-        <Reanimated.View
-          pointerEvents={visible ? 'box-none' : 'none'}
-          accessibilityElementsHidden={!visible}
-          importantForAccessibility={visible ? 'yes' : 'no-hide-descendants'}
-          style={[styles.overlay, { height: topBarInsets.top + 68 }, overlayAnimStyle, style]}
-        >
-          {headerInner}
-        </Reanimated.View>
-      ) : null,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      isFocused,
-      visible,
-      isVerticalBar,
-      topBarInsets.top,
-      topPadLeft,
-      topPadRight,
-      overlayAnimStyle,
-      style,
-      scrimColors,
-      leftIsland,
+  const entry = useMemo(
+    () => ({
+      id: portalId,
       left,
       onLeftPress,
       leftAccessibilityLabel,
-      useFrosted,
+      leftIsland,
+      leftStyle,
+      leftFlush,
       right,
+      frostedOnly,
+      hidden,
+      style,
+    }),
+    [
+      portalId,
+      left,
+      onLeftPress,
+      leftAccessibilityLabel,
+      leftIsland,
+      leftStyle,
+      leftFlush,
+      right,
+      frostedOnly,
+      hidden,
+      style,
     ],
   );
 
   const wasMountedRef = useRef(false);
   useLayoutEffect(() => {
-    const shouldMountTop = (Platform.OS === 'ios' ? visible : isFocused) && !!headerNode;
-    if (shouldMountTop && headerNode) {
+    if (isFocused) {
       wasMountedRef.current = true;
-      setTopDockEntry(portalId, headerNode);
+      setTopDockEntry(portalId, entry);
     } else if (wasMountedRef.current) {
       wasMountedRef.current = false;
       removeTopDockEntry(portalId);
     }
-  }, [isFocused, visible, portalId, headerNode]);
+  }, [isFocused, portalId, entry]);
 
   const wasVerticalMountedRef = useRef(false);
   useLayoutEffect(() => {
@@ -458,66 +305,6 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
 });
 
 const styles = StyleSheet.create({
-  overlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 20,
-  },
-  scrim: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    gap: 10,
-  },
-  islandShadow: {
-    borderRadius: FLOATING_BAR_HEIGHT / 2,
-    borderCurve: 'continuous',
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.08,
-        shadowRadius: 12,
-      },
-      android: null,
-      default: null,
-    }),
-  },
-  leftPressWrap: {
-    flexShrink: 1,
-    maxWidth: '72%',
-  },
-  leftGlass: {
-    height: FLOATING_BAR_HEIGHT,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-  },
-  plainTitleWrap: {
-    minHeight: FLOATING_BAR_HEIGHT,
-    paddingHorizontal: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-  },
-  rightGlass: {
-    height: FLOATING_BAR_HEIGHT,
-    paddingHorizontal: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 0,
-  },
   actionBtn: {
     width: 36,
     height: 36,
@@ -530,6 +317,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
   },
   badgeDot: {
@@ -539,6 +327,7 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+    borderCurve: 'continuous',
     borderWidth: 1.5,
   },
   badgePill: {
@@ -548,6 +337,7 @@ const styles = StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
+    borderCurve: 'continuous',
     paddingHorizontal: 3.5,
     alignItems: 'center',
     justifyContent: 'center',

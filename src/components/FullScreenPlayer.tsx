@@ -505,8 +505,16 @@ function SleepCountdownBadge({
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!sleepTimerEndAt) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    const initial = Date.now();
+    setNow(initial);
+    if (initial >= sleepTimerEndAt) return;
+    const id = setInterval(() => {
+      const tick = Date.now();
+      setNow(tick);
+      if (tick >= sleepTimerEndAt) {
+        clearInterval(id);
+      }
+    }, 1000);
     return () => clearInterval(id);
   }, [sleepTimerEndAt]);
 
@@ -1226,6 +1234,18 @@ interface Props {
 }
 
 export default function FullScreenPlayer({ visible, initialSheet = 'none', onClose }: Props) {
+  const hasTrack = useMusicPlayerStore((s) => Boolean(s.queue[s.currentIndex]));
+  if (!visible || !hasTrack) return null;
+  return <FullScreenPlayerController initialSheet={initialSheet} onClose={onClose} />;
+}
+
+function FullScreenPlayerController({
+  initialSheet,
+  onClose,
+}: {
+  initialSheet: 'none' | 'queue';
+  onClose: () => void;
+}) {
   const currentIndex = useMusicPlayerStore((s) => s.currentIndex);
   const queue = useMusicPlayerStore((s) => s.queue);
   const playbackState = useMusicPlayerStore((s) => s.playbackState);
@@ -1241,7 +1261,7 @@ export default function FullScreenPlayer({ visible, initialSheet = 'none', onClo
   const isLoading = playbackState === 'loading';
   const isPlaying = playbackState === 'playing' || isLoading;
 
-  if (!visible || !track) return null;
+  if (!track) return null;
 
   return (
     <FullScreenPlayerInner
@@ -1286,6 +1306,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1294,6 +1315,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: 'rgba(255,255,255,0.10)',
     borderRadius: 18,
+    borderCurve: 'continuous',
     padding: 3,
     gap: 2,
   },
@@ -1301,6 +1323,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 5,
     borderRadius: 15,
+    borderCurve: 'continuous',
   },
   modeSegTabActive: {
     backgroundColor: 'rgba(255,255,255,0.20)',
@@ -1332,6 +1355,7 @@ const styles = StyleSheet.create({
   },
   coverCard: {
     borderRadius: 22,
+    borderCurve: 'continuous',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.42,
@@ -1362,6 +1386,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.08)',
@@ -1398,6 +1423,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 30,
     borderRadius: radii.sm,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1430,6 +1456,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 8,
+    borderCurve: 'continuous',
   },
   centerSeekHairline: {
     flex: 1,
@@ -1440,6 +1467,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1453,6 +1481,7 @@ const styles = StyleSheet.create({
     right: 0,
     height: 4,
     borderRadius: 2,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255,255,255,0.16)',
   },
   progBuffer: {
@@ -1460,15 +1489,17 @@ const styles = StyleSheet.create({
     left: 0,
     height: 4,
     borderRadius: 2,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255,255,255,0.34)',
   },
-  progFg: { position: 'absolute', left: 0, height: 4, borderRadius: 2 },
+  progFg: { position: 'absolute', left: 0, height: 4, borderRadius: 2, borderCurve: 'continuous' },
   progThumb: {
     position: 'absolute',
     top: 8,
     width: 12,
     height: 12,
     borderRadius: 6,
+    borderCurve: 'continuous',
     borderWidth: 2,
     transform: [{ translateX: -6 }],
   },
@@ -1478,6 +1509,7 @@ const styles = StyleSheet.create({
     width: 16,
     height: 16,
     borderRadius: 8,
+    borderCurve: 'continuous',
     borderWidth: 2.5,
     transform: [{ translateX: -8 }],
   },
@@ -1508,6 +1540,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1515,6 +1548,7 @@ const styles = StyleSheet.create({
     width: 50,
     height: 50,
     borderRadius: 25,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1522,6 +1556,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -1547,6 +1582,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     paddingVertical: 7,
     borderRadius: 16,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255,255,255,0.10)',
   },
   utilPillActive: {
@@ -1570,6 +1606,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 4,
     borderRadius: 2,
+    borderCurve: 'continuous',
     alignSelf: 'center',
     marginTop: 10,
     marginBottom: 6,
@@ -1582,6 +1619,7 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255,255,255,0.14)',
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
+    borderCurve: 'continuous',
   },
   queueHeader: {
     flexDirection: 'row',
@@ -1606,6 +1644,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 30,
     borderRadius: 15,
+    borderCurve: 'continuous',
     backgroundColor: 'rgba(255,255,255,0.10)',
   },
   queueActionPillText: {
@@ -1618,6 +1657,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.10)',
@@ -1646,6 +1686,7 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(255,255,255,0.14)',
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
+    borderCurve: 'continuous',
     paddingHorizontal: 18,
   },
   sleepSheetTitle: {
@@ -1662,6 +1703,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 14,
     borderRadius: 14,
+    borderCurve: 'continuous',
     marginBottom: 4,
   },
   sleepOptText: {

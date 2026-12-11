@@ -88,17 +88,19 @@ export function ScalePressable({
   ...props
 }: ScalePressableProps) {
   const pressProgress = useSharedValue(0);
+  const subtleScale = Math.max(0.975, 1 - (1 - pressedScale) * 0.25);
+  const subtleOpacity = Math.max(0.92, 1 - (1 - activeOpacity) * 0.35);
 
   // On iOS 26/27, never animate ancestor opacity < 1 during press — offscreen group opacity
   // breaks live UIGlassEffect(interactive: true) optical refraction & specular bloom.
   const animatedStyle = useAnimatedStyle(() => {
-    const scale = 1 - (1 - pressedScale) * pressProgress.value;
     if (Platform.OS === 'ios') {
+      const scale = 1 - (1 - pressedScale) * pressProgress.value;
       return { transform: [{ scale }] };
     }
     return {
-      opacity: 1 - (1 - activeOpacity) * pressProgress.value,
-      transform: [{ scale }],
+      opacity: 1 - (1 - subtleOpacity) * pressProgress.value,
+      transform: [{ scale: 1 - (1 - subtleScale) * pressProgress.value }],
     };
   });
 
@@ -111,7 +113,7 @@ export function ScalePressable({
           pressProgress.value =
             Platform.OS === 'ios'
               ? withSpring(1, { damping: 16, stiffness: 460, mass: 0.55 })
-              : withTiming(1, { duration: 60 });
+              : withTiming(1, { duration: 55 });
         }
         onPressIn?.(event);
       }}
@@ -119,7 +121,7 @@ export function ScalePressable({
         pressProgress.value =
           Platform.OS === 'ios'
             ? withSpring(0, { damping: 11, stiffness: 360, mass: 0.6 })
-            : withSpring(0, { damping: 18, stiffness: 320, mass: 0.7 });
+            : withSpring(0, { damping: 28, stiffness: 380, mass: 0.7 });
         onPressOut?.(event);
       }}
       style={[style, animatedStyle]}
@@ -142,8 +144,8 @@ export function MotionIcon({
     value.setValue(0);
     Animated.spring(value, {
       toValue: 1,
-      speed: 20,
-      bounciness: 7,
+      tension: 260,
+      friction: 26,
       useNativeDriver: true,
     }).start();
   }, [value]);
@@ -156,7 +158,7 @@ export function MotionIcon({
           opacity: value,
           transform: [
             {
-              scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }),
+              scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.95, 1] }),
             },
           ],
         },

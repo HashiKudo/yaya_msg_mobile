@@ -3,9 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
-  BackHandler,
   Easing,
-  InteractionManager,
   Keyboard,
   Modal,
   Platform,
@@ -16,10 +14,16 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import { PerfFlatList } from '../components/PerfFlatList';
-import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from '../components/DockPortal';
+import { useSystemInsets } from '../hooks/useSafeAreaInsets';
+import {
+  getMiniPlayerBottomOffset,
+  getScreenBottomPadding,
+  MINI_PLAYER_BAR_HEIGHT,
+} from '../utils/safeAreaLayout';
 import officialMediaApi from '../api/officialMedia';
 import {
   getCachedMusicCatalog,
@@ -98,6 +102,7 @@ function EqualizerBars({
             width: 3,
             height: size,
             borderRadius: 1.5,
+            borderCurve: 'continuous',
             backgroundColor: color,
             transform: [{ scaleY: v }],
           }}
@@ -274,7 +279,10 @@ const TrackRow = React.memo(function TrackRow({
       activeOpacity={0.7}
       onPress={() => onPlay(item)}
       onLongPress={() => onOpenMenu(item)}
-      style={[styles.trackRow, active && { backgroundColor: tintSoftColor, borderRadius: 14 }]}
+      style={[
+        styles.trackRow,
+        active && { backgroundColor: tintSoftColor, borderRadius: 14, borderCurve: 'continuous' },
+      ]}
     >
       {showTrackNumber ? (
         <View style={styles.trackNumBox}>
@@ -356,10 +364,10 @@ const TrackRow = React.memo(function TrackRow({
 export default function MusicLibraryScreen() {
   const navigation = useNavigation();
   const screenFocused = useIsFocused();
-  const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const { navMode, ...insets } = useSystemInsets();
   const { width: winW } = useWindowDimensions();
   const palette = usePalette();
   const { t } = useI18n();
@@ -373,7 +381,6 @@ export default function MusicLibraryScreen() {
   const favorites = useMusicPlayerStore((s) => s.favorites);
   const recentIds = useMusicPlayerStore((s) => s.recentIds);
   const toggleFavorite = useMusicPlayerStore((s) => s.toggleFavorite);
-  const fullScreenOpen = useMusicPlayerStore((s) => s.fullScreenOpen);
 
   const [songs, setSongs] = useState<any[]>(() => getCachedMusicCatalog() ?? []);
   const songsRef = useRef(songs);
@@ -399,6 +406,12 @@ export default function MusicLibraryScreen() {
     cover: string;
   } | null>(null);
   const [actionTrack, setActionTrack] = useState<any | null>(null);
+  const actionTrackRef = useRef(actionTrack);
+  actionTrackRef.current = actionTrack;
+  const albumFilterRef = useRef(albumFilter);
+  albumFilterRef.current = albumFilter;
+  const searchOpenRef = useRef(searchOpen);
+  searchOpenRef.current = searchOpen;
 
   const [status, setStatus] = useState('');
   const [statusIsError, setStatusIsError] = useState(false);
@@ -411,21 +424,22 @@ export default function MusicLibraryScreen() {
     return () => clearTimeout(id);
   }, [queryInput]);
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!navigation.isFocused() || fullScreenOpen) return false;
-      if (actionTrack) {
-        setActionTrack(null);
-        return true;
-      }
-      if (albumFilter) {
-        setAlbumFilter(null);
-        return true;
-      }
-      return false;
-    });
-    return () => sub.remove();
-  }, [navigation, fullScreenOpen, actionTrack, albumFilter]);
+  useFocusedBackHandler(() => {
+    if (actionTrackRef.current) {
+      setActionTrack(null);
+      return true;
+    }
+    if (albumFilterRef.current) {
+      setAlbumFilter(null);
+      return true;
+    }
+    if (searchOpenRef.current) {
+      setSearchOpen(false);
+      setQueryInput('');
+      return true;
+    }
+    return false;
+  });
 
   const favSet = useMemo(() => new Set(favorites), [favorites]);
   const favCount = useMemo(
@@ -532,7 +546,9 @@ export default function MusicLibraryScreen() {
 
   const hasMiniPlayer =
     miniBarEnabled && hasQueueTrack && playbackState !== 'idle' && !miniBarDismissed;
-  const listBottomSpacerHeight = hasMiniPlayer ? 114 : 32;
+  const listBottomSpacerHeight = hasMiniPlayer
+    ? getMiniPlayerBottomOffset(insets, navMode, false, Platform.OS) + MINI_PLAYER_BAR_HEIGHT + 20
+    : getScreenBottomPadding(insets, 24);
 
   const albums = useMemo(() => {
     if (viewMode !== 'albums' || albumFilter) return [];
@@ -647,18 +663,16 @@ export default function MusicLibraryScreen() {
       return fb;
     });
     let activated = false;
+    void loadAllRef.current();
     const activate = () => {
       if (activated) return;
       activated = true;
       setListReady(true);
-      void loadAllRef.current();
     };
-    const task = InteractionManager.runAfterInteractions(activate);
-    const fallbackTimer = setTimeout(activate, 320);
+    const frameId = requestAnimationFrame(activate);
     return () => {
       activated = true;
-      clearTimeout(fallbackTimer);
-      task.cancel();
+      cancelAnimationFrame(frameId);
     };
   }, [t]);
 
@@ -1528,6 +1542,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
   },
   playAllText: {
     fontSize: 13,
@@ -1542,6 +1557,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 34,
     borderRadius: 17,
+    borderCurve: 'continuous',
   },
   shuffleText: {
     fontSize: 12,
@@ -1571,6 +1587,7 @@ const styles = StyleSheet.create({
     width: 50,
     height: 50,
     borderRadius: 10,
+    borderCurve: 'continuous',
     overflow: 'hidden',
   },
   rowActiveOverlay: {
@@ -1677,6 +1694,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 34,
     borderRadius: 17,
+    borderCurve: 'continuous',
   },
   albumHeroPrimaryText: {
     fontSize: 12,
@@ -1690,6 +1708,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 34,
     borderRadius: 17,
+    borderCurve: 'continuous',
   },
   albumHeroSubText: {
     fontSize: 12,
@@ -1704,6 +1723,7 @@ const styles = StyleSheet.create({
   actionSheet: {
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
+    borderCurve: 'continuous',
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 18,
   },
@@ -1711,6 +1731,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 4,
     borderRadius: 2,
+    borderCurve: 'continuous',
     alignSelf: 'center',
     marginTop: 10,
     marginBottom: 12,

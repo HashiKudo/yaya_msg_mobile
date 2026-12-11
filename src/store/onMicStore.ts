@@ -5,6 +5,7 @@ import { logInfo, logWarn } from '../utils/runtimeLog';
 import { hydrateRoomMap, getRoomMapEntry } from '../services/roomMapCache';
 import { getTaskBudget, waitForIdleSlot, wakeIdleWaiters } from '../services/perfScheduler';
 import type { VoiceEvent } from '../services/pocketNim/voiceEvent';
+import { isRoomChannelMissingError, isRoomPermissionDeniedError } from '../utils/roomGate';
 
 const SNAPSHOT_KEY = 'yaya_onmic_snapshot_v1';
 
@@ -42,6 +43,7 @@ export interface OnMicEntry {
   bigVoice?: boolean;
   smallVoice?: boolean;
   streamUrl?: string;
+  smallStreamUrl?: string;
   updatedAt?: number;
 }
 
@@ -187,6 +189,8 @@ function mergeVoiceHit(
   const bigVoice = isSmall ? Boolean(prev?.bigVoice) : true;
   const smallVoice = isSmall ? true : Boolean(prev?.smallVoice);
   const keepPrevStream = isSmall && prev?.bigVoice && prev?.streamUrl;
+  const nextBigStream = !isSmall ? streamUrl : prev?.streamUrl;
+  const nextSmallStream = isSmall ? streamUrl : prev?.smallStreamUrl;
   return {
     memberId: task.memberId,
     name: task.name,
@@ -197,7 +201,8 @@ function mergeVoiceHit(
     onMicCount: Math.max(micCount, prev?.onMicCount || 0),
     bigVoice: bigVoice || undefined,
     smallVoice: isSmall ? true : smallVoice || undefined,
-    streamUrl: (keepPrevStream ? prev?.streamUrl : streamUrl) || undefined,
+    streamUrl: (keepPrevStream ? nextBigStream : streamUrl) || undefined,
+    ...(nextSmallStream ? { smallStreamUrl: nextSmallStream } : null),
     updatedAt: now,
   };
 }
@@ -316,7 +321,7 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
               if (entry.updatedAt && now - entry.updatedAt > SNAPSHOT_MAX_AGE_MS) continue;
               restored[id] = isOnMicStreamFresh(entry, now)
                 ? entry
-                : { ...entry, streamUrl: undefined };
+                : { ...entry, streamUrl: undefined, smallStreamUrl: undefined };
             }
             const restoredCount = Object.keys(restored).length;
             if (restoredCount > 0) {
@@ -493,9 +498,14 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
                 'onMic',
               );
             }
-          } catch {
+          } catch (err) {
             st.done += 1;
-            st.failed += 1;
+            const softSmallDenied =
+              t.roomType === 'small' &&
+              (isRoomPermissionDeniedError(err) || isRoomChannelMissingError(err));
+            if (!softSmallDenied) {
+              st.failed += 1;
+            }
           } finally {
             probedAt[t.memberId] = Date.now();
             round.lastProgress = Date.now();
@@ -620,8 +630,15 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
               serverId: t.serverId,
             });
             return { task: t, ok: true, parsed: parseVoiceOperateHit(res) };
-          } catch {
-            return { task: t, ok: false, parsed: { onAir: false, streamUrl: '', micCount: 0 } };
+          } catch (err) {
+            const softSmallDenied =
+              t.roomType === 'small' &&
+              (isRoomPermissionDeniedError(err) || isRoomChannelMissingError(err));
+            return {
+              task: t,
+              ok: softSmallDenied,
+              parsed: { onAir: false, streamUrl: '', micCount: 0 },
+            };
           }
         }),
       );
@@ -692,10 +709,14 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
             delete nextOnMic[id];
             changed = true;
           } else if (matchesBig && entry.smallVoice) {
-            nextOnMic[id] = { ...entry, bigVoice: false, streamUrl: undefined };
+            nextOnMic[id] = {
+              ...entry,
+              bigVoice: false,
+              streamUrl: entry.smallStreamUrl || undefined,
+            };
             changed = true;
           } else if (matchesSmall && entry.bigVoice) {
-            nextOnMic[id] = { ...entry, smallVoice: false };
+            nextOnMic[id] = { ...entry, smallVoice: false, smallStreamUrl: undefined };
             changed = true;
           }
         }
@@ -719,9 +740,13 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
             (matchesBig || matchesSmall)
           ) {
             if (matchesSmall && entry.bigVoice && !matchesBig) {
-              next[id] = { ...entry, smallVoice: false };
+              next[id] = { ...entry, smallVoice: false, smallStreamUrl: undefined };
             } else if (matchesBig && entry.smallVoice && !matchesSmall) {
-              next[id] = { ...entry, bigVoice: false, streamUrl: undefined };
+              next[id] = {
+                ...entry,
+                bigVoice: false,
+                streamUrl: entry.smallStreamUrl || undefined,
+              };
             } else {
               delete next[id];
             }
@@ -754,9 +779,13 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
         ) {
           if (existing) {
             if (isSmallEvent && existing.bigVoice) {
-              next[user.userId] = { ...existing, smallVoice: false };
+              next[user.userId] = { ...existing, smallVoice: false, smallStreamUrl: undefined };
             } else if (!isSmallEvent && existing.smallVoice && existing.channelId === eventCid) {
-              next[user.userId] = { ...existing, bigVoice: false, streamUrl: undefined };
+              next[user.userId] = {
+                ...existing,
+                bigVoice: false,
+                streamUrl: existing.smallStreamUrl || undefined,
+              };
             } else {
               delete next[user.userId];
             }
@@ -766,6 +795,14 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
 
         const bigVoice = isSmallEvent ? Boolean(existing?.bigVoice) : true;
         const smallVoice = isSmallEvent ? true : Boolean(existing?.smallVoice);
+        const nextSmallStream = isSmallEvent
+          ? event.streamUrl || existing?.smallStreamUrl
+          : existing?.smallStreamUrl;
+        const nextPrimaryStream = isSmallEvent
+          ? existing?.bigVoice && existing?.streamUrl
+            ? existing.streamUrl
+            : event.streamUrl || existing?.streamUrl
+          : event.streamUrl || existing?.streamUrl;
         next[user.userId] = {
           memberId: user.userId,
           name: user.nickname || existing?.name || user.userId,
@@ -776,7 +813,8 @@ export const useOnMicStore = create<OnMicState>((set, get) => ({
           onMicCount: activeCount,
           bigVoice: bigVoice || undefined,
           smallVoice: isSmallEvent ? true : smallVoice || undefined,
-          streamUrl: event.streamUrl || existing?.streamUrl || undefined,
+          streamUrl: nextPrimaryStream || undefined,
+          ...(nextSmallStream ? { smallStreamUrl: nextSmallStream } : null),
           updatedAt: Date.now(),
         };
       }

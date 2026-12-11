@@ -106,6 +106,8 @@ RCT_EXTERN_METHOD(sendCustom:(NSString *)serverId
                   extJson:(NSString *)extJson
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(status:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(disconnect)
 @end
 
@@ -177,4 +179,81 @@ RCT_EXTERN_METHOD(setPaused:(NSInteger)sessionId
 RCT_EXTERN_METHOD(setMuted:(NSInteger)sessionId
                   muted:(BOOL)muted)
 RCT_EXTERN_METHOD(stop:(NSInteger)sessionId)
+@end
+
+@interface RCT_EXTERN_MODULE(CalendarExport, NSObject)
+RCT_EXTERN_METHOD(insertEvent:(NSString *)title
+                  startMs:(double)startMs
+                  endMs:(double)endMs
+                  location:(NSString *)location
+                  description:(NSString *)description
+                  allDay:(BOOL)allDay
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(LocalReminder, NSObject)
+RCT_EXTERN_METHOD(scheduleReminder:(NSString *)id
+                  triggerAtMs:(double)triggerAtMs
+                  title:(NSString *)title
+                  body:(NSString *)body
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cancelReminder:(NSString *)id
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cancelAllReminders:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(MediaTrim, NSObject)
+RCT_EXTERN_METHOD(trimMp4:(NSString *)sourceUri
+                  startMs:(double)startMs
+                  endMs:(double)endMs
+                  displayName:(NSString *)displayName
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(VideoSnapshot, NSObject)
+RCT_EXTERN_METHOD(captureVideoFrame:(nonnull NSNumber *)viewTag
+                  filenameHint:(NSString *)filenameHint
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(captureViewBitmap:(nonnull NSNumber *)viewTag
+                  filenameHint:(NSString *)filenameHint
+                  saveToGallery:(BOOL)saveToGallery
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(LocalAsr, NSObject)
+RCT_EXTERN_METHOD(prepareAudioForCloud:(NSString *)audioUrl
+                  headers:(NSDictionary * _Nullable)headers
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cleanupTempFile:(NSString *)filePath
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getDeviceAsrProfile:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getPluginStatus:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(downloadPlugin:(NSString *)modelId
+                  url:(NSString *)url
+                  expectedSha256:(NSString *)expectedSha256
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cancelPluginDownload:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(uninstallPlugin:(NSString *)modelId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(transcribeLocal:(NSString *)modelId
+                  engineType:(NSString *)engineType
+                  audioUrl:(NSString *)audioUrl
+                  headers:(NSDictionary * _Nullable)headers
+                  options:(NSDictionary * _Nullable)options
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 @end

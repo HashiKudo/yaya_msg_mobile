@@ -8,13 +8,20 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
   private let lock = NSLock()
   private var connectResolve: RCTPromiseResolveBlock?
   private var connectReject: RCTPromiseRejectBlock?
+  private var lastState = "idle"
+  private var lastNimState = "idle"
 
   override static func requiresMainQueueSetup() -> Bool {
     return false
   }
 
   override func supportedEvents() -> [String]! {
-    return ["PocketNimQChat:status", "PocketNimQChat:message"]
+    return [
+      "PocketNimQChat:status",
+      "PocketNimQChat:nimStatus",
+      "PocketNimQChat:customNotification",
+      "PocketNimQChat:message",
+    ]
   }
 
   override func startObserving() {
@@ -31,22 +38,34 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
   }
 
   func qchatOnStatus(state: String, detail: String?) {
+    lock.lock()
+    lastState = state
     if state == "connected" {
-      lock.lock()
       let res = connectResolve
       connectResolve = nil
       connectReject = nil
       lock.unlock()
       res?(true)
     } else if state == "error" {
-      lock.lock()
       let rej = connectReject
       connectResolve = nil
       connectReject = nil
       lock.unlock()
       rej?("E_CONNECT", detail ?? "成员房间连接失败", nil)
+    } else {
+      lock.unlock()
     }
     emit("PocketNimQChat:status", body: [
+      "state": state,
+      "detail": detail ?? "",
+    ])
+  }
+
+  func qchatOnNimStatus(state: String, detail: String?) {
+    lock.lock()
+    lastNimState = state
+    lock.unlock()
+    emit("PocketNimQChat:nimStatus", body: [
       "state": state,
       "detail": detail ?? "",
     ])
@@ -195,9 +214,38 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
     }
   }
 
+  @objc(status:rejecter:)
+  func status(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    lock.lock()
+    let active = client
+    let fallbackState = lastState
+    let fallbackNim = lastNimState
+    lock.unlock()
+    if let active {
+      let st = active.currentStatus()
+      resolve([
+        "state": st.state,
+        "nimState": st.nimState,
+        "connected": st.connected,
+        "nimConnected": st.nimConnected,
+      ])
+    } else {
+      resolve([
+        "state": fallbackState,
+        "nimState": fallbackNim,
+        "connected": false,
+        "nimConnected": false,
+      ])
+    }
+  }
+
   @objc(disconnect)
   func disconnect() {
     disconnectInternal()
+    emit("PocketNimQChat:nimStatus", body: ["state": "disconnected", "detail": ""])
     emit("PocketNimQChat:status", body: ["state": "disconnected", "detail": ""])
   }
 
@@ -205,6 +253,8 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
     lock.lock()
     let oldClient = client
     client = nil
+    lastState = "disconnected"
+    lastNimState = "disconnected"
     let rej = connectReject
     connectResolve = nil
     connectReject = nil

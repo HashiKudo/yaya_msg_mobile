@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { NetworkImage } from '../components/NetworkImage';
 import { PerfFlatList } from '../components/PerfFlatList';
 
 import {
-  BackHandler,
   ActivityIndicator,
   Linking,
   Modal,
@@ -14,8 +13,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useDockInset } from '../hooks/useDockInset';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import PlayerScreen, { buildPocketHeaders } from '../player';
 import { Member } from '../types';
@@ -29,9 +29,18 @@ import { Skeleton } from '../components/Skeleton';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import pocketApi from '../api/pocket48';
 import { translate, useI18n } from '../i18n';
-import { enqueueDownload } from '../services/downloads';
+import {
+  enqueueDownload,
+  findDownloadByUrl,
+  resolvePlayableUri,
+  resumeDownloadItem,
+} from '../services/downloads';
+import { buildReplayDownloadName } from '../utils/hlsParse';
+import { extractReplayDownloadMeta, fetchReplayDanmakuItems } from '../services/replayDanmaku';
 import { errorMessage, normalizeUrl, parseMaybeJson, pickText, unwrapList } from '../utils/data';
 import { formatTimestamp } from '../utils/format';
+import { insertCalendarEvent, isCalendarExportAvailable } from '../native/CalendarExport';
+import { buildOpenLiveCalendarPayload } from '../utils/calendarExport';
 import { usePalette, fontFamily } from '../theme';
 import { GlassSurface } from '../components/GlassSurface';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
@@ -179,12 +188,12 @@ function shortMemberName(member?: Member | null) {
 }
 
 export default function OpenLiveScreen() {
-  const navigation = useNavigation();
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
+  const listBottomInset = useDockInset(24, false, 'OpenLiveScreen');
   const { t } = useI18n();
   const showToast = useUiStore((state) => state.showToast);
   const token = useSettingsStore((state) => state.settings.p48Token);
@@ -197,6 +206,8 @@ export default function OpenLiveScreen() {
   const [status, setStatus] = useState('');
   const [listError, setListError] = useState('');
   const [playing, setPlaying] = useState<{ url: string; title: string } | null>(null);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
   const loadingRef = useRef(false);
   const participantRequest = useRef(0);
   const [participants, setParticipants] = useState<{
@@ -206,14 +217,11 @@ export default function OpenLiveScreen() {
     rows: { id: string; name: string; avatar: string; team: string }[];
   } | null>(null);
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!navigation.isFocused() || !playing) return false;
-      setPlaying(null);
-      return true;
-    });
-    return () => subscription.remove();
-  }, [navigation, playing]);
+  useFocusedBackHandler(() => {
+    if (!playingRef.current) return false;
+    setPlaying(null);
+    return true;
+  });
 
   const filtered = useMemo(() => {
     const text = query.trim().toLowerCase();
@@ -265,17 +273,17 @@ export default function OpenLiveScreen() {
     loadMemberShows(member, true);
   };
 
-  const resolveStream = async (item: OpenLiveItem) => {
+  const resolveStream = async (item: OpenLiveItem): Promise<{ url: string; detail: any }> => {
     const detail = await pocketApi.getOpenLiveOne(item.liveId);
     const url = pickPlayableUrl(detail);
     if (!url) throw new Error(t('没有解析到播放地址'));
-    return url;
+    return { url, detail };
   };
 
   const playItem = async (item: OpenLiveItem) => {
     setStatus(t('正在解析播放地址...'));
     try {
-      const url = await resolveStream(item);
+      const { url } = await resolveStream(item);
 
       setPlaying({ url, title: item.title });
       setStatus(t('播放地址已就绪'));
@@ -288,9 +296,79 @@ export default function OpenLiveScreen() {
 
   const downloadItem = async (item: OpenLiveItem) => {
     try {
-      const url = await resolveStream(item);
-      await enqueueDownload({ url, type: 'replay', name: item.title });
-      showToast(t('已加入下载管理'));
+      const { url, detail } = await resolveStream(item);
+      const existing = await findDownloadByUrl(url).catch(() => null);
+      if (existing?.status === 'downloading' || existing?.status === 'queued') {
+        showToast(t('该录播正在下载中，可在下载管理查看进度'));
+        return;
+      }
+      if (existing?.status === 'paused') {
+        const rawDetail = detail?.content || detail?.data || detail || {};
+        const replayMeta = extractReplayDownloadMeta({
+          ...item,
+          ...rawDetail,
+          cover: rawDetail?.coverPath || rawDetail?.liveCover || item.cover,
+          nickname: item.nickname || shortMemberName(member),
+          startTime: rawDetail?.startTime || item.msgTime,
+        });
+        showToast(t('已继续后台下载，可在「下载管理」查看进度'));
+        resumeDownloadItem(existing.id, {
+          resolveDanmaku: () =>
+            fetchReplayDanmakuItems({
+              liveId: replayMeta.liveId || item.liveId,
+              lrcUrl: replayMeta.danmakuUrl,
+            }),
+        })
+          .then((doneItem) => {
+            if (doneItem?.status === 'done') {
+              showToast(t('录播下载完成：{name}', { name: item.title }));
+            }
+          })
+          .catch((err) => {
+            showToast(t('下载失败：{error}', { error: errorMessage(err) }));
+          });
+        return;
+      }
+      if (existing?.status === 'done') {
+        const playable = await resolvePlayableUri(url).catch(() => null);
+        if (playable) {
+          showToast(t('该录播已下载，可在下载管理查看'));
+          return;
+        }
+      }
+      const rawDetail = detail?.content || detail?.data || detail || {};
+      const replayMeta = extractReplayDownloadMeta({
+        ...item,
+        ...rawDetail,
+        cover: rawDetail?.coverPath || rawDetail?.liveCover || item.cover,
+        nickname: item.nickname || shortMemberName(member),
+        startTime: rawDetail?.startTime || item.msgTime,
+      });
+      const name = buildReplayDownloadName({
+        title: item.title,
+        nickname: replayMeta.nickname,
+        startTime: replayMeta.startTime,
+      });
+      showToast(t('已开始后台下载，可在「下载管理」查看进度'));
+      enqueueDownload({
+        url,
+        type: 'replay',
+        name,
+        replayMeta,
+        resolveDanmaku: () =>
+          fetchReplayDanmakuItems({
+            liveId: replayMeta.liveId || item.liveId,
+            lrcUrl: replayMeta.danmakuUrl,
+          }),
+      })
+        .then((doneItem) => {
+          if (doneItem?.status === 'done') {
+            showToast(t('录播下载完成：{name}', { name: item.title }));
+          }
+        })
+        .catch((err) => {
+          showToast(t('下载失败：{error}', { error: errorMessage(err) }));
+        });
     } catch (error) {
       showToast(t('下载失败：{error}', { error: errorMessage(error) }));
     }
@@ -399,7 +477,7 @@ export default function OpenLiveScreen() {
         <PerfFlatList
           data={filtered}
           keyExtractor={(item) => item.key}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: listBottomInset }]}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
@@ -496,23 +574,48 @@ export default function OpenLiveScreen() {
                     <Text style={[styles.time, { color: palette.labelSecondary }]}>
                       {formatTimestamp(item.msgTime)}
                     </Text>
-                    <TouchableOpacity
-                      accessibilityRole="button"
-                      onPress={(event) => {
-                        event.stopPropagation();
-                        void showParticipants(item);
-                      }}
-                      style={[styles.badge, { backgroundColor: palette.tintSoft }]}
-                    >
-                      <MaterialCommunityIcons
-                        name="account-group-outline"
-                        size={12}
-                        color={palette.tint}
-                      />
-                      <Text style={[styles.badgeText, { color: palette.tint }]}>
-                        {t('参与成员')}
-                      </Text>
-                    </TouchableOpacity>
+                    <View style={styles.footRight}>
+                      {item.msgTime > 0 && isCalendarExportAvailable ? (
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityLabel={t('加入日历')}
+                          onPress={(event) => {
+                            event.stopPropagation();
+                            const payload = buildOpenLiveCalendarPayload(item);
+                            if (!payload) return;
+                            void insertCalendarEvent(payload).catch((err) =>
+                              useUiStore
+                                .getState()
+                                .showToast(t('打开日历失败：{msg}', { msg: errorMessage(err) })),
+                            );
+                          }}
+                          style={[styles.badge, { backgroundColor: palette.fill2 }]}
+                        >
+                          <MaterialCommunityIcons
+                            name="calendar-plus"
+                            size={12}
+                            color={palette.labelSecondary}
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        onPress={(event) => {
+                          event.stopPropagation();
+                          void showParticipants(item);
+                        }}
+                        style={[styles.badge, { backgroundColor: palette.tintSoft }]}
+                      >
+                        <MaterialCommunityIcons
+                          name="account-group-outline"
+                          size={12}
+                          color={palette.tint}
+                        />
+                        <Text style={[styles.badgeText, { color: palette.tint }]}>
+                          {t('参与成员')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </View>
                 <MaterialCommunityIcons
@@ -559,6 +662,7 @@ export default function OpenLiveScreen() {
                 width: 38,
                 height: 4,
                 borderRadius: 2,
+                borderCurve: 'continuous',
                 backgroundColor: palette.fill3,
                 alignSelf: 'center',
                 marginBottom: 10,
@@ -623,16 +727,17 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
   controls: { paddingHorizontal: 16, gap: 8, marginBottom: 8 },
   status: { fontSize: 12, lineHeight: 18 },
-  list: { paddingHorizontal: 16, paddingTop: 6, paddingBottom: 112 },
+  list: { paddingHorizontal: 16, paddingTop: 6 },
   card: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
     marginVertical: 4,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
-  cover: { width: 56, height: 56, borderRadius: 14 },
+  cover: { width: 56, height: 56, borderRadius: 14, borderCurve: 'continuous' },
   coverPlaceholder: { alignItems: 'center', justifyContent: 'center' },
   cardBody: { flex: 1, minWidth: 0, paddingLeft: 12 },
   cardTitle: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700', lineHeight: 20 },
@@ -643,6 +748,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 6,
   },
+  footRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   time: { fontSize: 11, fontFamily: fontFamily.system },
   badge: {
     flexDirection: 'row',
@@ -651,6 +761,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
+    borderCurve: 'continuous',
   },
   badgeText: { fontSize: 11, fontFamily: fontFamily.system, fontWeight: '700' },
   chevron: { marginLeft: 6 },
@@ -660,6 +771,7 @@ const styles = StyleSheet.create({
     margin: 16,
     minHeight: 44,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -670,12 +782,13 @@ const styles = StyleSheet.create({
     minHeight: 160,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
+    borderCurve: 'continuous',
     padding: 18,
   },
   participantsHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
   participantsMessage: { textAlign: 'center', marginVertical: 24 },
   participantRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 },
-  participantAvatar: { width: 36, height: 36, borderRadius: 18 },
+  participantAvatar: { width: 36, height: 36, borderRadius: 18, borderCurve: 'continuous' },
   skeletonWrap: { padding: 4 },
   skeletonCard: {
     flexDirection: 'row',
@@ -683,6 +796,7 @@ const styles = StyleSheet.create({
     padding: 12,
     marginVertical: 4,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
 });

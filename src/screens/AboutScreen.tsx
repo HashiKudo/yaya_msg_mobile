@@ -5,6 +5,7 @@ import {
   Modal,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -23,10 +24,14 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import { APP_VERSION } from '../constants';
 import { IS_PLUS_BUILD } from '../constants/channel';
 import { DONATE_QR_URL, DONATE_QR_ASSET } from '../constants/donate';
-import { useUpdateStore, useUiStore } from '../store';
+import { useSettingsStore, useUpdateStore, useUiStore } from '../store';
+import { saveSettings } from '../services/settings';
 import { isApkUpdaterAvailable } from '../native/ApkUpdater';
+import { runManualUpdateCheck } from '../utils/appUpdateAction';
 import { useI18n } from '../i18n';
 import { usePalette, getPageBackground, fontFamily } from '../theme';
+
+const WEIBO_FEEDBACK_URL = 'https://www.weibo.com/u/4032777658';
 
 const PRIVACY_BODY = `本应用是开源、本地优先的客户端。应用设置、账号凭证、缓存、下载文件和运行日志均保存在本机，不会上传到开发者服务器；不收集聊天内容、通讯录或精确位置，也不接入广告或第三方统计 SDK。
 
@@ -100,13 +105,40 @@ export default function AboutScreen() {
   const latestVersion = useUpdateStore((s) => s.latestVersion);
   const releaseNotes = useUpdateStore((s) => s.releaseNotes);
   const [updateVisible, setUpdateVisible] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [feedbackVisible, setFeedbackVisible] = useState(false);
   const [feedbackText, setFeedbackText] = useState('');
   const [feedbackKind, setFeedbackKind] = useState<'bug' | 'idea'>('bug');
   const [donateVisible, setDonateVisible] = useState(false);
   const [privacyVisible, setPrivacyVisible] = useState(false);
+  const [hiddenSettingsVisible, setHiddenSettingsVisible] = useState(false);
+  const logoTapCountRef = useRef(0);
+  const logoTapAtRef = useRef(0);
+  const settings = useSettingsStore((s) => s.settings);
+  const setSettings = useSettingsStore((s) => s.setSettings);
   const showToast = useUiStore((s) => s.showToast);
   const mountedRef = useRef(true);
+
+  const handleLogoTap = useCallback(() => {
+    const now = Date.now();
+    if (now - logoTapAtRef.current > 800) logoTapCountRef.current = 0;
+    logoTapAtRef.current = now;
+    logoTapCountRef.current += 1;
+    if (logoTapCountRef.current >= 7) {
+      logoTapCountRef.current = 0;
+      setHiddenSettingsVisible(true);
+    }
+  }, []);
+
+  const updateHiddenSetting = useCallback(
+    (patch: Partial<typeof settings>) => {
+      setSettings(patch);
+      void saveSettings(patch).catch(() => {
+        if (mountedRef.current) showToast(t('设置保存失败'));
+      });
+    },
+    [setSettings, showToast, t],
+  );
   useEffect(
     () => () => {
       mountedRef.current = false;
@@ -117,28 +149,22 @@ export default function AboutScreen() {
   const donateUri = DONATE_QR_URL;
 
   const checkVersion = useCallback(() => {
-    const { hasUpdate: up, latestUrl } = useUpdateStore.getState();
-    if (up && latestUrl) {
-      if (isApkUpdaterAvailable) setUpdateVisible(true);
-      else Linking.openURL(latestUrl).catch(() => {});
-      return;
-    }
-    useUpdateStore
-      .getState()
-      .checkUpdate(true)
-      .then((has) => {
-        const next = useUpdateStore.getState();
-        if (has && next.hasUpdate && next.latestUrl && mountedRef.current) {
-          if (isApkUpdaterAvailable) setUpdateVisible(true);
-          else Linking.openURL(next.latestUrl).catch(() => {});
-        } else if (mountedRef.current) {
-          showToast(t('已是最新版本'));
-        }
-      })
-      .catch(() => {
+    if (checkingUpdate || !mountedRef.current) return;
+    setCheckingUpdate(true);
+    void runManualUpdateCheck({
+      onOpenInstaller: () => {
+        if (mountedRef.current) setUpdateVisible(true);
+      },
+      onAlreadyLatest: () => {
+        if (mountedRef.current) showToast(t('已是最新版本'));
+      },
+      onError: () => {
         if (mountedRef.current) showToast(t('检查更新失败，请稍后重试'));
-      });
-  }, [showToast, t]);
+      },
+    }).finally(() => {
+      if (mountedRef.current) setCheckingUpdate(false);
+    });
+  }, [checkingUpdate, showToast, t]);
 
   const feedbackBody = () => {
     const head = feedbackKind === 'bug' ? '[问题]' : '[建议]';
@@ -177,23 +203,25 @@ export default function AboutScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.hero}>
-          <SquircleView
-            radius={18}
-            style={[
-              styles.logoWrap,
-              {
-                backgroundColor: palette.fill3,
-                borderColor: palette.hairline,
-                borderWidth: StyleSheet.hairlineWidth,
-              },
-            ]}
-          >
-            <Image
-              source={require('../../assets/logo.jpg')}
-              style={styles.logo}
-              resizeMode="cover"
-            />
-          </SquircleView>
+          <TouchableOpacity activeOpacity={1} onPress={handleLogoTap}>
+            <SquircleView
+              radius={18}
+              style={[
+                styles.logoWrap,
+                {
+                  backgroundColor: palette.fill3,
+                  borderColor: palette.hairline,
+                  borderWidth: StyleSheet.hairlineWidth,
+                },
+              ]}
+            >
+              <Image
+                source={require('../../assets/logo.jpg')}
+                style={styles.logo}
+                resizeMode="cover"
+              />
+            </SquircleView>
+          </TouchableOpacity>
           <Text style={[styles.appName, { color: palette.label }]}>{t('牙牙消息')}</Text>
           <Text style={[styles.appSub, { color: palette.labelSecondary }]}>
             {t('Yaya Message · 口袋48 第三方客户端')}
@@ -212,13 +240,53 @@ export default function AboutScreen() {
             ) : null}
           </View>
           <Button
-            title={hasUpdate && !IS_PLUS_BUILD ? t('立即更新') : t('检查更新')}
+            title={
+              checkingUpdate
+                ? t('正在检查…')
+                : hasUpdate && !IS_PLUS_BUILD
+                  ? t('立即更新')
+                  : t('检查更新')
+            }
             variant={hasUpdate && !IS_PLUS_BUILD ? 'filled' : 'tinted'}
             size="sm"
+            disabled={checkingUpdate}
             onPress={checkVersion}
             style={styles.checkBtn}
           />
+          {!IS_PLUS_BUILD && isApkUpdaterAvailable ? (
+            <Text style={[styles.appSub, { color: palette.labelTertiary, marginTop: 6 }]}>
+              {t('支持在软件内自动下载并安装更新')}
+            </Text>
+          ) : null}
         </View>
+
+        {hiddenSettingsVisible ? (
+          <Section title={t('缓存设置')} icon="database-cog-outline">
+            <View style={styles.hiddenSettingRow}>
+              <View style={styles.hiddenSettingText}>
+                <Text style={[styles.hiddenSettingTitle, { color: palette.label }]}>
+                  {t('小房间云信消息缓存')}
+                </Text>
+                <Text style={[styles.hiddenSettingNote, { color: palette.labelTertiary }]}>
+                  {t('仅写入已关注小房间的本地缓存，默认关闭')}
+                </Text>
+              </View>
+              <Switch
+                value={settings.yaya_qchat_small_room_cache_enabled === true}
+                onValueChange={(value) =>
+                  updateHiddenSetting({ yaya_qchat_small_room_cache_enabled: value })
+                }
+                trackColor={{ false: palette.fill3, true: palette.tintSoft }}
+                thumbColor={
+                  settings.yaya_qchat_small_room_cache_enabled === true
+                    ? palette.tint
+                    : palette.labelTertiary
+                }
+                ios_backgroundColor={palette.fill3}
+              />
+            </View>
+          </Section>
+        ) : null}
 
         <Section title={t('支持与反馈')} icon="heart-outline">
           <Row
@@ -233,6 +301,13 @@ export default function AboutScreen() {
             title={t('问题与建议')}
             value={t('反馈 / GitHub')}
             onPress={() => setFeedbackVisible(true)}
+          />
+          <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+          <Row
+            icon="sina-weibo"
+            title={t('微博联系作者')}
+            value="@仙欲喵"
+            onPress={() => Linking.openURL(WEIBO_FEEDBACK_URL).catch(() => {})}
           />
         </Section>
 
@@ -265,8 +340,8 @@ export default function AboutScreen() {
           <Row
             icon="download-circle"
             title={t('下载页')}
-            value="gnz48.tech/app"
-            onPress={() => Linking.openURL('https://gnz48.tech/app/').catch(() => {})}
+            value="seine48.com"
+            onPress={() => Linking.openURL('https://seine48.com/').catch(() => {})}
           />
           <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
           <Row
@@ -277,7 +352,7 @@ export default function AboutScreen() {
           />
         </Section>
 
-        <ListBottomSpacer base={16} />
+        <ListBottomSpacer base={16} hasDock={false} routeName="AboutScreen" />
       </ScrollView>
 
       <Modal
@@ -309,6 +384,7 @@ export default function AboutScreen() {
                 width: 38,
                 height: 4,
                 borderRadius: 2,
+                borderCurve: 'continuous',
                 backgroundColor: palette.fill3,
                 alignSelf: 'center',
                 marginBottom: 10,
@@ -361,6 +437,27 @@ export default function AboutScreen() {
               textAlignVertical="top"
               maxLength={1000}
             />
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => Linking.openURL(WEIBO_FEEDBACK_URL).catch(() => {})}
+              style={[
+                styles.weiboCard,
+                { backgroundColor: palette.tintSoft, borderColor: palette.innerStroke },
+              ]}
+              accessibilityRole="link"
+              accessibilityLabel={t('微博问我 · @仙欲喵')}
+            >
+              <MaterialCommunityIcons name="sina-weibo" size={18} color={palette.tint} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.weiboTitle, { color: palette.tint }]}>
+                  {t('微博问我 · @仙欲喵')}
+                </Text>
+                <Text style={[styles.weiboSub, { color: palette.labelSecondary }]}>
+                  {t('点击打开微博主页（可私信或评论反馈）')}
+                </Text>
+              </View>
+              <MaterialCommunityIcons name="open-in-new" size={16} color={palette.tint} />
+            </TouchableOpacity>
             <View style={styles.actions}>
               <Button title={t('复制反馈内容')} variant="tinted" size="md" onPress={copyFeedback} />
               <Button
@@ -403,6 +500,7 @@ export default function AboutScreen() {
                 width: 38,
                 height: 4,
                 borderRadius: 2,
+                borderCurve: 'continuous',
                 backgroundColor: palette.fill3,
                 alignSelf: 'center',
                 marginBottom: 10,
@@ -465,6 +563,7 @@ export default function AboutScreen() {
                 width: 38,
                 height: 4,
                 borderRadius: 2,
+                borderCurve: 'continuous',
                 backgroundColor: palette.fill3,
                 alignSelf: 'center',
                 marginBottom: 10,
@@ -506,7 +605,7 @@ export default function AboutScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingBottom: 20 },
+  content: { paddingHorizontal: 16, paddingBottom: 0 },
   hero: { alignItems: 'center', paddingTop: 6, paddingBottom: 18 },
   logoWrap: {
     width: 72,
@@ -530,8 +629,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
+    borderCurve: 'continuous',
   },
-  updateDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FF3B30' },
+  updateDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderCurve: 'continuous',
+    backgroundColor: '#FF3B30',
+  },
   updateHint: { fontSize: 12, fontFamily: fontFamily.system, fontWeight: '700', color: '#FF3B30' },
   checkBtn: { marginTop: 10 },
   sectionTitleRow: {
@@ -546,6 +652,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 7,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -567,6 +674,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -586,6 +694,7 @@ const styles = StyleSheet.create({
     paddingBottom: 30,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderCurve: 'continuous',
   },
   sheetHead: {
     flexDirection: 'row',
@@ -595,21 +704,56 @@ const styles = StyleSheet.create({
   },
   sheetTitle: { fontSize: 16, fontFamily: fontFamily.system, fontWeight: '800' },
   kindRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
-  kindChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 14 },
+  kindChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+  },
   feedbackInput: {
     minHeight: 120,
     borderRadius: 14,
+    borderCurve: 'continuous',
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 13,
     fontFamily: fontFamily.system,
     lineHeight: 19,
   },
+  weiboCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  weiboTitle: {
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  weiboSub: {
+    fontSize: 11.5,
+    fontFamily: fontFamily.system,
+    marginTop: 2,
+  },
   actions: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 16 },
-  qr: { width: 220, height: 220, alignSelf: 'center', borderRadius: 16, backgroundColor: '#fff' },
+  qr: {
+    width: 220,
+    height: 220,
+    alignSelf: 'center',
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    backgroundColor: '#fff',
+  },
   qrPlaceholder: {
     height: 220,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
@@ -617,4 +761,14 @@ const styles = StyleSheet.create({
   qrTitle: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700' },
   qrNote: { fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 10 },
   legalText: { fontSize: 12, lineHeight: 20 },
+  hiddenSettingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  hiddenSettingText: { flex: 1, minWidth: 0, gap: 4 },
+  hiddenSettingTitle: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700' },
+  hiddenSettingNote: { fontSize: 11, lineHeight: 16, fontFamily: fontFamily.system },
 });

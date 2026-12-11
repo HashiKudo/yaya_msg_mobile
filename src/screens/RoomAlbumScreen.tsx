@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Platform, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { RouteProp, useRoute } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
@@ -10,6 +10,7 @@ import { PerfFlatList } from '../components/PerfFlatList';
 import { NetworkImage } from '../components/NetworkImage';
 import MemberPicker from '../components/MemberPicker';
 import ZoomImageModal from '../components/ZoomImageModal';
+import { RoomGateCard } from '../components/RoomGateCard';
 import { GlassSegmented } from '../components/GlassSegmented';
 import { ScalePressable } from '../components/Motion';
 import { Skeleton } from '../components/Skeleton';
@@ -19,17 +20,24 @@ import { buildPocketHeaders } from '../player/resolve/streamResolver';
 
 import pocketApi from '../api/pocket48';
 import { enqueueDownload } from '../services/downloads';
+import { refreshMemberRoomMapping } from '../services/roomMapCache';
 import { useMemberStore, useUiStore } from '../store';
-import type { RootStackParamList } from '../navigation/types';
 import { useI18n } from '../i18n';
+import type { RootStackParamList } from '../navigation/types';
 import { shareRemoteImage } from '../services/shareImage';
 import { errorMessage, normalizeUrl, parseMaybeJson, pickText, unwrapList } from '../utils/data';
 import { formatDuration } from '../utils/format';
 import { normalizeImageHost } from '../utils/imageThumb';
+import {
+  isRoomChannelMissingError,
+  isRoomPermissionDeniedError,
+  type RoomGateInfo,
+} from '../utils/roomGate';
 import { usePalette, radiiAlias, fontFamily } from '../theme';
 import { useDuoLayout } from '../hooks/useDuoLayout';
 import { typography } from '../theme/typography';
 import type { Member } from '../types';
+import { useDockInset } from '../hooks/useDockInset';
 
 type RoomMode = 'big' | 'small';
 
@@ -73,8 +81,8 @@ function normalizeAlbumMediaUrl(rawUrl: string): string {
   return normalizeImageHost(normalizeUrl(clean));
 }
 
-function mediaUrl(item: any): string {
-  const body = parseAlbumBody(item);
+function mediaUrl(item: any, preParsedBody?: any): string {
+  const body = preParsedBody ?? parseAlbumBody(item);
   const raw =
     pickText(body, [
       'url',
@@ -94,16 +102,16 @@ function mediaUrl(item: any): string {
   return normalizeAlbumMediaUrl(raw);
 }
 
-function mediaCoverUrl(item: any): string {
-  const body = parseAlbumBody(item);
+function mediaCoverUrl(item: any, preParsedBody?: any): string {
+  const body = preParsedBody ?? parseAlbumBody(item);
   const raw =
     pickText(body, ['coverUrl', 'cover', 'poster', 'videoCover', 'thumbUrl', 'picPath']) ||
     pickText(item, ['coverUrl', 'cover']);
   return normalizeAlbumMediaUrl(raw);
 }
 
-function isVideoItem(item: any, url: string): boolean {
-  const body = parseAlbumBody(item);
+function isVideoItem(item: any, url: string, preParsedBody?: any): boolean {
+  const body = preParsedBody ?? parseAlbumBody(item);
   const ext = String(body?.ext || '').trim();
   const marker =
     `${item?.sourceType || ''} ${item?.msgType || ''} ${item?.extMsgType || ''} ${body?.messageType || ''} ${body?.type || ''} ${url}`.toUpperCase();
@@ -115,8 +123,8 @@ function isVideoItem(item: any, url: string): boolean {
   );
 }
 
-function mediaDuration(item: any): number {
-  const body = parseAlbumBody(item);
+function mediaDuration(item: any, preParsedBody?: any): number {
+  const body = preParsedBody ?? parseAlbumBody(item);
   const n = Number(
     pickText(body, ['duration', 'time', 'videoDuration', 'videoTime', 'length']) ||
       pickText(item, ['duration', 'videoDuration', 'videoTime', 'length']),
@@ -145,10 +153,10 @@ function toItems(res: any, mode: RoomMode): AlbumItem[] {
   ]);
   return list
     .map((raw: any, index: number) => {
-      const url = mediaUrl(raw);
       const body = parseAlbumBody(raw);
-      const type: AlbumItem['type'] = isVideoItem(raw, url) ? 'video' : 'image';
-      const coverUrl = type === 'video' ? mediaCoverUrl(raw) : '';
+      const url = mediaUrl(raw, body);
+      const type: AlbumItem['type'] = isVideoItem(raw, url, body) ? 'video' : 'image';
+      const coverUrl = type === 'video' ? mediaCoverUrl(raw, body) : '';
       const time = Number(raw?.createTime || raw?.msgTime || raw?.ctime || body?.time || 0);
       return {
         id: String(raw?.id || raw?.msgId || raw?.messageId || `${mode}-${time}-${index}`),
@@ -157,7 +165,7 @@ function toItems(res: any, mode: RoomMode): AlbumItem[] {
         type,
         title: pickText(raw, ['starName', 'senderName', 'senderNickName', 'nickName'], ''),
         time: Number.isFinite(time) ? time : 0,
-        duration: mediaDuration(raw),
+        duration: mediaDuration(raw, body),
         mode,
       };
     })
@@ -180,41 +188,91 @@ export default function RoomAlbumScreen() {
   const cellWidthPct = `${100 / columns}%` as const;
   const palette = usePalette();
   const { t } = useI18n();
-  const showToast = useUiStore((state) => state.showToast);
-  const members = useMemberStore((state) => state.members);
-
+  const members = useMemberStore((s) => s.members);
   const routeMember = useMemo(() => {
     const p = route.params;
     if (p?.member) return p.member;
     if (p?.memberId) {
       const id = String(p.memberId).trim();
       return (
-        members.find(
-          (m) => String(m.id || '') === id || String(m.userId || '') === id,
-        ) || null
+        members.find((m) => String(m.id || '') === id || String(m.userId || '') === id) || null
       );
     }
     return null;
   }, [route.params, members]);
-  const initialRoomMode: RoomMode = route.params?.initialMode === 'small' ? 'small' : 'big';
-  const lockMember = Boolean(route.params?.lockMember && routeMember);
+  const routeInitialMode: RoomMode = route.params?.initialMode === 'small' ? 'small' : 'big';
+  const resolvedRouteMember = useMemo(() => {
+    if (!routeMember) return null;
+    if (routeMember.yklzId && routeMember.channelId) return routeMember;
+    const hit = members.find(
+      (m) =>
+        String(m.id || '') === String(routeMember.id || '') ||
+        (!!routeMember.channelId && String(m.channelId || '') === String(routeMember.channelId)),
+    );
+    return hit
+      ? {
+          ...routeMember,
+          ...hit,
+          channelId: hit.channelId || routeMember.channelId,
+          yklzId: hit.yklzId || routeMember.yklzId,
+        }
+      : routeMember;
+  }, [routeMember, members]);
+  const lockedMember = Boolean(
+    (route.params?.lockedMember || route.params?.lockMember) && resolvedRouteMember,
+  );
+  const gridBottomInset = useDockInset(24, false, 'RoomAlbumScreen');
+  const showToast = useUiStore((state) => state.showToast);
 
-  const [member, setMember] = useState<Member | null>(() => routeMember);
-  const [mode, setMode] = useState<RoomMode>(() => initialRoomMode);
+  const [member, setMember] = useState<Member | null>(() => resolvedRouteMember);
+  const [mode, setMode] = useState<RoomMode>(() =>
+    resolvedRouteMember?.yklzId ? routeInitialMode : 'big',
+  );
   const [items, setItems] = useState<AlbumItem[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [playing, setPlaying] = useState<AlbumItem | null>(null);
+  const [roomGate, setRoomGate] = useState<Exclude<RoomGateInfo, { kind: 'open' }> | null>(null);
+  const roomGateRef = useRef<Exclude<RoomGateInfo, { kind: 'open' }> | null>(null);
+  roomGateRef.current = roomGate;
+  const [roomGateAnswer, setRoomGateAnswer] = useState('');
+  const [roomGateSubmitting, setRoomGateSubmitting] = useState(false);
+  const [roomGateError, setRoomGateError] = useState('');
 
   const reqRef = useRef(0);
   const busyRef = useRef(false);
   const cursorRef = useRef(0);
-  const autoLoadedSigRef = useRef('');
+  const missingRetriedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setMember((prev) => {
+      if (!prev) return prev;
+      const hit = members.find(
+        (m) =>
+          String(m.id || '') === String(prev.id || '') ||
+          (!!prev.channelId && String(m.channelId || '') === String(prev.channelId)),
+      );
+      if (!hit) return prev;
+      const nextCid = hit.channelId || prev.channelId;
+      const nextYklz = hit.yklzId || prev.yklzId;
+      const nextSid = hit.serverId || prev.serverId;
+      if (nextCid === prev.channelId && nextYklz === prev.yklzId && nextSid === prev.serverId) {
+        return prev;
+      }
+      return { ...prev, ...hit, channelId: nextCid, yklzId: nextYklz, serverId: nextSid };
+    });
+  }, [members]);
 
   const load = useCallback(
     async (target: Member, roomMode: RoomMode, append: boolean) => {
+      if (!append) {
+        setRoomGate(null);
+        setRoomGateAnswer('');
+        setRoomGateError('');
+        setRoomGateSubmitting(false);
+      }
       const channelId = roomMode === 'small' ? target.yklzId : target.channelId;
       if (!channelId) {
         ++reqRef.current;
@@ -249,6 +307,78 @@ export default function RoomAlbumScreen() {
         setHasMore(page.length > 0 && advanced);
       } catch (e) {
         if (rid !== reqRef.current) return;
+        const tryRefreshMissingSmall = async (): Promise<boolean> => {
+          const targetId = String(target.id || '').trim();
+          const retryKey = `${targetId}:${String(channelId)}`;
+          if (!targetId || missingRetriedRef.current.has(retryKey)) {
+            return false;
+          }
+          missingRetriedRef.current.add(retryKey);
+          const probed = await refreshMemberRoomMapping(target, {
+            force: true,
+            droppedYklzId: String(channelId),
+          }).catch(() => null);
+          if (rid !== reqRef.current) return true;
+          if (probed?.yklzId && probed.yklzId !== String(channelId)) {
+            const patchedMember: Member = {
+              ...target,
+              serverId: probed.serverId || target.serverId,
+              channelId: probed.channelId || target.channelId,
+              yklzId: probed.yklzId,
+            };
+            setMember((prev) =>
+              prev && String(prev.id || '') === targetId ? { ...prev, ...patchedMember } : prev,
+            );
+            void loadRef.current(patchedMember, 'small', false);
+            return true;
+          }
+          if (probed?.clearedYklz) {
+            setMember((prev) =>
+              prev && String(prev.id || '') === targetId
+                ? {
+                    ...prev,
+                    serverId: probed.serverId || prev.serverId,
+                    channelId: probed.channelId || prev.channelId,
+                    yklzId: '',
+                  }
+                : prev,
+            );
+          }
+          return false;
+        };
+
+        if (roomMode === 'small' && isRoomChannelMissingError(e)) {
+          if (await tryRefreshMissingSmall()) return;
+          if (rid !== reqRef.current) return;
+          setRoomGate({ kind: 'missing', message: errorMessage(e), status: 500 });
+          setError('');
+          if (!append) setItems([]);
+          setHasMore(false);
+          return;
+        }
+
+        if (roomMode === 'small' && isRoomPermissionDeniedError(e)) {
+          const gate = await pocketApi.getRoomGateInfo(String(channelId)).catch(() => ({
+            kind: 'forbidden' as const,
+            message: errorMessage(e),
+            status: 403,
+          }));
+          if (rid !== reqRef.current) return;
+          if (gate.kind === 'missing') {
+            if (await tryRefreshMissingSmall()) return;
+            if (rid !== reqRef.current) return;
+            setRoomGate(gate);
+          } else if (gate.kind !== 'open') {
+            setRoomGate(gate);
+          } else {
+            setRoomGate({ kind: 'forbidden', message: errorMessage(e), status: 403 });
+          }
+          setError('');
+          if (!append) setItems([]);
+          setHasMore(false);
+          return;
+        }
+
         setError(errorMessage(e));
         if (!append) setItems([]);
         setHasMore(false);
@@ -262,30 +392,48 @@ export default function RoomAlbumScreen() {
     [t],
   );
 
-  useEffect(() => {
-    if (!routeMember) return;
-    const sig = `${routeMember.id || routeMember.userId || ''}:${routeMember.channelId || ''}:${routeMember.yklzId || ''}:${initialRoomMode}`;
-    if (autoLoadedSigRef.current === sig) return;
-    autoLoadedSigRef.current = sig;
-    setMember(routeMember);
-    setMode(initialRoomMode);
-    setItems([]);
-    setHasMore(false);
-    cursorRef.current = 0;
-    void load(routeMember, initialRoomMode, false);
-  }, [routeMember, initialRoomMode, load]);
-
   const pickMember = useCallback(
     (next: Member) => {
       setMember(next);
       setMode('big');
       setItems([]);
       setHasMore(false);
+      setError('');
+      setRoomGate(null);
+      setRoomGateAnswer('');
+      setRoomGateError('');
+      setRoomGateSubmitting(false);
       cursorRef.current = 0;
       load(next, 'big', false);
     },
     [load],
   );
+
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const loadedRouteKeyRef = useRef('');
+
+  useEffect(() => {
+    if (!resolvedRouteMember) {
+      loadedRouteKeyRef.current = '';
+      return;
+    }
+    const routeKey = `${String(resolvedRouteMember.id || resolvedRouteMember.channelId || '')}:${routeInitialMode}:${resolvedRouteMember.yklzId || ''}:${lockedMember ? 1 : 0}`;
+    if (loadedRouteKeyRef.current === routeKey) return;
+    loadedRouteKeyRef.current = routeKey;
+    const initialMode: RoomMode =
+      routeInitialMode === 'small' && resolvedRouteMember.yklzId ? 'small' : 'big';
+    setMember(resolvedRouteMember);
+    setMode(initialMode);
+    setItems([]);
+    setHasMore(false);
+    setRoomGate(null);
+    setRoomGateAnswer('');
+    setRoomGateError('');
+    setRoomGateSubmitting(false);
+    cursorRef.current = 0;
+    void loadRef.current(resolvedRouteMember, initialMode, false);
+  }, [resolvedRouteMember, routeInitialMode, lockedMember]);
 
   const switchMode = useCallback(
     (next: RoomMode) => {
@@ -293,11 +441,42 @@ export default function RoomAlbumScreen() {
       setMode(next);
       setItems([]);
       setHasMore(false);
+      setError('');
+      setRoomGate(null);
+      setRoomGateAnswer('');
+      setRoomGateError('');
+      setRoomGateSubmitting(false);
       cursorRef.current = 0;
       load(member, next, false);
     },
     [member, mode, load],
   );
+
+  const handleSubmitRoomGateAnswer = useCallback(async () => {
+    const gate = roomGateRef.current;
+    if (!gate || gate.kind !== 'question' || !member || roomGateSubmitting) return;
+    const answer = roomGateAnswer.trim();
+    if (!answer) {
+      setRoomGateError(t('请先输入暗号答案'));
+      return;
+    }
+    setRoomGateSubmitting(true);
+    setRoomGateError('');
+    try {
+      await pocketApi.verifyRoomQuestionAnswer(gate.questionId, answer);
+      Keyboard.dismiss();
+      setRoomGate(null);
+      setRoomGateAnswer('');
+      setRoomGateError('');
+      showToast(t('验证成功，正在加载小房间相册'));
+      cursorRef.current = 0;
+      void load(member, 'small', false);
+    } catch (err) {
+      setRoomGateError(errorMessage(err));
+    } finally {
+      setRoomGateSubmitting(false);
+    }
+  }, [load, member, roomGateAnswer, roomGateSubmitting, showToast, t]);
 
   const refresh = useCallback(() => {
     if (!member) return;
@@ -434,15 +613,20 @@ export default function RoomAlbumScreen() {
     { key: 'big' as const, label: t('大房间') },
     { key: 'small' as const, label: t('小房间') },
   ];
-
-  const albumTitle = lockMember && member?.ownerName
-    ? `${member.ownerName} · ${t('房间相册')}`
-    : t('房间相册');
+  const displayMemberName = String(member?.ownerName || '').trim();
+  const headerTitle =
+    lockedMember && displayMemberName ? `${displayMemberName} · ${t('房间相册')}` : t('房间相册');
+  const showTopControls =
+    !lockedMember ||
+    !!member?.yklzId ||
+    mode === 'small' ||
+    !!roomGate ||
+    (!!member && items.length > 0);
 
   return (
     <View style={styles.container}>
       <ScreenHeader
-        title={albumTitle}
+        title={headerTitle}
         right={
           member ? (
             Platform.OS === 'ios' ? (
@@ -463,34 +647,55 @@ export default function RoomAlbumScreen() {
         }
       />
 
-      <View style={styles.top}>
-        {!lockMember ? (
-          <MemberPicker
-            compact
-            activeOnly
-            selectedMember={member}
-            onSelect={pickMember}
-            placeholder={t('输入成员名搜索，如“柏欣妤”')}
-          />
-        ) : null}
-        {member?.yklzId ? (
-          <GlassSegmented options={modeOptions} value={mode} onChange={switchMode} />
-        ) : null}
-        {member && items.length > 0 ? (
-          <View style={styles.countRow}>
-            <MaterialCommunityIcons name="image-multiple" size={13} color={palette.labelTertiary} />
-            <Text style={[styles.countText, { color: palette.labelTertiary }]}>
-              {t('图片 {image} · 视频 {video}', { image: counts.image, video: counts.video })}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+      {showTopControls ? (
+        <View style={styles.top}>
+          {!lockedMember ? (
+            <MemberPicker
+              compact
+              activeOnly
+              selectedMember={member}
+              onSelect={pickMember}
+              placeholder={t('输入成员名搜索，如“柏欣妤”')}
+            />
+          ) : null}
+          {member?.yklzId || mode === 'small' ? (
+            <GlassSegmented options={modeOptions} value={mode} onChange={switchMode} />
+          ) : null}
+          {member && items.length > 0 ? (
+            <View style={styles.countRow}>
+              <MaterialCommunityIcons
+                name="image-multiple"
+                size={13}
+                color={palette.labelTertiary}
+              />
+              <Text style={[styles.countText, { color: palette.labelTertiary }]}>
+                {t('图片 {image} · 视频 {video}', { image: counts.image, video: counts.video })}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
 
       {!member ? (
         <EmptyState
           icon="account-search-outline"
           title={t('先选一位成员')}
           hint={t('在上方搜索框输入成员名（支持拼音），点选后即可浏览 TA 的房间相册')}
+        />
+      ) : roomGate && !loading ? (
+        <RoomGateCard
+          gate={roomGate}
+          answer={roomGateAnswer}
+          onChangeAnswer={(v) => {
+            setRoomGateAnswer(v);
+            if (roomGateError) setRoomGateError('');
+          }}
+          submitting={roomGateSubmitting}
+          error={roomGateError}
+          onSubmitAnswer={() => void handleSubmitRoomGateAnswer()}
+          onRetry={refresh}
+          onBackToBig={() => switchMode('big')}
+          bottomPadding={Math.max(24, gridBottomInset)}
         />
       ) : error ? (
         <ErrorState title={t('加载失败')} hint={error} onAction={refresh} />
@@ -513,7 +718,7 @@ export default function RoomAlbumScreen() {
           numColumns={columns}
           keyExtractor={(item) => `${item.mode}-${item.id}`}
           renderItem={renderItem}
-          contentContainerStyle={styles.grid}
+          contentContainerStyle={[styles.grid, { paddingBottom: gridBottomInset }]}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
@@ -579,7 +784,7 @@ const styles = StyleSheet.create({
   countRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 2 },
   countText: { ...typography.footnote },
 
-  grid: { paddingHorizontal: 11, paddingTop: 2, paddingBottom: 110 },
+  grid: { paddingHorizontal: 11, paddingTop: 2 },
 
   cell: { padding: 4 },
   card: {
@@ -601,6 +806,7 @@ const styles = StyleSheet.create({
     marginTop: -20,
     marginLeft: -20,
     borderRadius: 20,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.42)',

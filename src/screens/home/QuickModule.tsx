@@ -17,7 +17,7 @@ export interface QuickModuleProps {
   onPressItem: (item: NavItem) => void;
 }
 
-export default function QuickModule({
+export default React.memo(function QuickModule({
   quick,
   quickCellW,
   pmUnread,
@@ -75,6 +75,7 @@ export default function QuickModule({
                     minWidth: 17,
                     height: 17,
                     borderRadius: 9,
+                    borderCurve: 'continuous',
                     backgroundColor: palette.danger,
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -99,4 +100,4 @@ export default function QuickModule({
       </View>
     </View>
   );
-}
+});

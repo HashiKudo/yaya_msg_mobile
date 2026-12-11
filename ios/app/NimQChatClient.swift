@@ -17,6 +17,7 @@ struct NimQChatMessage {
 
 protocol NimQChatClientListener: AnyObject {
   func qchatOnStatus(state: String, detail: String?)
+  func qchatOnNimStatus(state: String, detail: String?)
   func qchatOnMessage(_ message: NimQChatMessage)
 }
 
@@ -43,7 +44,31 @@ final class NimQChatClient {
   private let deviceId = UUID().uuidString
   private var nimSession: NimCommonlinkSession?
   private var qchatSession: NimCommonlinkSession?
+  private var nimState: String = "idle"
+  private var qchatState: String = "idle"
   private var stopped = true
+
+  func currentStatus() -> (state: String, nimState: String, connected: Bool, nimConnected: Bool) {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    let qConnected = !stopped && (qchatSession?.connected ?? false) && qchatState == "connected"
+    let nConnected = !stopped && (nimSession?.connected ?? false) && nimState == "connected"
+    return (qchatState, nimState, qConnected, nConnected)
+  }
+
+  private func updateQChatState(_ state: String, detail: String? = nil) {
+    stateLock.lock()
+    qchatState = state
+    stateLock.unlock()
+    post { self.listener?.qchatOnStatus(state: state, detail: detail) }
+  }
+
+  private func updateNimState(_ state: String, detail: String? = nil) {
+    stateLock.lock()
+    nimState = state
+    stateLock.unlock()
+    post { self.listener?.qchatOnNimStatus(state: state, detail: detail) }
+  }
 
   init(
     appKey: String,
@@ -87,7 +112,8 @@ final class NimQChatClient {
 
   private func bootstrap() {
     do {
-      post { self.listener?.qchatOnStatus(state: "connecting", detail: nil) }
+      updateQChatState("connecting", detail: nil)
+      updateNimState("connecting", detail: nil)
       let address = try requestNimAddress()
       let session = NimCommonlinkSession(
         host: address.0,
@@ -96,12 +122,17 @@ final class NimQChatClient {
         loginServiceId: Self.nimLoginServiceId,
         loginCommandId: Self.nimLoginCommandId,
         tag: "NIM",
-        onConnected: { [weak self] in self?.startQChat() },
+        onConnected: { [weak self] in
+          guard let self else { return }
+          self.updateNimState("connected", detail: nil)
+          self.startQChat()
+        },
         onPacket: { _ in },
         onStatus: { [weak self] state, detail in
           guard let self else { return }
+          self.updateNimState(state, detail: detail)
           if state == "error" || state == "reconnecting" {
-            self.post { self.listener?.qchatOnStatus(state: state, detail: detail) }
+            self.updateQChatState(state, detail: detail)
           }
         }
       )
@@ -120,7 +151,8 @@ final class NimQChatClient {
     } catch {
       if !isStopped() {
         let msg = error.localizedDescription
-        post { self.listener?.qchatOnStatus(state: "error", detail: msg) }
+        updateNimState("error", detail: msg)
+        updateQChatState("error", detail: msg)
       }
     }
   }
@@ -184,7 +216,7 @@ final class NimQChatClient {
             t.name = "nim-qchat-resub"
             t.start()
           }
-          self.post { self.listener?.qchatOnStatus(state: "connected", detail: nil) }
+          self.updateQChatState("connected", detail: nil)
         },
         onPacket: { [weak self] packet in
           guard let self else { return }
@@ -198,7 +230,7 @@ final class NimQChatClient {
         },
         onStatus: { [weak self] state, detail in
           guard let self else { return }
-          self.post { self.listener?.qchatOnStatus(state: state, detail: detail) }
+          self.updateQChatState(state, detail: detail)
         },
         embedLoginInHandshake: false,
         endpoints: parsedEndpoints
@@ -219,7 +251,7 @@ final class NimQChatClient {
     } catch {
       if !isStopped() {
         let msg = "QChat: \(error.localizedDescription)"
-        post { self.listener?.qchatOnStatus(state: "error", detail: msg) }
+        updateQChatState("error", detail: msg)
       }
     }
   }
@@ -378,6 +410,8 @@ final class NimQChatClient {
   func destroy() {
     stateLock.lock()
     stopped = true
+    qchatState = "disconnected"
+    nimState = "disconnected"
     let qchat = qchatSession
     let nim = nimSession
     qchatSession = nil
@@ -391,7 +425,10 @@ final class NimQChatClient {
 
     qchat?.destroy()
     nim?.destroy()
-    post { self.listener?.qchatOnStatus(state: "disconnected", detail: nil) }
+    post {
+      self.listener?.qchatOnNimStatus(state: "disconnected", detail: nil)
+      self.listener?.qchatOnStatus(state: "disconnected", detail: nil)
+    }
   }
 
   private func makeNimLoginPacket(deviceId: String) -> Data {

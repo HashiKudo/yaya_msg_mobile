@@ -10,9 +10,7 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
-  BackHandler,
   DeviceEventEmitter,
-  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -25,6 +23,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { lockLandscapeOrientation, resetDefaultOrientation } from '../utils/orientation';
 import { RouteProp, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
@@ -62,12 +61,12 @@ import { useLiveBarrage } from '../hooks/useLiveBarrage';
 import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { MediaCalendarSheet } from '../components/MediaCalendarSheet';
 import DanmakuListSheet, { type DanmakuListEntry } from '../components/DanmakuListSheet';
+import { DanmakuItem, parseDanmaku } from '../utils/danmaku';
 import {
-  enrichReplayDanmaku,
-  parseDanmaku,
-  replayBarrageToDanmaku,
-  DanmakuItem,
-} from '../utils/danmaku';
+  extractReplayDownloadMeta,
+  fetchReplayDanmakuItems,
+  loadLocalReplayDanmaku,
+} from '../services/replayDanmaku';
 import { memberSearchText } from '../utils/members';
 import { EmptyState } from '../components/StateViews';
 import {
@@ -89,8 +88,10 @@ import {
   GRID_COVER_THUMB,
   buildMediaSearchText,
   dateKeyOf,
+  matchesSelectedMember,
   pickPlayableUrls,
   isSharePageUrl,
+  resolveMediaPlayableUrls,
   resolveSharePlayableUrls,
   findLiveItemInLists,
   normalizeLiveList,
@@ -102,7 +103,16 @@ import {
   giftCost,
   giftImage,
   acceptUserId,
+  shouldAutoPaginateMedia,
 } from './media/parsing';
+import { showDialog } from '../components/AppDialog';
+import {
+  enqueueDownload,
+  findDownloadByUrl,
+  resolvePlayableUri,
+  resumeDownloadItem,
+} from '../services/downloads';
+import { buildReplayDownloadName, pickDownloadableReplayUrls } from '../utils/hlsParse';
 import { useI18n } from '../i18n';
 import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
 import { SearchBar } from '../components/SearchBar';
@@ -132,6 +142,11 @@ function normalizeFollowName(value: string): string {
     .trim()
     .toLowerCase()
     .replace(/^(?:snh48|gnz48|bej48|ckg48|cgt48)[-_ ]/i, '');
+}
+
+function selectedMemberIdOf(member: Member | null | undefined): string {
+  if (!member) return '';
+  return String(member.id || (member as any).userId || (member as any).memberId || '').trim();
 }
 
 const MEDIA_FOCUS_DEFER_MS = 240;
@@ -181,6 +196,7 @@ function LivePulseDot({ size = 7 }: { size?: number }) {
         width: size,
         height: size,
         borderRadius: size / 2,
+        borderCurve: 'continuous',
         backgroundColor: '#ff4d4f',
         marginRight: 4,
         opacity: sharedLivePulse,
@@ -379,7 +395,9 @@ export default function MediaScreen() {
     const save = (force = false) =>
       saveResumePosition(resumeKey, usePlayerStore.getState().position, force);
     const timer = setInterval(() => {
-      void save();
+      if (usePlayerStore.getState().state === 'playing') {
+        void save();
+      }
     }, 10000);
     return () => {
       clearInterval(timer);
@@ -536,32 +554,34 @@ export default function MediaScreen() {
       };
     }
 
-    const replayDetails = pocketApi.getLiveBarrage(lid);
-    pocketApi
-      .getLiveLrc(lid)
-      .then((text) => {
+    const lrcUrl = extractReplayDownloadMeta(playing.item).danmakuUrl;
+    void fetchReplayDanmakuItems({
+      liveId: lid,
+      lrcUrl,
+      onInitialItems: (items) => {
         if (!alive) return;
-        if (!text) {
-          void replayDetails.then((rows) => {
-            if (!alive) return;
-            const items = replayBarrageToDanmaku(rows);
-            setDanmaku(items);
-            setShowDanmaku(items.length > 0);
-            showToast(
-              items.length ? t('弹幕 {count} 条', { count: items.length }) : t('该视频暂无弹幕'),
-            );
-          });
-          return;
-        }
-        const items = parseDanmaku(text);
         setDanmaku(items);
         setShowDanmaku(items.length > 0);
         showToast(
           items.length > 0 ? t('弹幕 {count} 条', { count: items.length }) : t('该视频暂无弹幕'),
         );
-        void replayDetails.then((rows) => {
-          if (alive && rows.length) setDanmaku(enrichReplayDanmaku(items, rows));
-        });
+      },
+    })
+      .then(async (enriched) => {
+        if (!alive) return;
+        if (enriched.length > 0) {
+          setDanmaku(enriched);
+          setShowDanmaku(true);
+          return;
+        }
+        const remote = playing.urls?.find((u) => /^https?:\/\//i.test(String(u)));
+        const downloaded = remote ? await findDownloadByUrl(remote).catch(() => null) : null;
+        if (!alive || !downloaded?.danmakuLocalUri) return;
+        const offlineItems = await loadLocalReplayDanmaku(downloaded.danmakuLocalUri);
+        if (!alive || !offlineItems.length) return;
+        setDanmaku(offlineItems);
+        setShowDanmaku(true);
+        showToast(t('弹幕 {count} 条', { count: offlineItems.length }));
       })
       .catch(() => {
         if (alive) setDanmaku([]);
@@ -591,29 +611,44 @@ export default function MediaScreen() {
 
   const announceAutoShownRef = useRef(false);
   const loadingRef = useRef(false);
+  const fetchSeqRef = useRef(0);
   const playingRef = useRef<typeof playing>(null);
 
   const [groupId, setGroupId] = useState(0);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const clean = search.trim();
+    if (!clean) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const [danmaku, setDanmaku] = useState<DanmakuItem[]>([]);
   const [showDanmaku, setShowDanmaku] = useState(false);
 
   const [followedIds, setFollowedIds] = useState<Set<string>>(new Set());
   const [followedIdsReady, setFollowedIdsReady] = useState(false);
-  const danmakuClock = usePlayerStore((s) =>
-    playing && !playing.isLive && showDanmaku ? s.position : 0,
-  );
-
   const [, setDuration] = useState(0);
   const [paused, setPaused] = useState(false);
 
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
+  const selectedMemberRef = useRef<Member | null>(null);
+  selectedMemberRef.current = selectedMember;
   const [dateFilter, setDateFilter] = useState<Date | null>(null);
+  const [autoScanActive, setAutoScanActive] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
 
   const [showDanmakuList, setShowDanmakuList] = useState(false);
+  const danmakuClock = usePlayerStore((s) =>
+    showDanmakuList && playing && !playing.isLive ? s.position : 0,
+  );
 
   const [danmakuProfile, setDanmakuProfile] = useState<UserProfileTarget | null>(null);
   const danmakuListEntries = useMemo<DanmakuListEntry[]>(() => {
@@ -700,7 +735,11 @@ export default function MediaScreen() {
           <GlassSegmentedScroll
             options={filterOptions}
             value={String(groupId)}
-            onChange={(k) => setGroupId(Number(k))}
+            onChange={(k) => {
+              const nextGroup = Number(k);
+              setGroupId(nextGroup);
+              if (selectedMemberRef.current) setSelectedMember(null);
+            }}
             height={38}
             contentContainerStyle={
               Platform.OS === 'ios'
@@ -735,7 +774,9 @@ export default function MediaScreen() {
           : liveList
         : vodList;
 
-    if (groupId === -1) {
+    if (selectedMember) {
+      raw = raw.filter((item: any) => matchesSelectedMember(item, selectedMember));
+    } else if (groupId === -1) {
       raw = raw.filter((item: any) => {
         const owner = String(
           item.userId ||
@@ -770,8 +811,8 @@ export default function MediaScreen() {
       const key = dateKeyOf(dateFilter);
       raw = raw.filter((item: any) => dateKeyOf(item.startTime) === key);
     }
-    if (!search.trim()) return raw;
-    const q = search.trim().toLowerCase();
+    if (!debouncedSearch.trim()) return raw;
+    const q = debouncedSearch.trim().toLowerCase();
     const qDigits = q.replace(/[^0-9]/g, '');
     return raw.filter((item) => {
       const { text, digits } = buildMediaSearchText(item);
@@ -785,7 +826,8 @@ export default function MediaScreen() {
     liveList,
     vodList,
     discoveredLives,
-    search,
+    selectedMember,
+    debouncedSearch,
     groupId,
     dateFilter,
     followedIds,
@@ -811,16 +853,17 @@ export default function MediaScreen() {
       for (let c = 0; c < gridCols; c += 1) {
         cells.push(list[i + c] ?? null);
       }
-      flat.push({ type: 'row', key: `r-${gridCols}-${i}`, cells });
+      const firstId = String(list[i]?.liveId || (list[i] as any)?.key || i);
+      flat.push({ type: 'row', key: `r-${gridCols}-${firstId}`, cells });
     }
     return flat;
   }, [tab, list, gridCols]);
 
   const memberHits = useMemo(() => {
-    if (selectedMember || !search.trim()) return [];
-    const q = search.trim().toLowerCase();
+    if (selectedMember || !debouncedSearch.trim()) return [];
+    const q = debouncedSearch.trim().toLowerCase();
     return members.filter((m) => memberSearchText(m).includes(q)).slice(0, 8);
-  }, [members, search, selectedMember]);
+  }, [members, debouncedSearch, selectedMember]);
   const selectedGiftTotal = useMemo(
     () => (selectedGift ? giftCost(selectedGift) * (Number(giftNum) || 1) : 0),
     [giftNum, selectedGift],
@@ -982,27 +1025,29 @@ export default function MediaScreen() {
     }, [playing, setTabBarHidden]),
   );
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!navigation.isFocused()) return false;
-      if (!playing) return false;
-
-      if (Keyboard.isVisible()) {
-        Keyboard.dismiss();
+  const showSearchRef = useRef(showSearch);
+  showSearchRef.current = showSearch;
+  const closePlayerRef = useRef<() => void>(() => {});
+  useFocusedBackHandler(() => {
+    if (playingRef.current) {
+      if (usePlayerStore.getState().fullscreen) {
+        usePlayerStore.getState().setFullscreen(false);
         return true;
       }
-      playRequestRef.current += 1;
-
-      setLoading(false);
-      setIsFullscreen(false);
-      setIsLandscape(false);
-      setLiveImmersiveMode(false);
-      resetDefaultOrientation();
-      setPlaying(null);
+      closePlayerRef.current();
       return true;
-    });
-    return () => subscription.remove();
-  }, [navigation, playing]);
+    }
+    if (showSearchRef.current) {
+      setShowSearch(false);
+      setSearch('');
+      return true;
+    }
+    if (selectedMemberRef.current) {
+      setSelectedMember(null);
+      return true;
+    }
+    return false;
+  });
 
   const doFetch = useCallback(
     async (
@@ -1012,43 +1057,73 @@ export default function MediaScreen() {
       silent = false,
       userId?: string | number,
     ) => {
-      if (loadingRef.current) return;
+      if (append && loadingRef.current) return;
+      const seq = ++fetchSeqRef.current;
       loadingRef.current = true;
       if (!silent) setLoading(true);
       setError('');
       try {
         let finalCursor = cursor;
+        let res: any;
+        const hasMemberId = userId !== undefined && userId !== null && userId !== '';
 
-        if (userId !== undefined && userId !== null && userId !== '' && Number(cursor) === 0) {
-          const probe =
-            mode === 'live'
-              ? await fetchLiveListShared({ debug: true }).catch(() => null)
-              : await pocketApi
-                  .getLiveList({ next: 0, record: true, debug: true, size: 100 })
-                  .catch(() => null);
-          if (probe) {
-            const probeList = normalizeLiveList(probe);
+        if (hasMemberId && Number(cursor) === 0) {
+          const directRes = await pocketApi
+            .getLiveList({
+              next: 0,
+              record: mode === 'vod',
+              debug: true,
+              userId,
+              size: 100,
+            })
+            .catch(() => null);
+          if (seq !== fetchSeqRef.current) return;
+          const directShell = (directRes?.content ?? directRes?.data ?? directRes)?.liveList;
+          if (Array.isArray(directShell) && directShell.length > 0) {
+            res = directRes;
+          } else {
+            const probe =
+              mode === 'live'
+                ? await fetchLiveListShared({ debug: true }).catch(() => null)
+                : await pocketApi
+                    .getLiveList({ next: 0, record: true, debug: true, size: 100 })
+                    .catch(() => null);
+            if (seq !== fetchSeqRef.current) return;
+            const probeList = probe ? normalizeLiveList(probe) : [];
             const probeNext =
               Number((probe as any)?.content?.next ?? (probe as any)?.data?.next ?? 0) || 0;
-            if (probeList[0]?.liveId) finalCursor = Number(probeList[0].liveId) || probeNext || 0;
-            else if (probeNext) finalCursor = probeNext;
-          }
-        }
-        const res =
-          mode === 'live' && Number(finalCursor) === 0 && !userId
-            ? await fetchLiveListShared({ force: !silent, debug: true })
-            : await pocketApi.getLiveList({
+            const fallbackCursor = Number(probeList[0]?.liveId || probeNext || 0);
+            if (fallbackCursor > 0) {
+              finalCursor = fallbackCursor;
+              res = await pocketApi.getLiveList({
                 next: finalCursor,
                 record: mode === 'vod',
                 debug: true,
                 userId,
                 size: 100,
               });
+            } else {
+              res = directRes;
+            }
+          }
+        } else {
+          res =
+            mode === 'live' && Number(finalCursor) === 0 && !hasMemberId
+              ? await fetchLiveListShared({ force: !silent, debug: true })
+              : await pocketApi.getLiveList({
+                  next: finalCursor,
+                  record: mode === 'vod',
+                  debug: true,
+                  userId,
+                  size: 100,
+                });
+        }
+        if (seq !== fetchSeqRef.current) return;
 
         const shellList = (res?.content ?? res?.data ?? res)?.liveList;
         if (!Array.isArray(shellList)) throw new Error('直播列表参数错误：缺少 liveList');
         const next = normalizeLiveList(res);
-        if (cursor === 0 && !userId) {
+        if (cursor === 0 && !hasMemberId) {
           lastFocusFetchAtRef.current.set(mode, Date.now());
         }
 
@@ -1060,12 +1135,15 @@ export default function MediaScreen() {
         setNextCursor(nextToken);
         nextCursorRef.current = nextToken;
 
-        setHasMore(next.length > 0 && nextToken > 0 && nextToken !== cursor);
+        setHasMore(
+          next.length > 0 && nextToken > 0 && nextToken !== cursor && nextToken !== finalCursor,
+        );
 
         if (mode === 'live')
           setLiveList((prev) => (append ? mergeUniqueLiveItems(prev, next) : next));
         else setVodList((prev) => (append ? mergeUniqueLiveItems(prev, next) : next));
       } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
         const message = errorMessage(err);
         if (/参数|param|invalid|illegal|400|422|缺少|必填/i.test(message)) {
           liveParamErrorStreakRef.current += 1;
@@ -1080,14 +1158,16 @@ export default function MediaScreen() {
         if (!silent) setError(message);
         setHasMore(false);
       } finally {
-        loadingRef.current = false;
-        if (cursor === 0) {
-          loadedOnceRef.current[mode] = true;
-          setLoadedOnce((prev) => (prev[mode] ? prev : { ...prev, [mode]: true }));
+        if (seq === fetchSeqRef.current) {
+          loadingRef.current = false;
+          if (cursor === 0) {
+            loadedOnceRef.current[mode] = true;
+            setLoadedOnce((prev) => (prev[mode] ? prev : { ...prev, [mode]: true }));
+          }
+          if (!silent) setLoading(false);
+          setRefreshing(false);
+          setPageVersion((v) => v + 1);
         }
-        if (!silent) setLoading(false);
-        setRefreshing(false);
-        setPageVersion((v) => v + 1);
       }
     },
     [],
@@ -1095,8 +1175,10 @@ export default function MediaScreen() {
 
   const reloadList = useCallback(() => {
     setNextCursor(0);
+    nextCursorRef.current = 0;
     setHasMore(true);
-    doFetch(tab, 0);
+    const mid = tab === 'vod' ? selectedMemberIdOf(selectedMemberRef.current) : '';
+    void doFetch(tab, 0, false, false, mid || undefined);
   }, [doFetch, tab]);
 
   useFocusEffect(
@@ -1116,7 +1198,8 @@ export default function MediaScreen() {
           loadedOnceRef.current[tab] ||
           (tab === 'live' ? liveListRef.current.length : vodListRef.current.length) > 0 ||
           (lastFocusFetchAtRef.current.get(tab) || 0) > 0;
-        void doFetch(tab, 0, false, silent);
+        const mid = tab === 'vod' ? selectedMemberIdOf(selectedMemberRef.current) : '';
+        void doFetch(tab, 0, false, silent, mid || undefined);
       }, MEDIA_FOCUS_DEFER_MS);
       return () => clearTimeout(timer);
     }, [doFetch, navigation, tab]),
@@ -1124,17 +1207,15 @@ export default function MediaScreen() {
 
   useEffect(() => {
     if (!selectedMember) return;
-    const mid = String(
-      selectedMember.id || (selectedMember as any).userId || (selectedMember as any).memberId || '',
-    );
+    const mid = selectedMemberIdOf(selectedMember);
     loadedOnceRef.current.vod = false;
     setLoadedOnce((prev) => (prev.vod ? { ...prev, vod: false } : prev));
     setVodList([]);
     setNextCursor(0);
+    nextCursorRef.current = 0;
     setHasMore(true);
     setTab('vod');
-    const id = setTimeout(() => doFetch('vod', 0, false, false, mid), 0);
-    return () => clearTimeout(id);
+    void doFetch('vod', 0, false, false, mid || undefined);
   }, [selectedMember, doFetch]);
 
   const prevMemberRef = useRef<any>(null);
@@ -1144,8 +1225,9 @@ export default function MediaScreen() {
       setLoadedOnce((prev) => (prev.vod ? { ...prev, vod: false } : prev));
       setVodList([]);
       setNextCursor(0);
+      nextCursorRef.current = 0;
       setHasMore(true);
-      doFetch('vod', 0);
+      void doFetch('vod', 0);
     }
     prevMemberRef.current = selectedMember;
   }, [selectedMember, doFetch, tab]);
@@ -1154,32 +1236,55 @@ export default function MediaScreen() {
   const loadMoreRef = useRef<(silent?: boolean) => void>(() => {});
 
   const [pageModeOk, setPageModeOk] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (loadingRef.current || loading) return;
-    const haveFilter = !!search.trim() || !!selectedMember || groupId === -1;
-    if (!haveFilter || !hasMore) return;
-    if (selectedMember && tab !== 'vod') return;
-
-    if (groupId === -1 && tab === 'vod' && pageModeOk !== false && !scanDoneRef.current) return;
-
-    if (groupId === -1) {
-      if (filterPages.current >= 60) return;
-      filterPages.current += 1;
-    }
-    const id = setTimeout(() => loadMoreRef.current(groupId === -1), 60);
-    return () => clearTimeout(id);
-  }, [search, selectedMember, hasMore, loading, tab, groupId, pageVersion, pageModeOk]);
-
+  const scanDoneRef = useRef(false);
   useEffect(() => {
     filterPages.current = 0;
-  }, [search, selectedMember, groupId]);
+  }, [search, selectedMember, groupId, dateFilter]);
+
+  useEffect(() => {
+    if (loadingRef.current || loading) {
+      setAutoScanActive(!!dateFilter && tab === 'vod');
+      return;
+    }
+    const maxPages = groupId === -1 && !selectedMember ? 60 : selectedMember ? 20 : 30;
+    const canPaginate = shouldAutoPaginateMedia({
+      tab,
+      hasMore,
+      loading: false,
+      search,
+      dateFilter,
+      selectedMember: !!selectedMember,
+      groupId,
+      followReadyForCursor: pageModeOk === false || scanDoneRef.current,
+      items: vodList,
+      scannedPages: filterPages.current,
+      maxPages,
+    });
+    setAutoScanActive(canPaginate && !!dateFilter);
+    if (!canPaginate) return;
+
+    filterPages.current += 1;
+    const id = setTimeout(() => loadMoreRef.current(groupId === -1 || !!dateFilter), 60);
+    return () => clearTimeout(id);
+  }, [
+    search,
+    selectedMember,
+    dateFilter,
+    hasMore,
+    loading,
+    tab,
+    groupId,
+    pageVersion,
+    pageModeOk,
+    vodList,
+  ]);
 
   const followLoadingRef = useRef(false);
   const [followFetching, setFollowFetching] = useState(false);
-  const scanDoneRef = useRef(false);
 
   const loadFollowVodFast = useCallback(async () => {
-    if (followLoadingRef.current || groupId !== -1 || tab !== 'vod') return;
+    if (followLoadingRef.current || groupId !== -1 || tab !== 'vod' || selectedMemberRef.current)
+      return;
     if (!useSettingsStore.getState().settings.p48Token) {
       scanDoneRef.current = true;
       return;
@@ -1261,12 +1366,12 @@ export default function MediaScreen() {
 
   const [refreshTick, setRefreshTick] = useState(0);
   useEffect(() => {
-    if (groupId === -1 && tab === 'vod' && token) {
+    if (groupId === -1 && tab === 'vod' && token && !selectedMember) {
       scanDoneRef.current = false;
       loadFollowVodFast();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupId, tab, refreshTick]);
+  }, [groupId, tab, refreshTick, selectedMember]);
 
   useEffect(() => {
     let alive = true;
@@ -1390,6 +1495,7 @@ export default function MediaScreen() {
 
     if (route.params?.fromRoom) navigation.goBack();
   }, [navigation, route.params?.fromRoom]);
+  closePlayerRef.current = closePlayer;
 
   const videoSizeRef = useRef<{ w: number; h: number } | null>(null);
   const handleMiniPlayer = useCallback(() => {
@@ -1682,6 +1788,14 @@ export default function MediaScreen() {
           if (request !== playRequestRef.current) return;
           urls = [...pickPlayableUrls(detail, forceLive), ...urls];
         }
+        const detailShareResolved = await resolveSharePlayableUrls(urls, forceLive);
+        if (request !== playRequestRef.current) return;
+        if (detailShareResolved.error && !urls.some((u) => !isSharePageUrl(String(u)))) {
+          setPlayerError(t('该录播暂时无法播放'));
+          setPlaying((p) => (p ? { ...p, url: '', urls: [], resolving: false } : p));
+          return;
+        }
+        urls = detailShareResolved.urls;
       }
       urls = Array.from(new Set(urls.filter(Boolean)));
       const baseUrl = urls[0] || '';
@@ -1690,14 +1804,24 @@ export default function MediaScreen() {
         setPlaying((p) => (p ? { ...p, resolving: false } : p));
         return;
       }
+      let finalUrl = baseUrl;
+      let finalUrls = urls;
+      if (!forceLive) {
+        const offlineUri = await resolvePlayableUri(baseUrl).catch(() => null);
+        if (request !== playRequestRef.current) return;
+        if (offlineUri && /^file:/i.test(offlineUri)) {
+          finalUrl = offlineUri;
+          finalUrls = Array.from(new Set([offlineUri, ...urls]));
+        }
+      }
       setPlaying({
-        url: baseUrl,
-        urls,
+        url: finalUrl,
+        urls: finalUrls,
         title: item.title || item.liveRoomTitle || t('直播 / 回放'),
         cover: item.liveCover || item.coverPath,
         item: { ...item, ...(detail?.content || detail?.data || detail) },
         isLive: forceLive,
-        needsVlc: streamNeedsProxy(baseUrl),
+        needsVlc: streamNeedsProxy(finalUrl),
         resolving: false,
       });
     } catch (err) {
@@ -1972,14 +2096,11 @@ export default function MediaScreen() {
     if (screen.width > 0 && screen.height > 0) setPipAspectLive(screen.width > screen.height);
   }, [screen.width, screen.height]);
 
-  const [pipRemount, setPipRemount] = useState(0);
-
   const [inSystemPip, setInSystemPip] = useState(false);
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('PipEnteredChanged', (entered: boolean) => {
       inSystemPipRef.current = !!entered;
       setInSystemPip(!!entered);
-      if (!entered) setPipRemount((n) => n + 1);
     });
     return () => sub.remove();
   }, []);
@@ -1990,13 +2111,115 @@ export default function MediaScreen() {
     void startPlayRef.current(it);
   }, []);
 
-  const mediaKeyExtractor = useCallback(
-    (item: any, index: number) => {
-      const base = String(item?.liveId || item?.key || index);
-      return `${base}_${screen.width}_${pipRemount}`;
+  const downloadVodCard = useCallback(
+    async (it: VODItem) => {
+      const displayTitle = String(it.title || it.liveRoomTitle || t('录播回放'));
+      try {
+        if (!pickPlayableUrls(it, false).length) {
+          showToast(t('正在解析录播下载地址…'));
+        }
+        const resolved = await resolveMediaPlayableUrls(it, false);
+        const candidates = pickDownloadableReplayUrls(resolved.urls);
+        const targetUrl = candidates[0];
+        if (!targetUrl) {
+          showToast(t('未解析到可下载的录播地址'));
+          return;
+        }
+        const merged = {
+          ...it,
+          ...(resolved.detail?.content || resolved.detail?.data || resolved.detail || {}),
+        };
+        const replayMeta = extractReplayDownloadMeta(merged);
+        const downloadName = buildReplayDownloadName(merged);
+        const startTask = () => {
+          showToast(t('已开始后台下载，可在「下载管理」查看进度'));
+          enqueueDownload({
+            url: targetUrl,
+            type: 'replay',
+            name: downloadName,
+            replayMeta,
+            resolveDanmaku: () =>
+              fetchReplayDanmakuItems({
+                liveId: replayMeta.liveId,
+                lrcUrl: replayMeta.danmakuUrl,
+              }),
+          })
+            .then((doneItem) => {
+              if (doneItem?.status === 'done') {
+                showToast(t('录播下载完成：{name}', { name: displayTitle }));
+              }
+            })
+            .catch((err) => {
+              showToast(t('下载失败：{msg}', { msg: errorMessage(err) }));
+            });
+        };
+
+        const existing = await findDownloadByUrl(targetUrl).catch(() => null);
+        if (existing?.status === 'downloading' || existing?.status === 'queued') {
+          showToast(t('该录播正在下载中，可在下载管理查看进度'));
+          return;
+        }
+        if (existing?.status === 'paused') {
+          showToast(t('已继续后台下载，可在「下载管理」查看进度'));
+          resumeDownloadItem(existing.id, {
+            resolveDanmaku: () =>
+              fetchReplayDanmakuItems({
+                liveId: replayMeta.liveId,
+                lrcUrl: replayMeta.danmakuUrl,
+              }),
+          })
+            .then((doneItem) => {
+              if (doneItem?.status === 'done') {
+                showToast(t('录播下载完成：{name}', { name: displayTitle }));
+              }
+            })
+            .catch((err) => {
+              showToast(t('下载失败：{msg}', { msg: errorMessage(err) }));
+            });
+          return;
+        }
+        if (existing?.status === 'done') {
+          const playable = await resolvePlayableUri(targetUrl).catch(() => null);
+          if (playable) {
+            showDialog(t('录播已下载'), t('该录播已保存在本地与系统下载目录，是否重新下载？'), [
+              { text: t('取消'), style: 'cancel' },
+              {
+                text: t('下载管理'),
+                onPress: () => navigation.navigate('DownloadScreen' as never),
+              },
+              { text: t('重新下载'), onPress: startTask },
+            ]);
+            return;
+          }
+        }
+        startTask();
+      } catch (err) {
+        showToast(t('下载失败：{msg}', { msg: errorMessage(err) }));
+      }
     },
-    [pipRemount, screen.width],
+    [navigation, showToast, t],
   );
+
+  const handleLongPressVodCard = useCallback(
+    (it: VODItem) => {
+      const displayTitle = String(it.title || it.liveRoomTitle || t('录播回放'));
+      const metaLine = [it.nickname, formatTimestamp(it.startTime).slice(0, 16)]
+        .filter(Boolean)
+        .join(' · ');
+      const message = metaLine
+        ? `${displayTitle}\n${metaLine}\n${t('将保存至下载管理与系统下载目录（牙牙消息）')}`
+        : `${displayTitle}\n${t('将保存至下载管理与系统下载目录（牙牙消息）')}`;
+      showDialog(t('下载录播回放'), message, [
+        { text: t('取消'), style: 'cancel' },
+        { text: t('开始下载'), onPress: () => void downloadVodCard(it) },
+      ]);
+    },
+    [downloadVodCard, t],
+  );
+
+  const mediaKeyExtractor = useCallback((item: any, index: number) => {
+    return String(item?.liveId || item?.key || index);
+  }, []);
 
   const renderMediaItem = useCallback(
     ({ item }: { item: any }) => {
@@ -2019,6 +2242,7 @@ export default function MediaScreen() {
                 palette={palette}
                 t={t}
                 onPlay={handlePlayCard}
+                onLongPress={handleLongPressVodCard}
               />
             ))}
           </View>
@@ -2035,13 +2259,26 @@ export default function MediaScreen() {
         />
       );
     },
-    [gridCols, handlePlayCard, palette, t, tab],
+    [gridCols, handleLongPressVodCard, handlePlayCard, palette, t, tab],
   );
 
   if (playing && playing.url && isSharePageUrl(String(playing.url))) {
     return (
       <View style={styles.playerPage}>
         <View style={styles.player}>
+          <TouchableOpacity
+            onPress={closePlayer}
+            activeOpacity={0.8}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel={t('返回')}
+            style={[
+              styles.resolvingBackBtn,
+              { top: Math.max(insets.top + 10, 18), left: Math.max(insets.left + 12, 14) },
+            ]}
+          >
+            <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
           <View style={styles.resolvingWrap}>
             <ActivityIndicator size="large" color="#FFFFFF" />
             <Text style={styles.resolvingText}>{t('正在解析播放地址…')}</Text>
@@ -2068,15 +2305,43 @@ export default function MediaScreen() {
 
         {!playing.url ? (
           <View style={styles.player}>
+            <TouchableOpacity
+              onPress={closePlayer}
+              activeOpacity={0.8}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('返回')}
+              style={[
+                styles.resolvingBackBtn,
+                { top: Math.max(insets.top + 10, 18), left: Math.max(insets.left + 12, 14) },
+              ]}
+            >
+              <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+            </TouchableOpacity>
             {playerError ? (
               <View style={styles.resolvingWrap}>
+                <MaterialCommunityIcons
+                  name="alert-circle-outline"
+                  size={34}
+                  color="rgba(255,255,255,0.72)"
+                />
                 <Text style={styles.resolvingText}>{playerError}</Text>
-                <TouchableOpacity
-                  style={[styles.webFallbackBtn, { backgroundColor: palette.tint }]}
-                  onPress={() => startPlay(playing.item)}
-                >
-                  <Text style={styles.webFallbackText}>{t('重试')}</Text>
-                </TouchableOpacity>
+                <View style={styles.resolvingActions}>
+                  <TouchableOpacity
+                    style={[styles.webFallbackBtn, { backgroundColor: palette.tint }]}
+                    activeOpacity={0.85}
+                    onPress={() => startPlay(playing.item, playing.isLive)}
+                  >
+                    <Text style={styles.webFallbackText}>{t('重试')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.webFallbackBtn, styles.webFallbackSecondaryBtn]}
+                    activeOpacity={0.85}
+                    onPress={closePlayer}
+                  >
+                    <Text style={styles.webFallbackText}>{t('返回')}</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ) : (
               <View style={styles.resolvingWrap}>
@@ -2100,7 +2365,13 @@ export default function MediaScreen() {
                 Origin: 'https://h5.48.cn',
               },
             }}
-            meta={{ title: playing.title, cover: playing.cover }}
+            meta={{
+              title: playing.title,
+              cover: playing.cover,
+              downloadName: playing.isLive
+                ? undefined
+                : buildReplayDownloadName(playing.item || {}),
+            }}
             pocket={{
               name:
                 liveBarrage.liveInfo.hostName ||
@@ -2122,6 +2393,10 @@ export default function MediaScreen() {
               ),
               liveId: String(playing.item?.liveId || playing.item?.id || ''),
               audience: playing.isLive ? liveBarrage.liveInfo.audience : undefined,
+              startTime: playing.item?.startTime,
+              durationSec: extractReplayDownloadMeta(playing.item).durationSec,
+              danmakuUrl: extractReplayDownloadMeta(playing.item).danmakuUrl,
+              hostUserId: extractReplayDownloadMeta(playing.item).hostUserId,
               rankAvatars: liveBarrage.liveInfo.rankAvatars,
               announcement:
                 announceVisible && announcement && !inSystemPip && !cleanScreen
@@ -2804,7 +3079,28 @@ export default function MediaScreen() {
   }
 
   const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
-  const hasTopControls = showSearch || !!dateFilter || memberHits.length > 0 || !!error;
+  const hasTopControls =
+    showSearch || !!selectedMember || !!dateFilter || memberHits.length > 0 || !!error;
+  const openDateFilterPicker = () => {
+    if (isNativeDatePickerAvailable()) {
+      const initialYmd = dateFilter
+        ? `${dateFilter.getFullYear()}-${String(dateFilter.getMonth() + 1).padStart(2, '0')}-${String(dateFilter.getDate()).padStart(2, '0')}`
+        : undefined;
+      void openNativeDatePicker(initialYmd).then((picked) => {
+        if (!picked) return;
+        const [y, m, d] = picked.split('-').map(Number);
+        if (y && m && d) {
+          const nextDate = new Date(y, m - 1, d);
+          setDateFilter(nextDate);
+          if (tab === 'live' && dateKeyOf(nextDate) !== dateKeyOf(new Date())) {
+            switchTab('vod');
+          }
+        }
+      });
+    } else {
+      startTransition(() => setShowCalendar(true));
+    }
+  };
 
   return (
     <View
@@ -2814,9 +3110,13 @@ export default function MediaScreen() {
       ]}
     >
       <FloatingTabHeader
-        leftIsland={
+        leftFlush
+        leftStyle={styles.headerSeg}
+        left={
           <GlassSegmented
+            key="media-mode-seg"
             role="bar"
+            bare
             options={[
               { key: 'live', label: t('直播') },
               { key: 'vod', label: t('录播') },
@@ -2834,20 +3134,7 @@ export default function MediaScreen() {
               icon="calendar-month"
               active={!!dateFilter || showCalendar}
               accessibilityLabel={t('日历')}
-              onPress={() => {
-                if (isNativeDatePickerAvailable()) {
-                  const initialYmd = dateFilter
-                    ? `${dateFilter.getFullYear()}-${String(dateFilter.getMonth() + 1).padStart(2, '0')}-${String(dateFilter.getDate()).padStart(2, '0')}`
-                    : undefined;
-                  void openNativeDatePicker(initialYmd).then((picked) => {
-                    if (!picked) return;
-                    const [y, m, d] = picked.split('-').map(Number);
-                    if (y && m && d) setDateFilter(new Date(y, m - 1, d));
-                  });
-                } else {
-                  startTransition(() => setShowCalendar(true));
-                }
-              }}
+              onPress={openDateFilterPicker}
             />
             <FloatingHeaderAction
               icon={showSearch ? 'close' : 'magnify'}
@@ -2868,6 +3155,18 @@ export default function MediaScreen() {
         <View style={{ paddingTop: headerOffset }}>
           {showSearch ? (
             <View style={styles.searchWrap}>
+              <SearchBar
+                value={search}
+                onChangeText={setSearch}
+                placeholder={
+                  selectedMember ? t('搜索该成员的标题 / 日期...') : t('搜索成员名、标题、时间...')
+                }
+                style={{ flex: 1 }}
+              />
+            </View>
+          ) : null}
+          {selectedMember || dateFilter ? (
+            <View style={styles.activeFilterRow}>
               {selectedMember ? (
                 <TouchableOpacity
                   onPress={() => setSelectedMember(null)}
@@ -2879,48 +3178,55 @@ export default function MediaScreen() {
                   </Text>
                   <MaterialCommunityIcons
                     name="close"
-                    size={16}
+                    size={15}
                     color={palette.onTint}
-                    style={{ marginLeft: 6 }}
+                    style={{ marginLeft: 5 }}
                   />
                 </TouchableOpacity>
               ) : null}
-              <SearchBar
-                value={search}
-                onChangeText={setSearch}
-                placeholder={
-                  selectedMember ? t('搜索该成员的标题 / 日期...') : t('搜索成员名、标题、时间...')
-                }
-                style={{ flex: 1 }}
-              />
-            </View>
-          ) : null}
-          {dateFilter ? (
-            <View style={styles.dateChipRow}>
-              <TouchableOpacity
-                style={[
-                  styles.dateChip,
-                  { backgroundColor: palette.tintSoft, borderColor: palette.tint },
-                ]}
-                onPress={() => setShowCalendar(true)}
-                activeOpacity={0.85}
-              >
-                <MaterialCommunityIcons name="calendar-month" size={14} color={palette.tint} />
-                <Text style={[styles.dateChipText, { color: palette.tint }]}>
-                  {dateKeyOf(dateFilter)}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setDateFilter(null)}
-                style={styles.dateChipClear}
-                activeOpacity={0.85}
-              >
-                <MaterialCommunityIcons
-                  name="close-circle"
-                  size={16}
-                  color={palette.labelTertiary}
-                />
-              </TouchableOpacity>
+              {dateFilter ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <TouchableOpacity
+                    style={[
+                      styles.dateChip,
+                      { backgroundColor: palette.tintSoft, borderColor: palette.tint },
+                    ]}
+                    onPress={openDateFilterPicker}
+                    activeOpacity={0.85}
+                  >
+                    <MaterialCommunityIcons name="calendar-month" size={14} color={palette.tint} />
+                    <Text style={[styles.dateChipText, { color: palette.tint }]}>
+                      {dateKeyOf(dateFilter)}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setDateFilter(null)}
+                    style={styles.dateChipClear}
+                    activeOpacity={0.85}
+                    accessibilityLabel={t('清除')}
+                  >
+                    <MaterialCommunityIcons
+                      name="close-circle"
+                      size={17}
+                      color={palette.labelTertiary}
+                    />
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+              {selectedMember && dateFilter ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setSelectedMember(null);
+                    setDateFilter(null);
+                  }}
+                  style={[styles.filterResetChip, { backgroundColor: palette.fill2 }]}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
+                    {t('重置')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           ) : null}
           {memberHits.length ? (
@@ -2980,6 +3286,13 @@ export default function MediaScreen() {
         onSelect={(d) => {
           setDateFilter(d);
           setShowCalendar(false);
+          if (tab === 'live' && dateKeyOf(d) !== dateKeyOf(new Date())) {
+            switchTab('vod');
+          }
+        }}
+        onClear={() => {
+          setDateFilter(null);
+          setShowCalendar(false);
         }}
         onClose={() => setShowCalendar(false)}
       />
@@ -3006,9 +3319,10 @@ export default function MediaScreen() {
           updateCellsBatchingPeriod={40}
           renderItem={renderMediaItem}
           ListEmptyComponent={
-            !loadedOnce[tab] || (groupId === -1 && !!token && !followedIdsReady) ? (
+            !loadedOnce[tab] ||
+            (groupId === -1 && !selectedMember && !!token && !followedIdsReady) ? (
               <MediaGridSkeleton />
-            ) : groupId === -1 && !token ? (
+            ) : groupId === -1 && !selectedMember && !token ? (
               <LoginPrompt hint={t('查看关注成员的直播/录播需要登录')} />
             ) : followFetching ? (
               <View style={styles.followScanWrap}>
@@ -3017,6 +3331,30 @@ export default function MediaScreen() {
                   {t('正在翻找关注成员的录播…')}
                 </Text>
               </View>
+            ) : autoScanActive && dateFilter ? (
+              <View style={styles.followScanWrap}>
+                <ActivityIndicator size="small" color={palette.tint} />
+                <Text style={[styles.followScanText, { color: palette.labelSecondary }]}>
+                  {t('正在查找 {date} 的录播…', { date: dateKeyOf(dateFilter) })}
+                </Text>
+              </View>
+            ) : dateFilter ? (
+              <EmptyState
+                icon="calendar-remove-outline"
+                title={
+                  selectedMember
+                    ? t('{name} 在 {date} 暂无录播', {
+                        name: selectedMember.ownerName,
+                        date: dateKeyOf(dateFilter),
+                      })
+                    : t('未找到 {date} 的录播', { date: dateKeyOf(dateFilter) })
+                }
+                actionLabel={t('清除筛选')}
+                onAction={() => {
+                  setDateFilter(null);
+                  setSearch('');
+                }}
+              />
             ) : (
               <EmptyState
                 icon={error ? 'cloud-alert-outline' : 'file-cancel-outline'}
@@ -3042,7 +3380,7 @@ export default function MediaScreen() {
             />
           }
           ListHeaderComponent={Platform.OS === 'ios' ? null : filterBarNode}
-          ListFooterComponent={<ListBottomSpacer />}
+          ListFooterComponent={<ListBottomSpacer routeName="Media" />}
           contentContainerStyle={[
             list.length === 0 ? { flex: 1 } : styles.listContent,
             { paddingTop: Platform.OS === 'ios' ? 4 : hasTopControls ? 2 : headerOffset },
@@ -3066,6 +3404,7 @@ const MediaGridCard = React.memo(function MediaGridCard({
   palette,
   t,
   onPlay,
+  onLongPress,
 }: {
   item: any;
   isVod: boolean;
@@ -3073,6 +3412,7 @@ const MediaGridCard = React.memo(function MediaGridCard({
   palette: Palette;
   t: (key: string) => string;
   onPlay: (item: VODItem) => void;
+  onLongPress?: (item: VODItem) => void;
 }) {
   const itemWidthStyle = { width: `${100 / Math.max(1, columns)}%` as `${number}%` };
   if (!item) return <View style={[styles.vodGridItem, itemWidthStyle]} />;
@@ -3092,6 +3432,8 @@ const MediaGridCard = React.memo(function MediaGridCard({
           },
         ]}
         onPress={() => onPlay(item)}
+        onLongPress={isVod && onLongPress ? () => onLongPress(item) : undefined}
+        delayLongPress={380}
         activeOpacity={0.88}
         accessibilityLabel={item.title || item.liveRoomTitle || t('播放')}
       >

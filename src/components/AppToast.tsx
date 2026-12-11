@@ -167,6 +167,7 @@ const styles = StyleSheet.create({
     paddingRight: 16,
     paddingVertical: 7,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     ...Platform.select({
       ios: {
@@ -182,6 +183,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },

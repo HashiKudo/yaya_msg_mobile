@@ -16,6 +16,8 @@ import { useDuoLayout } from '../hooks/useDuoLayout';
 import { triggerDuoSelectionHaptic } from '../native/DuoLayout';
 import { usePalette, motion } from '../theme';
 import { typography } from '../theme/typography';
+import { useSystemInsets } from '../hooks/useSafeAreaInsets';
+import { getTabBarBottomPadding, TAB_BAR_HEIGHT } from '../utils/safeAreaLayout';
 
 export interface TabBarItem {
   key: string;
@@ -31,10 +33,9 @@ export interface AppTabBarProps {
   hidden?: boolean;
 }
 
-const BAR_HEIGHT = 64;
+const BAR_HEIGHT = TAB_BAR_HEIGHT;
 const BAR_PAD = 4;
 const INNER_RADIUS = (BAR_HEIGHT - BAR_PAD * 2) / 2;
-
 const PILL_TIMING = { duration: 170, easing: Easing.out(Easing.cubic) } as const;
 const LENS_SPRING = { damping: 24, stiffness: 460, mass: 0.7 } as const;
 
@@ -173,7 +174,10 @@ export const AppTabBar = React.memo(function AppTabBar({
     const idxChanged = activeIndex !== lastSpringIdxRef.current;
     lastCellWRef.current = cellW;
     targetIdxSV.value = activeIndex;
-    if (!draggingSV.value && (idxChanged || widthChanged)) {
+    if (widthChanged) {
+      lastSpringIdxRef.current = activeIndex;
+      posSV.value = activeIndex * cellW;
+    } else if (!draggingSV.value && idxChanged) {
       lastSpringIdxRef.current = activeIndex;
       posSV.value = withTiming(activeIndex * cellW, PILL_TIMING);
     }
@@ -359,7 +363,7 @@ export const AppTabBar = React.memo(function AppTabBar({
 
   useEffect(() => {
     barVisibility.value = withTiming(hidden ? 0 : 1, {
-      duration: 175,
+      duration: 150,
       easing: Easing.out(Easing.cubic),
     });
   }, [hidden, barVisibility]);
@@ -370,6 +374,11 @@ export const AppTabBar = React.memo(function AppTabBar({
   }));
 
   const litIndex = hoverIndex ?? activeIndex;
+  const { navMode, ...insets } = useSystemInsets();
+  const outerBottomPadding =
+    Platform.OS === 'ios'
+      ? padBottom
+      : getTabBarBottomPadding(insets, navMode, Platform.OS);
   const useNativeLiquidGlass = Platform.OS === 'ios';
   const totalBarW = items.length * cellW + BAR_PAD * 2;
 
@@ -395,8 +404,8 @@ export const AppTabBar = React.memo(function AppTabBar({
                     : 'rgba(255,255,255,0.56)'
                 : hoverIndex !== null
                   ? isDark
-                    ? 'rgba(255,255,255,0.11)'
-                    : 'rgba(255,255,255,0.62)'
+                    ? 'rgba(255,255,255,0.13)'
+                    : 'rgba(255,255,255,0.68)'
                   : isDark
                     ? 'rgba(255,255,255,0.16)'
                     : 'rgba(255,255,255,0.78)',
@@ -431,7 +440,7 @@ export const AppTabBar = React.memo(function AppTabBar({
         pointerEvents="box-none"
         style={[
           styles.outer,
-          { paddingLeft: padLeft, paddingRight: padRight, paddingBottom: padBottom },
+          { paddingLeft: padLeft, paddingRight: padRight, paddingBottom: outerBottomPadding },
         ]}
       >
         <GestureDetector gesture={composedGesture}>
@@ -456,7 +465,7 @@ export const AppTabBar = React.memo(function AppTabBar({
       importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
       style={[
         styles.outer,
-        { paddingLeft: padLeft, paddingRight: padRight, paddingBottom: padBottom },
+        { paddingLeft: padLeft, paddingRight: padRight, paddingBottom: outerBottomPadding },
         barAnimStyle,
       ]}
     >
@@ -523,6 +532,7 @@ const styles = StyleSheet.create({
     bottom: BAR_PAD,
     left: BAR_PAD,
     borderRadius: INNER_RADIUS,
+    borderCurve: 'continuous',
     ...Platform.select({
       ios: {
         shadowColor: '#000',
@@ -539,6 +549,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 4,
     borderRadius: INNER_RADIUS,
+    borderCurve: 'continuous',
   },
   cellIcon: { alignItems: 'center', justifyContent: 'center' },
   badgeDot: {
@@ -548,15 +559,24 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 4.5,
+    borderCurve: 'continuous',
     backgroundColor: '#FF3B30',
     borderWidth: 1.5,
   },
 });
 
+const MCI_CACHE = new Map<string, (props: { color: string; size: number }) => React.ReactNode>();
+
 export function MCI(name: string) {
-  return ({ color, size }: { color: string; size: number }) => (
-    <MaterialCommunityIcons name={name} color={color} size={size} />
-  );
+  let cached = MCI_CACHE.get(name);
+  if (!cached) {
+    const IconComp = ({ color, size }: { color: string; size: number }) => (
+      <MaterialCommunityIcons name={name} color={color} size={size} />
+    );
+    MCI_CACHE.set(name, IconComp);
+    cached = IconComp;
+  }
+  return cached;
 }
 
 export { motion };

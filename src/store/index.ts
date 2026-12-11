@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { parseMaybeJson } from '../utils/data';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -5,16 +6,18 @@ import { AppSettings, Member } from '../types';
 import { APP_VERSION } from '../constants';
 import { IS_PLUS_BUILD } from '../constants/channel';
 import { DEFAULT_SETTINGS } from '../services/settings';
+import { fetchLatestUpdateManifest, UPDATE_DOWNLOAD_PAGE } from '../utils/appUpdate';
 import {
   UpdateCache,
   evaluateUpdateFromCache,
   isNewerVersion,
+  isSameVersion,
   localTodayKey,
   parseUpdateCache,
   shouldPromptDailyUpdate,
 } from '../utils/updateCache';
 
-export { localTodayKey, parseUpdateCache, isNewerVersion };
+export { localTodayKey, parseUpdateCache, isNewerVersion, isSameVersion };
 
 interface SettingsState {
   settings: AppSettings;
@@ -218,7 +221,7 @@ export const useAnnouncementStore = create<AnnouncementState>((set) => ({
   hydrated: false,
   markSeen: (id) =>
     set((state) => {
-      if (state.seenIds.includes(id)) return {};
+      if (state.seenIds.includes(id)) return state;
       const next = [...state.seenIds, id];
       AsyncStorage.setItem(ANNOUNCEMENT_SEEN_KEY, JSON.stringify(next)).catch(() => {});
       return { seenIds: next };
@@ -239,15 +242,24 @@ AsyncStorage.getItem(ANNOUNCEMENT_SEEN_KEY)
   });
 
 const GITHUB_RELEASES_URL =
-  'https://api.github.com/repos/Xenia0922/yaya_msg_mobile/releases/latest';
+  Platform.OS === 'ios'
+    ? 'https://api.github.com/repos/HashiKudo/yaya_msg_mobile/releases/latest'
+    : 'https://api.github.com/repos/Xenia0922/yaya_msg_mobile/releases/latest';
 
-const GITHUB_RELEASES_PAGE = 'https://github.com/Xenia0922/yaya_msg_mobile/releases/latest';
+const GITHUB_RELEASES_PAGE =
+  Platform.OS === 'ios'
+    ? 'https://github.com/HashiKudo/yaya_msg_mobile/releases/latest'
+    : 'https://github.com/Xenia0922/yaya_msg_mobile/releases/latest';
 
-const UPDATE_DOWNLOAD_PAGE = 'https://gnz48.tech/app/';
+const PLATFORM_DOWNLOAD_PAGE =
+  Platform.OS === 'ios' ? GITHUB_RELEASES_PAGE : UPDATE_DOWNLOAD_PAGE;
+
 const UPDATE_TIMEOUT = 8000;
 
 const UPDATE_LAST_CHECK_KEY = 'yaya_update_last_check';
 const UPDATE_PROMPT_DATE_KEY = 'yaya_update_prompt_date';
+
+export type UpdateCheckStatus = 'idle' | 'checking' | 'done' | 'error';
 
 interface UpdateState {
   hasUpdate: boolean;
@@ -261,6 +273,8 @@ interface UpdateState {
   lastCheckedAt: number;
 
   lastCheckedDate: string;
+
+  checkStatus: UpdateCheckStatus;
 
   pendingDailyPrompt: boolean;
   checkUpdate: (force?: boolean) => Promise<boolean>;
@@ -277,6 +291,7 @@ export const useUpdateStore = create<UpdateState>((set) => ({
   releaseNotes: '',
   lastCheckedAt: 0,
   lastCheckedDate: '',
+  checkStatus: 'idle',
   pendingDailyPrompt: false,
 
   markDailyPromptShown: async () => {
@@ -294,6 +309,7 @@ export const useUpdateStore = create<UpdateState>((set) => ({
         releaseNotes: '',
         lastCheckedAt: Date.now(),
         lastCheckedDate: localTodayKey(),
+        checkStatus: 'done',
         pendingDailyPrompt: false,
       });
       return false;
@@ -303,6 +319,7 @@ export const useUpdateStore = create<UpdateState>((set) => ({
 
     updateChecking = true;
     const seq = ++updateCheckSeq;
+    set({ checkStatus: 'checking' });
     const { lastCheckedAt } = useUpdateStore.getState();
     const today = localTodayKey();
 
@@ -320,20 +337,28 @@ export const useUpdateStore = create<UpdateState>((set) => ({
         APP_VERSION,
         promptedDate,
         today,
-        UPDATE_DOWNLOAD_PAGE,
+        PLATFORM_DOWNLOAD_PAGE,
       );
       if (seq === updateCheckSeq) {
         set({
           ...evaluated,
           lastCheckedAt: cached.checkedAt || lastCheckedAt,
           lastCheckedDate: today,
+          checkStatus: 'done',
         });
         updateChecking = false;
       }
       return evaluated.hasUpdate;
     }
 
-    const commit = (has: boolean, tag: string, url: string, notes: string, persist: boolean) => {
+    const commit = (
+      has: boolean,
+      tag: string,
+      url: string,
+      notes: string,
+      persist: boolean,
+      status: UpdateCheckStatus,
+    ) => {
       if (seq !== updateCheckSeq) return;
       const now = Date.now();
       set({
@@ -343,6 +368,7 @@ export const useUpdateStore = create<UpdateState>((set) => ({
         releaseNotes: has ? notes : '',
         lastCheckedAt: now,
         lastCheckedDate: persist ? today : cached.checkedDate,
+        checkStatus: status,
         pendingDailyPrompt: shouldPromptDailyUpdate({
           hasUpdate: has,
           force,
@@ -365,37 +391,62 @@ export const useUpdateStore = create<UpdateState>((set) => ({
     try {
       let tag = '';
       let notes = '';
-      try {
-        const res = await Promise.race([
-          fetch(GITHUB_RELEASES_URL, {
-            headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'yaya-msg-mobile' },
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('timeout')), UPDATE_TIMEOUT),
-          ),
-        ]);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data: any = parseMaybeJson(await res.text());
-        tag = String(data.tag_name || data.name || '');
-        notes = typeof data.body === 'string' ? data.body.trim() : '';
-      } catch {
-        const UA =
-          'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
-        const page = await Promise.race([
-          fetch(GITHUB_RELEASES_PAGE, { headers: { 'User-Agent': UA } }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('timeout')), UPDATE_TIMEOUT + 2000),
-          ),
-        ]);
-        if (!page.ok) throw new Error(`HTTP ${page.status}`);
-        const finalUrl = page.url || GITHUB_RELEASES_PAGE;
-        const tagMatch = finalUrl.match(/\/releases\/tag\/([^/?#]+)/);
-        tag = tagMatch ? decodeURIComponent(tagMatch[1]) : '';
-        if (!tag) throw new Error('page missing tag');
+      // iOS 使用本 fork 的 GitHub Releases 分发 IPA，不读取上游 Android APK 的 R2 清单。
+      const r2Manifest =
+        Platform.OS === 'ios'
+          ? null
+          : await fetchLatestUpdateManifest(6000, { bypassCache: force });
+      if (r2Manifest?.version) {
+        tag = r2Manifest.version;
+        notes = r2Manifest.notes;
+      }
+
+      const r2HasNewer = !!tag && isNewerVersion(tag, APP_VERSION);
+      const r2Aligned = !!tag && isSameVersion(tag, APP_VERSION);
+      // 优先走 R2 清单实现国内直连秒开；R2 拉取失败、R2 版本落后于本机、或手动检查时再回退 GitHub。
+      if (!r2HasNewer && (!tag || force || !r2Aligned)) {
+        try {
+          let ghTag = '';
+          let ghNotes = '';
+          try {
+            const res = await Promise.race([
+              fetch(GITHUB_RELEASES_URL, {
+                headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'yaya-msg-mobile' },
+              }),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('timeout')), UPDATE_TIMEOUT),
+              ),
+            ]);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data: any = parseMaybeJson(await res.text());
+            ghTag = String(data.tag_name || data.name || '');
+            ghNotes = typeof data.body === 'string' ? data.body.trim() : '';
+          } catch {
+            const UA =
+              'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
+            const page = await Promise.race([
+              fetch(GITHUB_RELEASES_PAGE, { headers: { 'User-Agent': UA } }),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('timeout')), UPDATE_TIMEOUT + 2000),
+              ),
+            ]);
+            if (!page.ok) throw new Error(`HTTP ${page.status}`);
+            const finalUrl = page.url || GITHUB_RELEASES_PAGE;
+            const tagMatch = finalUrl.match(/\/releases\/tag\/([^/?#]+)/);
+            ghTag = tagMatch ? decodeURIComponent(tagMatch[1]) : '';
+            if (!ghTag) throw new Error('page missing tag');
+          }
+          if (ghTag && (!tag || isNewerVersion(ghTag, tag))) {
+            tag = ghTag;
+            notes = ghNotes;
+          }
+        } catch (ghErr) {
+          if (!tag) throw ghErr;
+        }
       }
 
       const has = !!tag && isNewerVersion(tag, APP_VERSION);
-      commit(has, tag, has ? UPDATE_DOWNLOAD_PAGE : '', has ? notes : '', true);
+      commit(has, tag, has ? PLATFORM_DOWNLOAD_PAGE : '', has ? notes : '', true, 'done');
       return has;
     } catch {
       const cachedHas = !!cached.latestTag && isNewerVersion(cached.latestTag, APP_VERSION);
@@ -403,13 +454,14 @@ export const useUpdateStore = create<UpdateState>((set) => ({
         commit(
           true,
           cached.latestTag,
-          cached.latestUrl || UPDATE_DOWNLOAD_PAGE,
+          cached.latestUrl || PLATFORM_DOWNLOAD_PAGE,
           cached.releaseNotes,
           false,
+          'done',
         );
         return true;
       }
-      commit(false, '', '', '', false);
+      commit(false, '', '', '', false, 'error');
       return false;
     } finally {
       if (seq === updateCheckSeq) updateChecking = false;

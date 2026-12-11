@@ -62,6 +62,8 @@ interface PlayerState {
   hideEffects: boolean;
   tabletopFill: boolean;
   tabletopMoreNonce: number;
+  abLoopStart: number | null;
+  abLoopEnd: number | null;
 
   open: (source: PlayerSource, meta?: PlayerMeta, danmaku?: DanmakuSource) => void;
   close: () => void;
@@ -93,6 +95,9 @@ interface PlayerState {
   toggleEffects: () => void;
   toggleTabletopFill: () => void;
   openTabletopMore: () => void;
+  setAbLoopStart: (t: number | null) => void;
+  setAbLoopEnd: (t: number | null) => void;
+  clearAbLoop: () => void;
 
   nextCandidate: () => boolean;
 
@@ -145,6 +150,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   hideEffects: false,
   tabletopFill: false,
   tabletopMoreNonce: 0,
+  abLoopStart: null,
+  abLoopEnd: null,
 
   open: (source, meta = { title: '' }, danmaku = { type: 'none' }) => {
     try {
@@ -174,6 +181,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         detectedAspect: null,
         seekTarget: 0,
         danmakuOn: true,
+        abLoopStart: null,
+        abLoopEnd: null,
         openToken: s.openToken + 1,
         candidateUrls: urls,
         candidateIndex: 0,
@@ -198,6 +207,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       fullscreen: false,
       detectedLandscape: false,
       detectedAspect: null,
+      abLoopStart: null,
+      abLoopEnd: null,
     });
   },
 
@@ -261,6 +272,9 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     }),
   toggleTabletopFill: () => set((s) => ({ tabletopFill: !s.tabletopFill })),
   openTabletopMore: () => set((s) => ({ tabletopMoreNonce: s.tabletopMoreNonce + 1 })),
+  setAbLoopStart: (abLoopStart) => set({ abLoopStart }),
+  setAbLoopEnd: (abLoopEnd) => set({ abLoopEnd }),
+  clearAbLoop: () => set({ abLoopStart: null, abLoopEnd: null }),
   nextCandidate: () => {
     let switched = false;
     set((s) => {

@@ -2,7 +2,7 @@
   "expo": {
     "name": "牙牙消息",
     "slug": "yaya-msg-mobile",
-    "version": "2.10.0",
+    "version": "2.12",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -15,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.yk1z.yayamsg",
-      "buildNumber": "3000018",
+      "buildNumber": "3000021",
       "infoPlist": {
         "UIRequiresFullScreen": false,
         "UIBackgroundModes": ["audio"],
@@ -24,6 +24,8 @@
         },
         "NSPhotoLibraryUsageDescription": "用于选择图片发送房间消息或自定义应用背景",
         "NSPhotoLibraryAddUsageDescription": "用于保存成员图片与视频到系统相册",
+        "NSCalendarsUsageDescription": "用于将成员公演和行程导出到系统日历",
+        "NSCalendarsWriteOnlyAccessUsageDescription": "用于将成员公演和行程导出到系统日历",
         "NSCameraUsageDescription": "用于扫码登录及拍摄图片",
         "NSMicrophoneUsageDescription": "用于录制语音消息",
         "UIFileSharingEnabled": true,
@@ -62,7 +64,7 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.yk1z.yayamsg",
-      "versionCode": 3000018,
+      "versionCode": 3000021,
       "usesCleartextTraffic": false,
       "permissions": [
         "INTERNET",

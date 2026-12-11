@@ -35,3 +35,11 @@
 # ---- expo / react-native-webview 等第三方库常见 keep（官方模板默认） ----
 -keep class expo.modules.** { *; }
 -keep class com.facebook.react.modules.** { *; }
+
+# ---- ZEGO Express SDK（云握手音视频） ----
+-keep class im.zego.** { *; }
+-dontwarn im.zego.**
+
+# ---- sherpa-onnx（本地离线语音转文字插件） ----
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**

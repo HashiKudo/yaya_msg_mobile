@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   PanResponder,
   Platform,
@@ -15,6 +16,8 @@ import { useMusicPlayerStore } from '../store/musicPlayerStore';
 import { usePalette, makeShadows } from '../theme';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from './DockPortal';
+import { useSystemInsets } from '../hooks/useSafeAreaInsets';
+import { getMiniPlayerBottomOffset } from '../utils/safeAreaLayout';
 import { typography } from '../theme/typography';
 import { normalizeImageHost } from '../utils/imageThumb';
 import { MusicEngine } from '../services/musicPlayer';
@@ -75,6 +78,134 @@ const MiniProgressLine = React.memo(function MiniProgressLine({
   );
 });
 
+function findLyricIndex(lyrics: ReadonlyArray<{ time: number }>, targetTime: number): number {
+  let lo = 0;
+  let hi = lyrics.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lyrics[mid].time <= targetTime) {
+      hit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return hit;
+}
+
+function lyricVisualLength(text: string): number {
+  let width = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    width += text.charCodeAt(i) <= 0x7f ? 0.55 : 1;
+  }
+  return width;
+}
+
+const MiniLyricSubtitle = React.memo(function MiniLyricSubtitle({
+  fallback,
+  color,
+}: {
+  fallback: string;
+  color: string;
+}) {
+  const lyrics = useMusicPlayerStore((s) => s.lyrics);
+  const playbackState = useMusicPlayerStore((s) => s.playbackState);
+  const pausedPos = useMusicPlayerStore((s) =>
+    s.playbackState !== 'playing' && s.playbackState !== 'loading' ? s.position : 0,
+  );
+  const [lyricIdx, setLyricIdx] = useState(-1);
+  const lyricAnchor = useRef({ pos: 0, at: Date.now(), last: -1 });
+
+  useEffect(() => {
+    if (!lyrics.length || playbackState === 'idle') {
+      setLyricIdx(-1);
+      return undefined;
+    }
+    if (playbackState !== 'playing' && playbackState !== 'loading') {
+      setLyricIdx(findLyricIndex(lyrics, pausedPos));
+      return undefined;
+    }
+    const initPos = Number(useMusicPlayerStore.getState().position) || 0;
+    lyricAnchor.current = { pos: initPos, at: Date.now(), last: initPos };
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const isForeground = () => !AppState.currentState || AppState.currentState === 'active';
+    const tick = () => {
+      if (!isForeground()) return;
+      const st = useMusicPlayerStore.getState();
+      const list = st.lyrics;
+      if (!list.length) {
+        setLyricIdx((v) => (v === -1 ? v : -1));
+        return;
+      }
+      const pos = Number(st.position) || 0;
+      const anchor = lyricAnchor.current;
+      if (pos !== anchor.last) {
+        lyricAnchor.current = { pos, at: Date.now(), last: pos };
+      }
+      const curAnchor = lyricAnchor.current;
+      const playing = st.playbackState === 'playing' || st.playbackState === 'loading';
+      const est = playing ? curAnchor.pos + (Date.now() - curAnchor.at) / 1000 : pos;
+      const hit = findLyricIndex(list, Math.max(pos, est));
+      setLyricIdx((v) => (v === hit ? v : hit));
+    };
+    const startTicker = () => {
+      if (!isForeground()) return;
+      tick();
+      if (!timer) timer = setInterval(tick, 500);
+    };
+    const stopTicker = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    startTicker();
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') startTicker();
+      else stopTicker();
+    });
+    return () => {
+      appSub.remove();
+      stopTicker();
+    };
+  }, [lyrics, playbackState, pausedPos]);
+
+  const lyricText = lyricIdx >= 0 ? String(lyrics[lyricIdx]?.text || '').trim() : '';
+  if (lyricText) {
+    const len = lyricVisualLength(lyricText);
+    const fontSize = len > 22 ? 9 : len > 18 ? 9.5 : len > 14 ? 10 : 11;
+    const lineHeight = fontSize <= 9 ? 13 : fontSize <= 10 ? 14 : 15;
+    return (
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+        allowFontScaling={false}
+        style={[
+          typography.caption1,
+          {
+            color,
+            fontSize,
+            lineHeight,
+            marginTop: 1,
+            includeFontPadding: false,
+          },
+        ]}
+      >
+        {lyricText}
+      </Text>
+    );
+  }
+  return (
+    <Text numberOfLines={1} style={[typography.caption1, { color, lineHeight: 15, marginTop: 1 }]}>
+      {fallback}
+    </Text>
+  );
+});
+
 interface Props {
   onOpenFullScreen?: () => void;
   bottomOffset?: number;
@@ -87,13 +218,12 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
   const dockVisible = useBottomDockVisible();
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const { bottomBarInsets } = duo;
+  const { navMode, ...insets } = useSystemInsets();
   const { t } = useI18n();
-  const currentIndex = useMusicPlayerStore((s) => s.currentIndex);
-  const queue = useMusicPlayerStore((s) => s.queue);
+  const track = useMusicPlayerStore((s) => s.queue[s.currentIndex] ?? null);
   const playbackState = useMusicPlayerStore((s) => s.playbackState);
   const buffering = useMusicPlayerStore((s) => s.buffering);
 
-  const track = queue[currentIndex] || null;
   const isLoading = playbackState === 'loading' || (playbackState === 'playing' && buffering);
   const isError = playbackState === 'error';
   const showPause = playbackState === 'playing' || playbackState === 'loading';
@@ -157,11 +287,7 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
   if (!track || playbackState === 'idle') return null;
 
   const computedBottom =
-    bottomOffset ??
-    Math.max(
-      12,
-      bottomBarInsets.bottom > 0 ? Math.min(bottomBarInsets.bottom, 28) + 6 : 12,
-    );
+    bottomOffset ?? getMiniPlayerBottomOffset(insets, navMode, false, Platform.OS);
   const sideLeft = Math.max(14, stageInsets.left + 12, bottomBarInsets.left + 12);
   const sideRight = Math.max(14, stageInsets.right + 12, bottomBarInsets.right + 12);
 
@@ -188,15 +314,10 @@ export default React.memo(function MiniPlayerBar({ onOpenFullScreen, bottomOffse
           >
             {track.title || t('未知')}
           </Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              typography.caption1,
-              { color: palette.labelSecondary, lineHeight: 15, marginTop: 1 },
-            ]}
-          >
-            {formatTrackSubtitle(track) || t('官方音乐')}
-          </Text>
+          <MiniLyricSubtitle
+            fallback={formatTrackSubtitle(track) || t('官方音乐')}
+            color={palette.labelSecondary}
+          />
         </View>
         <View style={styles.actions}>
           {!isIOS ? (
@@ -345,6 +466,7 @@ const styles = StyleSheet.create({
     bottom: 2,
     height: 2.5,
     borderRadius: 2,
+    borderCurve: 'continuous',
     overflow: 'hidden',
   },
   progressBuffer: {
@@ -361,6 +483,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 11,
+    borderCurve: 'continuous',
     overflow: 'hidden',
   },
   iosCover: {
@@ -383,6 +506,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 17,
+    borderCurve: 'continuous',
   },
   smallCtrlBtn: {
     width: 28,
@@ -390,6 +514,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 14,
+    borderCurve: 'continuous',
   },
   closeDivider: {
     width: StyleSheet.hairlineWidth,
@@ -402,5 +527,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
+    borderCurve: 'continuous',
   },
 });

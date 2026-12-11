@@ -5,10 +5,12 @@ import { Chat } from '@kesha-antonov/react-native-chat';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { usePocketAccountSummary } from '../hooks/usePocketAccountSummary';
-import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { useSystemInsets } from '../hooks/useSafeAreaInsets';
+import { getComposerBottomInset, getScreenBottomPadding } from '../utils/safeAreaLayout';
 
 import {
-  BackHandler,
+  ActivityIndicator,
+  AppState,
   FlatList,
   Image,
   InteractionManager,
@@ -23,6 +25,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import Reanimated, {
   Easing,
   runOnJS,
@@ -46,15 +49,13 @@ import { HeaderAction } from '../components/HeaderAction';
 import { AdaptiveSplitView, SplitEmptyPane } from '../components/AdaptiveSplitView';
 import { useDuoLayout } from '../hooks/useDuoLayout';
 import { formatTimestamp, toMs } from '../utils/format';
-import { parseDurationSeconds } from '../utils/duration';
 import {
   errorMessage,
   isDeletedMessage,
-  messagePayload,
   messageText,
   normalizeUrl,
-  parseMaybeJson,
   pickText,
+  splitEmojiParts,
   unwrapList,
 } from '../utils/data';
 import pocketApi from '../api/pocket48';
@@ -69,17 +70,42 @@ import { sumPrivateConversationUnread } from '../utils/privateUnread';
 import { AVATAR_THUMB_WIDTH } from '../utils/imageThumb';
 import { NetworkImage } from '../components/NetworkImage';
 import ZoomImageModal from '../components/ZoomImageModal';
+import { recordFlipRecentTarget } from '../services/flipRecentTargets';
+import { readFlipCache } from '../services/flipCache';
+import {
+  peekFlipSyncEntries,
+  readFlipSyncEntries,
+  recordSyncedFlipOperation,
+  subscribeFlipSync,
+} from '../services/flipOperationSync';
+import { appendFlipPage, extractFlipMemberId } from '../utils/flipCacheMerge';
+import {
+  extractFlipItemTimeMs,
+  extractPmFlipQuestionMeta,
+  isPrivateFlipQuestionMessage,
+  PM_FLIP_MATCH_WINDOW_MS,
+  type PmFlipCoverage,
+  resolvePmFlipStates,
+  type ResolvedPmFlipMatch,
+  type SyncedFlipEntry,
+} from '../utils/flipPmSync';
 import { VoiceMessageBar } from '../components/VoiceMessageBar';
 import { enqueueDownload } from '../services/downloads';
 import { shareRemoteImage } from '../services/shareImage';
 import { UserProfileSheet, type UserProfileTarget } from '../components/UserProfileSheet';
+import { resolvePrivateAvatar } from '../utils/mediaUrl';
+import { tokenHash } from '../utils/tokenHash';
 import {
-  MEDIA_INFO_KEYS,
-  MEDIA_URL_KEYS,
-  deepFindImageUrl,
-  normalizePrivateMediaUrl,
-  resolvePrivateAvatar,
-} from '../utils/mediaUrl';
+  extractPrivateFlipCard,
+  formatPrivateConversationPreview,
+  formatPrivateMessageSummary,
+  isMediaPlaceholderText,
+  messageTypeOf,
+  privateMessageMedia,
+  privateMessageText,
+  type PrivateFlipCard,
+  type PrivateMediaInfo,
+} from '../utils/privateMessageParser';
 import type {
   MemberSummary,
   PrivateConversationWire,
@@ -94,6 +120,45 @@ type FlipPriceRow = {
   price?: number;
   [key: string]: unknown;
 };
+
+function normalizeFlipList(res: any): any[] {
+  return unwrapList(res, [
+    'content.questions',
+    'content.questionList',
+    'content.list',
+    'content.data',
+    'data.questions',
+    'data.questionList',
+    'data.list',
+    'questions',
+    'list',
+  ]);
+}
+
+const EMPTY_FLIP_COVERAGE: PmFlipCoverage = {
+  loaded: false,
+  exhausted: false,
+  oldestTimeMs: 0,
+};
+
+function isServerFlipPageExhausted(listLength: number, reqLimit: number): boolean {
+  return (
+    listLength === 0 ||
+    listLength < 20 ||
+    (listLength !== 20 && listLength !== 50 && listLength < reqLimit)
+  );
+}
+
+function minPositiveFlipTimeMs(prevOldest: number, list: any[]): number {
+  let next = prevOldest;
+  for (const item of list) {
+    const tMs = extractFlipItemTimeMs(item);
+    if (tMs > 0 && (next === 0 || tMs < next)) {
+      next = tMs;
+    }
+  }
+  return next;
+}
 
 function convTargetId(conv: PrivateConversationWire | null | undefined): string {
   return String(conv?.targetUserId || conv?.user?.userId || conv?.userId || '');
@@ -170,123 +235,21 @@ function msgToId(msg: PrivateMessageWire): string {
 function isMineMessage(msg: PrivateMessageWire, targetId: string, currentUserId = ''): boolean {
   if (msg.isSelf === true || msg.self === true || msg.isMe === true) return true;
   if (msg.isSelf === false || msg.self === false || msg.isMe === false) return false;
-  if (targetId && String(msg.user?.userId || msg.user?.id || '') === String(targetId)) return false;
   const from = msgFromId(msg);
   const to = msgToId(msg);
   if (currentUserId && from === currentUserId) return true;
   if (currentUserId && to === currentUserId) return false;
-  if (from && targetId && from === targetId) return false;
+  if (targetId && String(msg.user?.userId || msg.user?.id || '') === String(targetId)) return false;
+  if (targetId && from && from === targetId) return false;
   if (to && targetId && to === targetId) return true;
+  if (messageTypeOf(msg, msg?.content) === 'FLIPCARD_QUESTION') return true;
   const d = String(msg.direct || msg.direction || msg.messageDirection || '').toLowerCase();
   if (['out', 'outgoing', 'send', 'sent', '1'].includes(d)) return true;
   if (['in', 'incoming', 'receive', 'received', '0'].includes(d)) return false;
   return false;
 }
 
-function privateMessageText(msg: PrivateMessageWire): string {
-  const payload = messagePayload(msg);
-  const text =
-    messageText(msg) ||
-    pickText(msg, ['content.text', 'text', 'message', 'msg']) ||
-    pickText(payload, ['text', 'content', 'message.text', 'msg.text']) ||
-    '';
-
-  const flipKeys = [
-    'flipCardInfo',
-    'filpCardInfo',
-    'flipCardAudioInfo',
-    'filpCardAudioInfo',
-    'flipCardVideoInfo',
-    'filpCardVideoInfo',
-  ];
-  for (const key of flipKeys) {
-    const fi = payload?.[key] || msg?.[key] || msg?.content?.[key];
-    if (fi) {
-      const parsed = typeof fi === 'string' ? parseMaybeJson(fi) : fi;
-      if (parsed) {
-        const q = parsed.question || parsed.answerQuestion || '';
-        const a = typeof parsed.answer === 'string' ? parseMaybeJson(parsed.answer) : parsed.answer;
-        const answerText =
-          a && typeof a === 'object'
-            ? a.text || a.content || ''
-            : typeof parsed.answer === 'string'
-              ? parsed.answer
-              : '';
-        if (q && answerText) return translate('问：{q}\n答：{answer}', { q, answer: answerText });
-        if (q) return translate('问：{q}', { q });
-        if (answerText) return translate('答：{answer}', { answer: answerText });
-        if (a && typeof a === 'object') {
-          const au = pickText(a, ['url', 'mediaUrl', 'audioUrl', 'videoUrl', 'voiceUrl', 'mp4Url']);
-          if (au) {
-            const at = answerTypeFromContext(msg) || answerTypeFromContext(parsed);
-            if (at === 2 || looksLikeAudioUrl(au))
-              return q ? translate('问：{q}\n答：[语音消息]', { q }) : translate('[语音消息]');
-            if (at === 3 || looksLikeVideoUrl(au))
-              return q ? translate('问：{q}\n答：[视频消息]', { q }) : translate('[视频消息]');
-            if (looksLikeImageUrl(au))
-              return q ? translate('问：{q}\n答：[图片消息]', { q }) : translate('[图片消息]');
-          }
-        }
-      }
-    }
-  }
-
-  const answerRaw =
-    payload?.answer || payload?.answerContent || msg?.answer || msg?.answerContent || '';
-  if (answerRaw) {
-    const parsed = typeof answerRaw === 'string' ? parseMaybeJson(answerRaw) : answerRaw;
-    if (parsed && typeof parsed === 'object') {
-      const at = parsed.text || parsed.content || parsed.answer || '';
-      if (at) {
-        const qtext = payload?.question || msg?.question || '';
-        if (qtext) return translate('问：{q}\n答：{answer}', { q: qtext, answer: at });
-      }
-    } else if (typeof parsed === 'string' && parsed.trim()) {
-      return parsed;
-    }
-  }
-
-  const t = String(text).trim();
-  if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
-    const json = parseMaybeJson(t);
-    if (json && typeof json === 'object') {
-      const url = pickText(json, ['url', 'mediaUrl', 'audioUrl', 'videoUrl', 'voiceUrl', 'mp4Url']);
-      if (url) {
-        if (looksLikeAudioUrl(url) || answerTypeFromContext(msg) === 2)
-          return translate('[语音消息]');
-        if (looksLikeVideoUrl(url) || answerTypeFromContext(msg) === 3)
-          return translate('[视频消息]');
-        if (looksLikeImageUrl(url)) return translate('[图片消息]');
-      }
-    }
-    const p = payload && typeof payload === 'object' ? payload : {};
-    const url = pickText(p, ['url', 'mediaUrl', 'audioUrl', 'videoUrl']);
-    if (url) {
-      const type = messageTypeOf(msg, p, msg?.content);
-      if (type.includes('AUDIO') || looksLikeAudioUrl(url)) return translate('[语音消息]');
-      if (type.includes('VIDEO') || looksLikeVideoUrl(url)) return translate('[视频消息]');
-      if (type.includes('IMAGE') || looksLikeImageUrl(url)) return translate('[图片消息]');
-    }
-  }
-  return text || translate('[空消息]');
-}
-
-type MediaInfo = {
-  url: string;
-  type: 'audio' | 'video' | 'image';
-  title: string;
-  duration?: number;
-  width?: number;
-  height?: number;
-} | null;
-
-type PrivateFlipCard = {
-  question: string;
-  answerText: string;
-  answerType: number;
-  cost?: number;
-  media: MediaInfo;
-};
+type MediaInfo = PrivateMediaInfo;
 
 type PrivateChatIM = {
   _id: string;
@@ -300,57 +263,12 @@ type PrivateChatIM = {
   exactTimeLabel: string;
   media: MediaInfo;
   flipCard: PrivateFlipCard | null;
+  flipMatch?: ResolvedPmFlipMatch;
   image?: string;
   video?: string;
   audio?: string;
   [key: string]: unknown;
 };
-
-function looksLikeAudioUrl(url: string): boolean {
-  return /\.(mp3|m4a|aac|amr|wav|ogg)(\?|$)/i.test(url.toLowerCase());
-}
-function looksLikeVideoUrl(url: string): boolean {
-  return (
-    /\.(mp4|mov|m4v|3gp|webm)(\?|$)/i.test(url.toLowerCase()) ||
-    url.includes('.m3u8') ||
-    url.includes('.flv')
-  );
-}
-function looksLikeImageUrl(url: string): boolean {
-  return /\.(jpe?g|png|webp|gif|bmp)(\?|$)/i.test(url.toLowerCase());
-}
-function answerTypeFromContext(source: unknown): number {
-  const src = source as WireRecord | null | undefined;
-  return Number(src?.answerType || src?.answerTypeConfig || src?.type || 0);
-}
-
-function messageTypeOf(...sources: unknown[]): string {
-  for (const source of sources) {
-    if (!source || typeof source !== 'object') continue;
-    const record = source as WireRecord;
-    const raw = record.messageType || record.msgType || record.contentType || record.type;
-    const value = String(raw ?? '')
-      .trim()
-      .toUpperCase();
-    if (value) return value;
-  }
-  return '';
-}
-
-function extractDuration(source: unknown): number {
-  const src = source as WireRecord | null | undefined;
-  const v = parseDurationSeconds(
-    src?.duration ||
-      src?.time ||
-      src?.second ||
-      src?.audioTime ||
-      src?.length ||
-      src?.playTime ||
-      src?.videoTime ||
-      0,
-  );
-  return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
-}
 
 function formatDur(seconds: number): string {
   if (!seconds || seconds <= 0) return '';
@@ -358,107 +276,6 @@ function formatDur(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
-}
-
-function collectPrivateMessageMediaCandidates(msg: PrivateMessageWire): WireRecord[] {
-  const content = msg?.content || {};
-  const payload = messagePayload(msg) || {};
-  const candidates: WireRecord[] = [];
-
-  const flipKeys = [
-    'flipCardInfo',
-    'filpCardInfo',
-    'flipCardAudioInfo',
-    'filpCardAudioInfo',
-    'flipCardVideoInfo',
-    'filpCardVideoInfo',
-  ];
-
-  function pushBody(source: unknown) {
-    if (!source || typeof source !== 'object') return;
-    const record = source as WireRecord;
-    candidates.push(record);
-    for (const key of flipKeys) {
-      if (record[key]) candidates.push(parseMaybeJson(record[key]));
-    }
-
-    for (const key of MEDIA_INFO_KEYS) {
-      if (!record[key]) continue;
-      const parsed = parseMaybeJson(record[key]);
-      candidates.push(parsed && typeof parsed === 'object' ? parsed : record[key]);
-    }
-    for (const k of ['text', 'messageText', 'body', 'content']) {
-      if (typeof record[k] === 'string') {
-        const p = parseMaybeJson(record[k]);
-        if (p && typeof p === 'object') candidates.push(p);
-      }
-    }
-    if (Array.isArray(record.bodys)) {
-      for (const b of record.bodys) {
-        const parsed = typeof b === 'string' ? parseMaybeJson(b) : b;
-        if (parsed) pushBody(parsed);
-      }
-    } else if (record.bodys && typeof record.bodys === 'object') {
-      pushBody(record.bodys);
-    }
-    if (record.body && typeof record.body === 'object') pushBody(record.body);
-    if (record.content && typeof record.content === 'object') pushBody(record.content);
-  }
-
-  if (content && typeof content === 'object') pushBody(content);
-  if (msg && typeof msg === 'object') pushBody(msg);
-  if (payload && typeof payload === 'object') pushBody(payload);
-
-  const bodyRawCandidates = [];
-  if (typeof msg?.bodys === 'string') bodyRawCandidates.push(msg.bodys);
-  if (typeof content?.bodys === 'string') bodyRawCandidates.push(content.bodys);
-  if (typeof msg?.body === 'string') bodyRawCandidates.push(msg.body);
-  if (typeof content?.body === 'string') bodyRawCandidates.push(content.body);
-  if (typeof msg?.content === 'string') bodyRawCandidates.push(msg.content);
-  if (typeof msg?.msgContent === 'string') bodyRawCandidates.push(msg.msgContent);
-  if (typeof msg?.message === 'string') bodyRawCandidates.push(msg.message);
-  for (const raw of bodyRawCandidates) {
-    const parsed = parseMaybeJson(raw);
-    if (parsed) pushBody(parsed);
-  }
-
-  return candidates.filter(Boolean);
-}
-
-function makeMedia(
-  url: string,
-  type: 'audio' | 'video' | 'image',
-  durSources: unknown[] = [],
-): MediaInfo {
-  const d = durSources.reduce<number>((best, src) => best || extractDuration(src), 0);
-  const titleMap: Record<string, string> = {
-    audio: translate('语音消息'),
-    video: translate('视频消息'),
-    image: translate('图片消息'),
-  };
-  const size = type === 'image' ? pickImageSize(durSources) : { width: 0, height: 0 };
-  return {
-    url,
-    type,
-    title: titleMap[type] || translate('媒体消息'),
-    ...(d > 0 ? { duration: d } : {}),
-    ...(size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : {}),
-  };
-}
-
-function pickImageSize(sources: unknown[]): { width: number; height: number } {
-  for (const src of sources) {
-    if (!src || typeof src !== 'object') continue;
-    const record = src as WireRecord;
-    const width = Number(
-      record.imgWidth || record.width || record.imageWidth || record.picWidth || 0,
-    );
-    const height = Number(
-      record.imgHeight || record.height || record.imageHeight || record.picHeight || 0,
-    );
-    if (width > 0 && height > 0) return { width, height };
-  }
-  return { width: 0, height: 0 };
 }
 
 function imageBox(width?: number, height?: number) {
@@ -470,111 +287,6 @@ function imageBox(width?: number, height?: number) {
     width: Math.max(96, Math.round(w * scale)),
     height: Math.max(96, Math.round(h * scale)),
   };
-}
-
-function privateMessageMedia(msg: PrivateMessageWire): MediaInfo {
-  const content = msg?.content || {};
-  const payload = messagePayload(msg) || {};
-  const p = payload && typeof payload === 'object' ? payload : {};
-  const candidates = collectPrivateMessageMediaCandidates(msg);
-
-  for (const item of candidates) {
-    let rawUrl = pickText(item, MEDIA_URL_KEYS);
-    if (rawUrl) {
-      const type = messageTypeOf(item, msg, content, p);
-      const answerType =
-        answerTypeFromContext(item) || answerTypeFromContext(msg) || answerTypeFromContext(content);
-      const imageLike = looksLikeImageUrl(rawUrl) || type.includes('IMAGE') || type.includes('PIC');
-      const url = normalizePrivateMediaUrl(rawUrl, imageLike ? 'source' : 'mp4');
-      if (
-        looksLikeAudioUrl(url) ||
-        type.includes('AUDIO') ||
-        type.includes('VOICE') ||
-        (answerType === 2 && !imageLike)
-      )
-        return makeMedia(url, 'audio', [item, msg, content]);
-      if (looksLikeVideoUrl(url) || type.includes('VIDEO') || (answerType === 3 && !imageLike))
-        return makeMedia(url, 'video', [item, msg, content]);
-      if (imageLike) return makeMedia(url, 'image', [item, msg, content]);
-      return makeMedia(url, 'image', [item, msg, content]);
-    }
-
-    const answerRaw = item.answer || item.answerContent || '';
-    if (answerRaw) {
-      const parsed = typeof answerRaw === 'string' ? parseMaybeJson(answerRaw) : answerRaw;
-      if (parsed && typeof parsed === 'object') {
-        rawUrl = pickText(parsed, MEDIA_URL_KEYS);
-        if (rawUrl) {
-          const answerType =
-            answerTypeFromContext(item) ||
-            answerTypeFromContext(parsed) ||
-            answerTypeFromContext(content) ||
-            answerTypeFromContext(msg);
-          const parsedType = messageTypeOf(parsed, item, msg, content);
-          const imageLike =
-            looksLikeImageUrl(rawUrl) || parsedType.includes('IMAGE') || parsedType.includes('PIC');
-          const url2 = normalizePrivateMediaUrl(rawUrl, imageLike ? 'source' : 'mp4');
-          if (
-            answerType === 2 ||
-            looksLikeAudioUrl(url2) ||
-            parsedType.includes('AUDIO') ||
-            parsedType.includes('VOICE')
-          )
-            return makeMedia(url2, 'audio', [parsed, item, msg]);
-          if (answerType === 3 || looksLikeVideoUrl(url2) || parsedType.includes('VIDEO'))
-            return makeMedia(url2, 'video', [parsed, item, msg]);
-          return makeMedia(url2, 'image', [parsed, msg, content]);
-        }
-      }
-    }
-  }
-
-  const rawText = String(
-    msg?.body || msg?.bodys || msg?.msgContent || msg?.content || msg?.message || '',
-  );
-  const urlMatch = rawText.match(/https?:\/\/[^\s"'<>]+/i);
-  if (urlMatch) {
-    const url3 = urlMatch[0];
-    if (looksLikeAudioUrl(url3)) return makeMedia(url3, 'audio', [msg]);
-    if (looksLikeVideoUrl(url3)) return makeMedia(url3, 'video', [msg]);
-    if (looksLikeImageUrl(url3)) return makeMedia(url3, 'image', [msg, content]);
-  }
-
-  const directAnswers = [
-    payload?.answer,
-    payload?.answerContent,
-    content?.answer,
-    content?.answerContent,
-    msg?.answer,
-    msg?.answerContent,
-  ];
-  for (const ans of directAnswers) {
-    const pda = typeof ans === 'string' ? parseMaybeJson(ans) : ans;
-    if (pda && typeof pda === 'object') {
-      const daUrl = pickText(pda, MEDIA_URL_KEYS);
-      if (daUrl) {
-        const daAt =
-          answerTypeFromContext(pda) ||
-          answerTypeFromContext(msg) ||
-          answerTypeFromContext(content);
-        const daNorm = normalizePrivateMediaUrl(daUrl, looksLikeImageUrl(daUrl) ? 'source' : 'mp4');
-        if (daAt === 2 || looksLikeAudioUrl(daNorm)) return makeMedia(daNorm, 'audio', [pda, msg]);
-        if (daAt === 3 || looksLikeVideoUrl(daNorm)) return makeMedia(daNorm, 'video', [pda, msg]);
-        if (looksLikeImageUrl(daNorm)) return makeMedia(daNorm, 'image', [pda]);
-        return makeMedia(daNorm, 'image', [pda]);
-      }
-    }
-  }
-
-  const deepImage = deepFindImageUrl(msg) || deepFindImageUrl(content) || deepFindImageUrl(payload);
-  if (deepImage)
-    return makeMedia(normalizePrivateMediaUrl(deepImage, 'source'), 'image', [
-      msg,
-      content,
-      payload,
-    ]);
-
-  return null;
 }
 
 function oldestFirst<T>(list: T[], timeOf: (item: T) => number): T[] {
@@ -612,84 +324,298 @@ function formatPrivateTimelineLabel(ts: number): string {
   });
 }
 
-function isMediaPlaceholderText(value: string): boolean {
-  const trimmed = String(value || '').trim();
-  if (!trimmed) return true;
+function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function renderRichEmojiText(
+  content: string,
+  textStyle: React.ComponentProps<typeof Text>['style'],
+) {
+  const parts = splitEmojiParts(content);
+  if (!parts.length) return <Text style={textStyle}>{content}</Text>;
   return (
-    /^\[(语音|视频|图片|媒体|链接)消息\]$/.test(trimmed) ||
-    trimmed === '[空消息]' ||
-    trimmed === translate('[语音消息]') ||
-    trimmed === translate('[视频消息]') ||
-    trimmed === translate('[图片消息]') ||
-    trimmed === translate('[空消息]')
+    <Text style={textStyle}>
+      {parts.map((part, idx) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <Image
+            key={`e-${part.emoji}-${idx}`}
+            source={part.source}
+            style={styles.inlineEmoji}
+            resizeMode="contain"
+          />
+        ),
+      )}
+    </Text>
   );
 }
 
-function extractPrivateFlipCard(
-  msg: PrivateMessageWire,
-  resolvedMedia: MediaInfo,
-): PrivateFlipCard | null {
-  const payload = messagePayload(msg);
-  const flipKeys = [
-    'flipCardInfo',
-    'filpCardInfo',
-    'flipCardAudioInfo',
-    'filpCardAudioInfo',
-    'flipCardVideoInfo',
-    'filpCardVideoInfo',
-  ];
+const DM_LIST_PROPS = {
+  keyboardDismissMode: 'on-drag' as const,
+  keyboardShouldPersistTaps: 'handled' as const,
+};
 
-  let parsedCard: WireRecord | null = null;
-  for (const key of flipKeys) {
-    const raw = payload?.[key] || msg?.[key] || msg?.content?.[key];
-    if (!raw) continue;
-    const candidate = typeof raw === 'string' ? parseMaybeJson(raw) : raw;
-    if (candidate && typeof candidate === 'object') {
-      parsedCard = candidate as WireRecord;
-      break;
-    }
-  }
+const PrivateComposerBar = React.memo(function PrivateComposerBar({
+  resetKey,
+  isMember,
+  loading,
+  prices,
+  flipType,
+  onSelectFlipType,
+  money,
+  activeFlipCost,
+  composerTint,
+  composerBorder,
+  onRecharge,
+  onPickImage,
+  onSendText,
+}: {
+  resetKey: string;
+  isMember: boolean;
+  loading: boolean;
+  prices: FlipPriceRow[];
+  flipType: number;
+  onSelectFlipType: (t: number) => void;
+  money: string;
+  activeFlipCost: number;
+  composerTint: string;
+  composerBorder: string;
+  onRecharge: () => void;
+  onPickImage: () => void;
+  onSendText: (text: string) => Promise<boolean>;
+}) {
+  const palette = usePalette();
+  const resolvedTheme = useResolvedTheme();
+  const { t } = useI18n();
+  const [draft, setDraft] = useState('');
 
-  const qRaw = String(
-    parsedCard?.question || parsedCard?.answerQuestion || payload?.question || msg?.question || '',
-  ).trim();
+  useEffect(() => {
+    setDraft('');
+  }, [resetKey]);
 
-  if (!parsedCard && !qRaw) return null;
+  const trimmed = draft.trim();
+  const memberSendDisabled = loading || !trimmed || activeFlipCost <= 0;
+  const dmSendDisabled = loading || !trimmed;
+  const mutedTextColor = Platform.OS === 'ios' ? palette.labelSecondary : palette.labelTertiary;
+  const iosGlassTint =
+    resolvedTheme === 'dark' ? 'rgba(20,22,30,0.34)' : 'rgba(255,255,255,0.34)';
 
-  const ansSource =
-    parsedCard?.answer ??
-    payload?.answer ??
-    payload?.answerContent ??
-    msg?.answer ??
-    msg?.answerContent ??
-    '';
-  const ansParsed = typeof ansSource === 'string' ? parseMaybeJson(ansSource) : ansSource;
-  let answerText = '';
-  if (ansParsed && typeof ansParsed === 'object') {
-    answerText = String(ansParsed.text || ansParsed.content || ansParsed.answer || '').trim();
-  } else if (typeof ansParsed === 'string') {
-    answerText = ansParsed.trim();
-  } else if (typeof ansSource === 'string') {
-    answerText = ansSource.trim();
-  }
-  if (isMediaPlaceholderText(answerText)) {
-    answerText = '';
-  }
-
-  const inferType =
-    Number(
-      parsedCard?.answerType || answerTypeFromContext(msg) || answerTypeFromContext(parsedCard),
-    ) || (resolvedMedia?.type === 'audio' ? 2 : resolvedMedia?.type === 'video' ? 3 : 1);
-  const rawCost = Number(parsedCard?.cost || parsedCard?.price || payload?.cost || msg?.cost || 0);
-
-  return {
-    question: qRaw,
-    answerText,
-    answerType: inferType,
-    ...(Number.isFinite(rawCost) && rawCost > 0 ? { cost: rawCost } : null),
-    media: resolvedMedia,
+  const submit = async () => {
+    if (!trimmed) return;
+    const ok = await onSendText(draft);
+    if (ok) setDraft('');
   };
-}
+
+  if (isMember) {
+    const memberComposerInner = (
+      <>
+        <View style={styles.flipTierBar}>
+          <View style={styles.flipTierGroup}>
+            {prices.length > 0 ? (
+              prices.map((p) => {
+                const costVal = Number(p.privateCost);
+                const open = costVal > 0;
+                const active = open && flipType === p.answerType;
+                return (
+                  <ScalePressable
+                    key={p.answerType}
+                    disabled={!open}
+                    pressedScale={0.94}
+                    style={[
+                      styles.flipTierChip,
+                      active
+                        ? { backgroundColor: palette.tint }
+                        : {
+                            backgroundColor: open ? palette.fill2 : palette.fill3,
+                            opacity: open ? 1 : 0.48,
+                          },
+                    ]}
+                    onPress={() => open && onSelectFlipType(Number(p.answerType) || 0)}
+                  >
+                    <Text
+                      style={[
+                        styles.flipTierText,
+                        { color: active ? palette.onTint : palette.labelSecondary },
+                      ]}
+                    >
+                      {flipTypeName(p.answerType)}·{open ? costVal : t('未开放')}
+                    </Text>
+                  </ScalePressable>
+                );
+              })
+            ) : (
+              <Text style={[styles.flipEmptyText, { color: palette.labelTertiary }]}>
+                {t('该成员暂未开放私密翻牌')}
+              </Text>
+            )}
+          </View>
+          <ScalePressable
+            pressedScale={0.94}
+            onPress={onRecharge}
+            style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
+          >
+            <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
+              {money ? `${t('余额 {money}', { money })} · ` : ''}
+              {t('充值')}
+            </Text>
+          </ScalePressable>
+        </View>
+
+        <View style={[styles.composerDivider, { backgroundColor: composerBorder }]} />
+
+        <View style={styles.memberInputRow}>
+          <TextInput
+            style={[styles.composerInput, { color: palette.label }]}
+            placeholder={t('输入你想提问的内容...')}
+            placeholderTextColor={mutedTextColor}
+            value={draft}
+            onChangeText={setDraft}
+            multiline
+            maxLength={200}
+          />
+          <View style={styles.memberSendCol}>
+            <Text
+              style={[styles.charCountText, { color: mutedTextColor }]}
+              allowFontScaling={false}
+            >
+              {draft.length}/200
+            </Text>
+            <ScalePressable
+              style={[
+                styles.memberSendBtn,
+                { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
+              ]}
+              onPress={() => {
+                void submit();
+              }}
+              disabled={memberSendDisabled}
+              pressedScale={0.95}
+            >
+              <Text
+                style={[
+                  styles.composerSendText,
+                  { color: memberSendDisabled ? mutedTextColor : palette.onTint },
+                ]}
+              >
+                {loading
+                  ? t('发送中')
+                  : activeFlipCost > 0
+                    ? `${activeFlipCost} ${t('翻牌')}`
+                    : t('翻牌')}
+              </Text>
+            </ScalePressable>
+          </View>
+        </View>
+      </>
+    );
+
+    return Platform.OS === 'ios' ? (
+      <LiquidGlassView
+        variant="regular"
+        borderRadius={24}
+        tintColor={iosGlassTint}
+        style={[
+          styles.memberComposerCard,
+          styles.iosComposerGlass,
+          { borderColor: composerBorder },
+        ]}
+      >
+        {memberComposerInner}
+      </LiquidGlassView>
+    ) : (
+      <GlassSurface
+        role="bar"
+        radius={24}
+        frostedOnly
+        tintColor={composerTint}
+        style={[
+          styles.memberComposerCard,
+          {
+            backgroundColor: 'transparent',
+            borderColor: composerBorder,
+            borderWidth: StyleSheet.hairlineWidth,
+          },
+        ]}
+      >
+        {memberComposerInner}
+      </GlassSurface>
+    );
+  }
+
+  const dmComposerInner = (
+    <>
+      <ScalePressable
+        style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
+        onPress={onPickImage}
+        disabled={loading}
+        pressedScale={0.92}
+        accessibilityLabel={t('图片')}
+      >
+        <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
+      </ScalePressable>
+      <TextInput
+        style={[styles.composerInput, styles.dmComposerInput, { color: palette.label }]}
+        placeholder={t('输入内容...')}
+        placeholderTextColor={mutedTextColor}
+        value={draft}
+        onChangeText={setDraft}
+        multiline
+      />
+      <ScalePressable
+        style={[
+          styles.dmSendBtn,
+          { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
+        ]}
+        onPress={() => {
+          void submit();
+        }}
+        disabled={dmSendDisabled}
+        pressedScale={0.95}
+      >
+        <Text
+          style={[
+            styles.composerSendText,
+            { color: dmSendDisabled ? mutedTextColor : palette.onTint },
+          ]}
+        >
+          {loading ? t('发送中') : t('发送')}
+        </Text>
+      </ScalePressable>
+    </>
+  );
+
+  return Platform.OS === 'ios' ? (
+    <LiquidGlassView
+      variant="regular"
+      borderRadius={25}
+      tintColor={iosGlassTint}
+      style={[styles.dmComposerPill, styles.iosComposerGlass, { borderColor: composerBorder }]}
+    >
+      {dmComposerInner}
+    </LiquidGlassView>
+  ) : (
+    <GlassSurface
+      role="bar"
+      radius={25}
+      frostedOnly
+      tintColor={composerTint}
+      style={[
+        styles.dmComposerPill,
+        {
+          backgroundColor: 'transparent',
+          borderColor: composerBorder,
+          borderWidth: StyleSheet.hairlineWidth,
+        },
+      ]}
+    >
+      {dmComposerInner}
+    </GlassSurface>
+  );
+});
 
 function buildPrivateIms(
   msgs: PrivateMessageWire[],
@@ -697,6 +623,10 @@ function buildPrivateIms(
   uid: string,
   peerName: string,
   peerAvatar: string,
+  flipItems: any[],
+  syncEntries: SyncedFlipEntry[],
+  memberIds?: string[],
+  flipCoverage?: PmFlipCoverage,
 ): PrivateChatIM[] {
   const dayOf = (ts: number) => {
     const ms = toMs(ts);
@@ -707,15 +637,31 @@ function buildPrivateIms(
 
   const visibleMsgs = (Array.isArray(msgs) ? msgs : []).filter((item) => !isDeletedMessage(item));
   const sortedOldest = oldestFirst(visibleMsgs, msgTimeNumber);
+  const rawEntries = sortedOldest.map((item) => ({
+    msgKey: `m-${msgId(item)}`,
+    item,
+    isMine: isMineMessage(item, targetId, uid),
+  }));
+  const flipStates = resolvePmFlipStates({
+    messages: rawEntries,
+    memberId: targetId,
+    memberIds,
+    flipItems,
+    syncEntries,
+    flipCoverage,
+  });
+
   const out: PrivateChatIM[] = [];
   let prevMine: boolean | null = null;
   let prevMs = 0;
   let prevDay = '';
 
-  sortedOldest.forEach((item) => {
+  rawEntries.forEach(({ msgKey, item, isMine: mine }) => {
+    const flipMatch = flipStates.get(msgKey);
+    if (flipMatch?.hiddenDeleted) return;
+
     const ts = msgTimeNumber(item);
     const curMs = toMs(ts);
-    const mine = isMineMessage(item, targetId, uid);
     const day = dayOf(ts);
     const dayChanged = Boolean(day && day !== prevDay);
     const showTimeHeader =
@@ -732,11 +678,11 @@ function buildPrivateIms(
 
     const senderAvatar = peerAvatarUrl(null, null, item) || peerAvatar;
     const media = privateMessageMedia(item);
-    const flipCard = extractPrivateFlipCard(item, media);
+    const flipCard = extractPrivateFlipCard(item, media, mine);
 
     out.push({
-      _id: `m-${msgId(item)}`,
-      text: privateMessageText(item) || '',
+      _id: msgKey,
+      text: privateMessageText(item, media) || '',
       createdAt: new Date(curMs || Date.now()),
       user: {
         _id: mine ? 'SELF' : String(targetId || 'peer'),
@@ -749,6 +695,7 @@ function buildPrivateIms(
       exactTimeLabel: curMs > 0 ? formatTimestamp(ts) : '',
       media,
       flipCard,
+      flipMatch,
       ...(media ? { [media.type]: media.url } : {}),
     });
   });
@@ -833,15 +780,30 @@ export default function PrivateMessagesScreen() {
     persistPinned(next);
   };
 
-  const { todayStr, yesterdayStr } = (() => {
-    const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-    const fmt = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const now = Date.now();
-    return {
-      todayStr: fmt(new Date(now)),
-      yesterdayStr: fmt(new Date(now - 86400000)),
+  const [todayStr, setTodayStr] = useState(() => localDayKey(Date.now()));
+  const [yesterdayStr, setYesterdayStr] = useState(() => localDayKey(Date.now() - 86400000));
+  useEffect(() => {
+    const refreshDayKeys = () => {
+      const now = Date.now();
+      setTodayStr((prev) => {
+        const next = localDayKey(now);
+        return prev === next ? prev : next;
+      });
+      setYesterdayStr((prev) => {
+        const next = localDayKey(now - 86400000);
+        return prev === next ? prev : next;
+      });
     };
-  })();
+    // 跨午夜/长时间后台回到前台时刷新“今天/昨天”分组
+    const timer = setInterval(refreshDayKeys, 60_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshDayKeys();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, []);
   const convRows = useMemo(() => {
     const groups: { key: string; title: string; items: PrivateConversationWire[] }[] = [
       { key: 'today', title: t('今天'), items: [] },
@@ -913,7 +875,13 @@ export default function PrivateMessagesScreen() {
         }
       : {
           opacity: convEnter.value,
-          transform: [{ translateX: (1 - convEnter.value) * 24 }],
+        },
+  );
+  const convListStyle = useAnimatedStyle(() =>
+    Platform.OS === 'ios'
+      ? {}
+      : {
+          opacity: 1 - convEnter.value,
         },
   );
   useEffect(() => {
@@ -932,7 +900,7 @@ export default function PrivateMessagesScreen() {
                 overshootClamping: true,
               })
             : withTiming(1, {
-                duration: 210,
+                duration: 160,
                 easing: Easing.bezier(0.22, 1, 0.36, 1),
               });
       }
@@ -940,22 +908,101 @@ export default function PrivateMessagesScreen() {
   }, [sel, convEnter]);
 
   const keyboardHeight = useKeyboardHeight(Boolean(sel));
-  const insets = useSafeAreaInsets();
+  const { navMode, ...insets } = useSystemInsets();
 
-  const inputBarSafeBottom = Platform.OS === 'ios' ? Math.max(16, insets.bottom) : 16;
+  const inputBarSafeBottom = getComposerBottomInset(insets, navMode, Platform.OS);
+  const convListBottomPadding = getScreenBottomPadding(insets, 24);
   const [msgs, setMsgs] = useState<PrivateMessageWire[]>([]);
-  const [text, setText] = useState('');
+  const msgsRef = useRef<PrivateMessageWire[]>([]);
+  msgsRef.current = msgs;
   const [uid, setUid] = useState('');
   const token = useSettingsStore((s) => s.settings.p48Token);
   const myAccount = usePocketAccountSummary(token);
   const [myAvatarFallback, setMyAvatarFallback] = useState('');
   const myAvatarUri = myAccount?.avatar || myAvatarFallback;
+  const effectiveUid = uid || myAccount?.userId || '';
+  const msgCursorRef = useRef(0);
+  const msgLoadMoreRef = useRef(false);
+  const [hasMoreMsgs, setHasMoreMsgs] = useState(false);
+  const [loadingEarlierMsgs, setLoadingEarlierMsgs] = useState(false);
 
   const prevTokenRef = useRef(token);
+  const [richPreviews, setRichPreviews] = useState<Record<string, { time: number; text: string }>>(
+    {},
+  );
+  const richPreviewsRef = useRef(richPreviews);
+  richPreviewsRef.current = richPreviews;
+  const richPreviewTokenRef = useRef(token);
   useEffect(() => {
     setUid('');
     setMyAvatarFallback('');
+    const tokenChanged = richPreviewTokenRef.current !== token;
+    richPreviewTokenRef.current = token;
+    if (tokenChanged) {
+      // 换账号时先清空旧账号的预览，避免异步加载新缓存前短暂串号
+      richPreviewsRef.current = {};
+      setRichPreviews({});
+    }
+    const trimmed = String(token || '').trim();
+    if (!trimmed) {
+      richPreviewsRef.current = {};
+      setRichPreviews({});
+      return;
+    }
+    let alive = true;
+    const key = `yaya_pm_rich_previews_v1_${tokenHash(trimmed)}`;
+    AsyncStorage.getItem(key)
+      .then((raw) => {
+        if (!alive || !raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            richPreviewsRef.current = parsed;
+            setRichPreviews(parsed);
+          }
+        } catch {}
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [token]);
+
+  const saveRichPreview = useCallback(
+    (targetId: string, timeMs: number, summary: string) => {
+      const cleanId = String(targetId || '').trim();
+      const cleanText = String(summary || '').trim();
+      if (!cleanId || !cleanText) return;
+      const cur = richPreviewsRef.current;
+      const prevEntry = cur[cleanId];
+      if (
+        prevEntry &&
+        prevEntry.text === cleanText &&
+        Math.abs((prevEntry.time || 0) - timeMs) < 1000
+      ) {
+        return;
+      }
+      const nextMap: Record<string, { time: number; text: string }> = {
+        ...cur,
+        [cleanId]: { time: timeMs, text: cleanText },
+      };
+      const entries = Object.entries(nextMap);
+      if (entries.length > 80) {
+        entries.sort((a, b) => (b[1]?.time || 0) - (a[1]?.time || 0));
+      }
+      const trimmedMap = Object.fromEntries(entries.slice(0, 80));
+      richPreviewsRef.current = trimmedMap;
+      setRichPreviews(trimmedMap);
+      const activeToken = String(token || '').trim();
+      if (activeToken) {
+        AsyncStorage.setItem(
+          `yaya_pm_rich_previews_v1_${tokenHash(activeToken)}`,
+          JSON.stringify(trimmedMap),
+        ).catch(() => {});
+      }
+    },
+    [token],
+  );
   const [prices, setPrices] = useState<FlipPriceRow[]>([]);
   const [money, setMoney] = useState('');
   const [flipType, setFlipType] = useState(0);
@@ -969,8 +1016,34 @@ export default function PrivateMessagesScreen() {
     images: string[];
     index: number;
   } | null>(null);
-  const [videoModal, setVideoModal] = useState<{ url: string; kind: 'audio' | 'vod' } | null>(null);
+  const [videoModal, setVideoModal] = useState<{
+    url: string;
+    kind: 'audio' | 'vod';
+    cover?: string;
+    title?: string;
+  } | null>(null);
   const [actionMsg, setActionMsg] = useState<PrivateChatIM | null>(null);
+  const [memberFlips, setMemberFlips] = useState<any[]>([]);
+  const memberFlipsRef = useRef<any[]>([]);
+  memberFlipsRef.current = memberFlips;
+  const [flipCoverage, setFlipCoverage] = useState<PmFlipCoverage>(EMPTY_FLIP_COVERAGE);
+  const flipCoverageRef = useRef<PmFlipCoverage>(flipCoverage);
+  flipCoverageRef.current = flipCoverage;
+  const flipNextBeginRef = useRef(0);
+  const flipFetchBusyRef = useRef(false);
+  const [flipSyncEntries, setFlipSyncEntries] = useState<SyncedFlipEntry[]>(() =>
+    peekFlipSyncEntries(useSettingsStore.getState().settings.p48Token),
+  );
+  const flipSyncEntriesRef = useRef<SyncedFlipEntry[]>(flipSyncEntries);
+  flipSyncEntriesRef.current = flipSyncEntries;
+  const flipProbeSeqRef = useRef(0);
+  const fetchedFlipTargetKeyRef = useRef('');
+  const [actionSheetFlipLoading, setActionSheetFlipLoading] = useState(false);
+  const actionMsgProbeSeqRef = useRef(0);
+  const operatingPmFlipRef = useRef(false);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+  const mountedRef = useRef(true);
 
   const [profileTarget, setProfileTarget] = useState<UserProfileTarget | null>(null);
   const [actionConv, setActionConv] = useState<PrivateConversationWire | null>(null);
@@ -979,19 +1052,22 @@ export default function PrivateMessagesScreen() {
   const convRequestIdRef = useRef(0);
 
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
       if (convCloseTimerRef.current) clearTimeout(convCloseTimerRef.current);
       if (convEnterRafRef.current !== null) {
         cancelAnimationFrame(convEnterRafRef.current);
         convEnterRafRef.current = null;
       }
-    },
-    [],
-  );
+    };
+  }, []);
 
   const selTargetId = String(sel ? convTargetId(sel) : '').trim();
+  const selTargetIdRef = useRef('');
+  selTargetIdRef.current = selTargetId;
   const member = useMemo(() => {
     if (!selTargetId) return null;
     return (
@@ -1003,38 +1079,227 @@ export default function PrivateMessagesScreen() {
       ) || null
     );
   }, [members, selTargetId]);
+  const hasFlipMessages = useMemo(
+    () =>
+      msgs.some(
+        (m) =>
+          isPrivateFlipQuestionMessage(m) ||
+          Boolean(extractPrivateFlipCard(m, privateMessageMedia(m), false)),
+      ),
+    [msgs],
+  );
 
   const loadConvsRef = useRef<(initial?: boolean) => Promise<void>>(() => Promise.resolve());
   useEffect(() => {
-    const task = InteractionManager.runAfterInteractions(() => {
-      void loadConvsRef.current();
-    });
-    return () => task.cancel();
+    void loadConvsRef.current();
   }, []);
+
+  useEffect(() => {
+    const trimmed = String(token || '').trim();
+    setFlipSyncEntries(peekFlipSyncEntries(trimmed));
+    if (!trimmed) return;
+    let alive = true;
+    const offSync = subscribeFlipSync(trimmed, (entries) => {
+      if (alive && String(tokenRef.current || '').trim() === trimmed) {
+        setFlipSyncEntries(entries);
+      }
+    });
+    void readFlipSyncEntries(trimmed).then((entries) => {
+      if (alive && String(tokenRef.current || '').trim() === trimmed) {
+        setFlipSyncEntries(entries);
+      }
+    });
+    return () => {
+      alive = false;
+      offSync();
+    };
+  }, [token]);
 
   useEffect(() => {
     if (prevTokenRef.current === token) return;
     prevTokenRef.current = token;
     requestIdRef.current += 1;
     convRequestIdRef.current += 1;
+    flipProbeSeqRef.current += 1;
+    actionMsgProbeSeqRef.current += 1;
+    fetchedFlipTargetKeyRef.current = '';
+    flipNextBeginRef.current = 0;
+    flipFetchBusyRef.current = false;
     convCloseSeqRef.current += 1;
     convClosingRef.current = false;
     convsLoadedOnceRef.current = false;
     convCursorRef.current = 0;
     convLoadingRef.current = false;
+    msgCursorRef.current = 0;
+    msgLoadMoreRef.current = false;
     setLoading(false);
     setConvLoading(false);
     setConvError('');
     setHasMoreConvs(false);
+    setHasMoreMsgs(false);
+    setLoadingEarlierMsgs(false);
     setSel(null);
     setMsgs([]);
     setConvs([]);
+    setMemberFlips([]);
+    flipCoverageRef.current = EMPTY_FLIP_COVERAGE;
+    setFlipCoverage(EMPTY_FLIP_COVERAGE);
+    setActionMsg(null);
+    setActionSheetFlipLoading(false);
     setPrices([]);
     setMoney('');
     if (token) {
       void loadConvsRef.current(true);
     }
   }, [token]);
+
+  const loadMemberFlips = useCallback(
+    async (
+      targetMemberId: string,
+      opts?: { force?: boolean; minCoverTimeMs?: number; maxPages?: number },
+    ) => {
+      const cleanMemberId = String(targetMemberId || '').trim();
+      const startToken = String(tokenRef.current || '').trim();
+      if (!cleanMemberId || !startToken) return;
+      const cacheKey = `${startToken}:${cleanMemberId}`;
+      const isInitial = Boolean(opts?.force) || fetchedFlipTargetKeyRef.current !== cacheKey;
+      const requestedCoverMs = Number(opts?.minCoverTimeMs) || 0;
+      const curCov = flipCoverageRef.current;
+
+      if (!isInitial) {
+        if (flipFetchBusyRef.current || curCov.exhausted) return;
+        const alreadyCovered =
+          curCov.loaded &&
+          requestedCoverMs > 0 &&
+          curCov.oldestTimeMs > 0 &&
+          curCov.oldestTimeMs < requestedCoverMs - PM_FLIP_MATCH_WINDOW_MS;
+        if (alreadyCovered) return;
+      }
+
+      if (isInitial) {
+        fetchedFlipTargetKeyRef.current = cacheKey;
+        flipNextBeginRef.current = 0;
+        flipCoverageRef.current = EMPTY_FLIP_COVERAGE;
+        setFlipCoverage(EMPTY_FLIP_COVERAGE);
+      }
+      const seq = ++flipProbeSeqRef.current;
+      flipFetchBusyRef.current = true;
+
+      try {
+        if (isInitial) {
+          try {
+            const cached = await readFlipCache(startToken);
+            if (
+              !mountedRef.current ||
+              flipProbeSeqRef.current !== seq ||
+              selTargetIdRef.current !== cleanMemberId ||
+              String(tokenRef.current || '').trim() !== startToken
+            ) {
+              return;
+            }
+            if (cached?.items?.length) {
+              const matchingCached = cached.items.filter((item) => {
+                const fMember = extractFlipMemberId(item);
+                return !fMember || fMember === cleanMemberId;
+              });
+              if (matchingCached.length > 0) {
+                setMemberFlips((prev) => appendFlipPage(prev, matchingCached));
+              }
+            }
+          } catch {}
+        }
+
+        let merged = opts?.force ? [] : memberFlipsRef.current;
+        let beginLimit = opts?.force ? 0 : flipNextBeginRef.current;
+        let oldestTimeMs = opts?.force ? 0 : flipCoverageRef.current.oldestTimeMs;
+        const maxPages = Math.max(1, opts?.maxPages ?? 5);
+
+        for (let page = 0; page < maxPages; page += 1) {
+          const res = await pocketApi.getFlipList(beginLimit, 100, cleanMemberId, 0);
+          if (
+            !mountedRef.current ||
+            flipProbeSeqRef.current !== seq ||
+            selTargetIdRef.current !== cleanMemberId ||
+            String(tokenRef.current || '').trim() !== startToken
+          ) {
+            return;
+          }
+          const list = normalizeFlipList(res);
+          const prevLen = merged.length;
+          merged = list.length > 0 ? appendFlipPage(merged, list) : merged;
+          const repeatedPage = beginLimit > 0 && list.length > 0 && merged.length === prevLen;
+          const exhausted = repeatedPage || isServerFlipPageExhausted(list.length, 100);
+          oldestTimeMs = minPositiveFlipTimeMs(oldestTimeMs, list);
+          if (!repeatedPage) {
+            beginLimit += list.length;
+          }
+          flipNextBeginRef.current = beginLimit;
+          const nextCoverage: PmFlipCoverage = {
+            loaded: true,
+            exhausted,
+            oldestTimeMs,
+          };
+          flipCoverageRef.current = nextCoverage;
+          setMemberFlips(merged);
+          setFlipCoverage(nextCoverage);
+
+          if (exhausted) break;
+
+          let targetOldestMsgMs = requestedCoverMs;
+          if (!targetOldestMsgMs) {
+            for (const m of msgsRef.current) {
+              const meta = extractPmFlipQuestionMeta(m);
+              if (
+                meta &&
+                meta.timeMs > 0 &&
+                (!targetOldestMsgMs || meta.timeMs < targetOldestMsgMs)
+              ) {
+                targetOldestMsgMs = meta.timeMs;
+              }
+            }
+          }
+          if (
+            targetOldestMsgMs > 0 &&
+            oldestTimeMs > 0 &&
+            oldestTimeMs < targetOldestMsgMs - PM_FLIP_MATCH_WINDOW_MS
+          ) {
+            break;
+          }
+        }
+      } catch {
+      } finally {
+        if (flipProbeSeqRef.current === seq) {
+          flipFetchBusyRef.current = false;
+        }
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!selTargetId) {
+      fetchedFlipTargetKeyRef.current = '';
+      flipNextBeginRef.current = 0;
+      flipFetchBusyRef.current = false;
+      setMemberFlips([]);
+      setFlipCoverage(EMPTY_FLIP_COVERAGE);
+      setActionSheetFlipLoading(false);
+      return;
+    }
+    let minQuestionMs = 0;
+    for (const m of msgs) {
+      const meta = extractPmFlipQuestionMeta(m);
+      if (meta && meta.timeMs > 0 && (!minQuestionMs || meta.timeMs < minQuestionMs)) {
+        minQuestionMs = meta.timeMs;
+      }
+    }
+    if (member || hasFlipMessages) {
+      void loadMemberFlips(selTargetId, {
+        minCoverTimeMs: minQuestionMs,
+        maxPages: minQuestionMs > 0 ? 6 : 3,
+      });
+    }
+  }, [hasFlipMessages, loadMemberFlips, member, msgs, selTargetId, token]);
 
   useEffect(() => {
     if (!member) {
@@ -1149,24 +1414,41 @@ export default function PrivateMessagesScreen() {
   };
   loadConvsRef.current = loadConvs;
 
-  const finalizeCloseConv = useCallback((tokenId: number) => {
-    if (tokenId !== convCloseSeqRef.current) return;
-    if (convCloseTimerRef.current) {
-      clearTimeout(convCloseTimerRef.current);
-      convCloseTimerRef.current = null;
-    }
-    convClosingRef.current = false;
-    convEnterPendingRef.current = false;
-    setLoading(false);
-    setSel(null);
-    setMsgs([]);
-    setZoomPreview(null);
-    setVideoModal(null);
-    setActionMsg(null);
-    InteractionManager.runAfterInteractions(() => {
-      void loadConvsRef.current();
-    });
-  }, []);
+  const finalizeCloseConv = useCallback(
+    (tokenId: number) => {
+      if (tokenId !== convCloseSeqRef.current) return;
+      if (convCloseTimerRef.current) {
+        clearTimeout(convCloseTimerRef.current);
+        convCloseTimerRef.current = null;
+      }
+      convClosingRef.current = false;
+      convEnterPendingRef.current = false;
+      convEnter.value = 0;
+      msgCursorRef.current = 0;
+      msgLoadMoreRef.current = false;
+      setHasMoreMsgs(false);
+      setLoadingEarlierMsgs(false);
+      setLoading(false);
+      setSel(null);
+      setMsgs([]);
+      setMemberFlips([]);
+      flipCoverageRef.current = EMPTY_FLIP_COVERAGE;
+      setFlipCoverage(EMPTY_FLIP_COVERAGE);
+      fetchedFlipTargetKeyRef.current = '';
+      flipNextBeginRef.current = 0;
+      flipFetchBusyRef.current = false;
+      flipProbeSeqRef.current += 1;
+      actionMsgProbeSeqRef.current += 1;
+      setZoomPreview(null);
+      setVideoModal(null);
+      setActionMsg(null);
+      setActionSheetFlipLoading(false);
+      InteractionManager.runAfterInteractions(() => {
+        void loadConvsRef.current();
+      });
+    },
+    [convEnter],
+  );
 
   const openConv = async (c: PrivateConversationWire, opts?: { silent?: boolean }) => {
     const silent = opts?.silent === true;
@@ -1187,12 +1469,23 @@ export default function PrivateMessagesScreen() {
         convEnter.value = 0;
         convEnterPendingRef.current = true;
       }
+      msgCursorRef.current = 0;
+      msgLoadMoreRef.current = false;
+      setHasMoreMsgs(false);
+      setLoadingEarlierMsgs(false);
       setSel(c);
       setMsgs([]);
+      setMemberFlips([]);
+      setFlipCoverage(EMPTY_FLIP_COVERAGE);
+      fetchedFlipTargetKeyRef.current = '';
+      flipNextBeginRef.current = 0;
+      flipFetchBusyRef.current = false;
+      actionMsgProbeSeqRef.current += 1;
       setFlipType(0);
       setZoomPreview(null);
       setVideoModal(null);
       setActionMsg(null);
+      setActionSheetFlipLoading(false);
       setLoading(true);
       if (scrollTimerRef.current) {
         clearTimeout(scrollTimerRef.current);
@@ -1216,7 +1509,8 @@ export default function PrivateMessagesScreen() {
         if (id && requestId === convRequestIdRef.current) setUid(String(id));
         if (av && requestId === convRequestIdRef.current) setMyAvatarFallback(av);
       }
-      const res = await pocketApi.getPrivateMessageDetail(convTargetId(c));
+      const targetId = convTargetId(c);
+      const res = await pocketApi.getPrivateMessageDetail(targetId, 0);
       if (requestId !== convRequestIdRef.current) return;
       const list = unwrapList(res, [
         'content.messageList',
@@ -1225,19 +1519,47 @@ export default function PrivateMessagesScreen() {
         'messageList',
         'list',
       ]);
-      const targetId = convTargetId(c);
+      const nextCursor = Number(
+        res?.content?.lastTime ?? res?.content?.nextTime ?? res?.data?.lastTime ?? 0,
+      );
       setConvs((prev) =>
         prev.map((item) => (convTargetId(item) === targetId ? { ...item, noreadNum: 0 } : item)),
       );
       const visibleList = list.filter((item) => Boolean(item) && !isDeletedMessage(item));
-      const sorted = oldestFirst(visibleList, msgTimeNumber);
+      let latestVisible: PrivateMessageWire | null = null;
+      for (const item of visibleList) {
+        if (!latestVisible || msgTimeNumber(item) >= msgTimeNumber(latestVisible)) {
+          latestVisible = item;
+        }
+      }
+      if (latestVisible) {
+        const latestSummary = formatPrivateMessageSummary(
+          latestVisible,
+          isMineMessage(latestVisible, targetId, effectiveUid),
+        );
+        if (latestSummary) {
+          saveRichPreview(targetId, msgTimeNumber(latestVisible), latestSummary);
+        }
+      }
+      if (!silent) {
+        msgCursorRef.current = Number.isFinite(nextCursor) && nextCursor > 0 ? nextCursor : 0;
+        setHasMoreMsgs(list.length > 0 && msgCursorRef.current > 0);
+      }
       startTransition(() => {
-        setMsgs(sorted);
+        setMsgs((prev) => {
+          if (!silent || !prev.length) return oldestFirst(visibleList, msgTimeNumber);
+          const mergedMap = new Map<string, PrivateMessageWire>();
+          for (const item of prev) mergedMap.set(msgId(item), item);
+          for (const item of visibleList) mergedMap.set(msgId(item), item);
+          return oldestFirst(Array.from(mergedMap.values()), msgTimeNumber);
+        });
       });
-      scrollTimerRef.current = setTimeout(
-        () => flatRef.current?.scrollToEnd?.({ animated: false }),
-        150,
-      );
+      if (!silent) {
+        scrollTimerRef.current = setTimeout(
+          () => flatRef.current?.scrollToOffset?.({ offset: 0, animated: false }),
+          150,
+        );
+      }
     } catch (e) {
       if (requestId !== convRequestIdRef.current) return;
       showToast(t('加载失败：{msg}', { msg: errorMessage(e) }));
@@ -1245,6 +1567,51 @@ export default function PrivateMessagesScreen() {
       if (requestId === convRequestIdRef.current) setLoading(false);
     }
   };
+
+  const loadEarlierMsgs = useCallback(async () => {
+    const activeConv = selRef.current;
+    const sentCursor = msgCursorRef.current;
+    if (!activeConv || msgLoadMoreRef.current || !hasMoreMsgs || !sentCursor) return;
+    const requestId = convRequestIdRef.current;
+    msgLoadMoreRef.current = true;
+    setLoadingEarlierMsgs(true);
+    try {
+      const targetId = convTargetId(activeConv);
+      const res = await pocketApi.getPrivateMessageDetail(targetId, sentCursor);
+      if (requestId !== convRequestIdRef.current) return;
+      const list = unwrapList(res, [
+        'content.messageList',
+        'content.messages',
+        'content.list',
+        'messageList',
+        'list',
+      ]);
+      const nextCursor = Number(
+        res?.content?.lastTime ?? res?.content?.nextTime ?? res?.data?.lastTime ?? 0,
+      );
+      const validNext = Number.isFinite(nextCursor) && nextCursor > 0 ? nextCursor : 0;
+      const visibleList = list.filter((item) => Boolean(item) && !isDeletedMessage(item));
+      setMsgs((prev) => {
+        if (!visibleList.length) return prev;
+        const mergedMap = new Map<string, PrivateMessageWire>();
+        for (const item of prev) mergedMap.set(msgId(item), item);
+        for (const item of visibleList) mergedMap.set(msgId(item), item);
+        return oldestFirst(Array.from(mergedMap.values()), msgTimeNumber);
+      });
+      const advanced = validNext > 0 && validNext !== sentCursor;
+      msgCursorRef.current = advanced ? validNext : 0;
+      setHasMoreMsgs(list.length > 0 && advanced);
+    } catch (e) {
+      if (requestId === convRequestIdRef.current) {
+        showToast(t('加载失败：{msg}', { msg: errorMessage(e) }));
+      }
+    } finally {
+      if (requestId === convRequestIdRef.current) {
+        msgLoadMoreRef.current = false;
+        setLoadingEarlierMsgs(false);
+      }
+    }
+  }, [hasMoreMsgs, showToast, t]);
 
   const closeConv = useCallback(() => {
     if (convClosingRef.current || !selRef.current) return;
@@ -1263,7 +1630,7 @@ export default function PrivateMessagesScreen() {
     convClosingRef.current = true;
     convCloseTimerRef.current = setTimeout(() => {
       finalizeCloseConv(closeToken);
-    }, Platform.OS === 'ios' ? 320 : 240);
+    }, Platform.OS === 'ios' ? 320 : 200);
     convEnter.value =
       Platform.OS === 'ios'
         ? withSpring(
@@ -1277,7 +1644,7 @@ export default function PrivateMessagesScreen() {
           )
         : withTiming(
             0,
-            { duration: 185, easing: Easing.out(Easing.cubic) },
+            { duration: 145, easing: Easing.out(Easing.cubic) },
             (finished) => {
               if (finished) {
                 runOnJS(finalizeCloseConv)(closeToken);
@@ -1286,17 +1653,15 @@ export default function PrivateMessagesScreen() {
           );
   }, [convEnter, finalizeCloseConv]);
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!navigation.isFocused()) return false;
-      if (selRef.current && !convClosingRef.current) {
+  useFocusedBackHandler(() => {
+    if (selRef.current) {
+      if (!convClosingRef.current) {
         closeConv();
-        return true;
       }
-      return false;
-    });
-    return () => sub.remove();
-  }, [navigation, closeConv]);
+      return true;
+    }
+    return false;
+  });
 
   const route = useRoute<RouteProp<RootStackParamList, 'PrivateMessagesScreen'>>();
   const initialRouteTargetRef = useRef('');
@@ -1413,9 +1778,9 @@ export default function PrivateMessagesScreen() {
     [showToast, t],
   );
 
-  const doSend = async (override?: string) => {
-    const txt = String(override ?? text).trim();
-    if (!txt || !sel) return;
+  const doSend = async (rawText: string): Promise<boolean> => {
+    const txt = String(rawText || '').trim();
+    if (!txt || !sel) return false;
     const selectedConv = sel;
     const requestId = convRequestIdRef.current;
     setLoading(true);
@@ -1426,8 +1791,9 @@ export default function PrivateMessagesScreen() {
         if (!p || cost <= 0) {
           showToast(t('该成员暂未开放私密翻牌'));
           setLoading(false);
-          return;
+          return false;
         }
+        const submitToken = String(useSettingsStore.getState().settings.p48Token || '').trim();
         await pocketApi.sendFlipQuestion({
           memberId: parseInt(String(member.id), 10) || 0,
           content: txt,
@@ -1435,32 +1801,108 @@ export default function PrivateMessagesScreen() {
           cost,
           answerType: flipType,
         });
+        if (
+          submitToken &&
+          String(useSettingsStore.getState().settings.p48Token || '').trim() === submitToken
+        ) {
+          void recordFlipRecentTarget(submitToken, member);
+        }
         showToast(t('翻牌已提交'));
-        if (!override) setText('');
+        if (requestId !== convRequestIdRef.current) return true;
+        void pocketApi
+          .getUserMoney()
+          .then((mr) => {
+            if (requestId !== convRequestIdRef.current) return;
+            const nextMoney = pickText(mr, [
+              'content.moneyTotal',
+              'content.total',
+              'content.money',
+              'content.balance',
+              'data.moneyTotal',
+              'data.money',
+              'money',
+              'balance',
+            ]);
+            if (nextMoney) setMoney(nextMoney);
+          })
+          .catch(() => {});
+        await openConv(selectedConv, { silent: true });
+        void loadMemberFlips(convTargetId(selectedConv), { force: true });
       } else {
         await pocketApi.sendPrivateMessageReply(convTargetId(selectedConv), txt);
-        if (!override) setText('');
-        if (requestId !== convRequestIdRef.current) return;
+        if (requestId !== convRequestIdRef.current) return true;
         showToast(t('已发送'));
         await openConv(selectedConv, { silent: true });
       }
-      if (requestId !== convRequestIdRef.current) return;
-      if (!override) setText('');
+      return true;
     } catch (e) {
       if (requestId === convRequestIdRef.current)
         showToast(t('发送失败：{msg}', { msg: errorMessage(e) }));
+      return false;
     } finally {
       if (requestId === convRequestIdRef.current) setLoading(false);
     }
   };
+  const doSendRef = useRef(doSend);
+  doSendRef.current = doSend;
+  const handleSendText = useCallback((rawText: string) => doSendRef.current(rawText), []);
+  const handleChatSend = useCallback((sentMsgs: any[]) => {
+    const outgoing = String(sentMsgs?.[0]?.text ?? '').trim();
+    if (outgoing) void doSendRef.current(outgoing);
+  }, []);
+  const pickAndSendImageRef = useRef(pickAndSendImage);
+  pickAndSendImageRef.current = pickAndSendImage;
+  const handlePickImage = useCallback(() => {
+    void pickAndSendImageRef.current();
+  }, []);
+  const handleRecharge = useCallback(() => {
+    navigation.navigate('RechargeScreen');
+  }, [navigation]);
+
+  const memberFlipIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [selTargetId, member?.id, member?.userId, member?.memberId]
+            .map((x) => String(x ?? '').trim())
+            .filter(Boolean),
+        ),
+      ),
+    [member, selTargetId],
+  );
+  const memberFlipIdsRef = useRef<string[]>(memberFlipIds);
+  memberFlipIdsRef.current = memberFlipIds;
 
   const dmIms = useMemo(
     () =>
       sel
-        ? buildPrivateIms(msgs, convTargetId(sel), uid, convName(sel), peerAvatarUrl(sel, member))
+        ? buildPrivateIms(
+            msgs,
+            convTargetId(sel),
+            effectiveUid,
+            convName(sel),
+            peerAvatarUrl(sel, member),
+            memberFlips,
+            flipSyncEntries,
+            memberFlipIds,
+            flipCoverage,
+          )
         : [],
-    [msgs, sel, uid, member],
+    [msgs, sel, effectiveUid, member, memberFlips, flipSyncEntries, memberFlipIds, flipCoverage],
   );
+
+  const isMemberThread = useMemo(
+    () =>
+      Boolean(member) ||
+      dmIms.some((m) => Boolean(m.flipCard) || isPrivateFlipQuestionMessage(m.original)),
+    [dmIms, member],
+  );
+
+  const activeActionMsg = useMemo(() => {
+    if (!actionMsg) return null;
+    return dmIms.find((m) => m._id === actionMsg._id) || actionMsg;
+  }, [actionMsg, dmIms]);
+  const actionFlipMatch = activeActionMsg?.flipMatch || null;
 
   const dmTargetId = sel ? convTargetId(sel) : '';
   const dmPeerName = sel ? convName(sel) : '';
@@ -1501,10 +1943,231 @@ export default function PrivateMessagesScreen() {
     [dmImageGallery],
   );
 
-  const openActionSheet = useCallback((msg: PrivateChatIM) => {
-    Keyboard.dismiss();
-    setActionMsg(msg);
+  const closeActionSheet = useCallback(() => {
+    actionMsgProbeSeqRef.current += 1;
+    setActionSheetFlipLoading(false);
+    setActionMsg(null);
   }, []);
+
+  const probeMemberFlipsForMessage = useCallback(
+    async (targetId: string, targetMsg: PrivateChatIM) => {
+      const startToken = String(tokenRef.current || '').trim();
+      if (!targetId || !startToken) return;
+      const probeSeq = ++actionMsgProbeSeqRef.current;
+      const targetMeta = extractPmFlipQuestionMeta(targetMsg.original);
+      setActionSheetFlipLoading(true);
+      try {
+        let merged = memberFlipsRef.current;
+        let beginLimit = flipCoverageRef.current.loaded ? flipNextBeginRef.current : 0;
+        let oldestTimeMs = flipCoverageRef.current.loaded
+          ? flipCoverageRef.current.oldestTimeMs
+          : 0;
+        let exhausted = flipCoverageRef.current.loaded ? flipCoverageRef.current.exhausted : false;
+
+        for (let page = 0; page < 20 && !exhausted; page += 1) {
+          const res = await pocketApi.getFlipList(beginLimit, 100, targetId, 0);
+          if (
+            !mountedRef.current ||
+            actionMsgProbeSeqRef.current !== probeSeq ||
+            selTargetIdRef.current !== targetId ||
+            String(tokenRef.current || '').trim() !== startToken
+          ) {
+            return;
+          }
+          const list = normalizeFlipList(res);
+          const prevLen = merged.length;
+          merged = list.length > 0 ? appendFlipPage(merged, list) : merged;
+          const repeatedPage = beginLimit > 0 && list.length > 0 && merged.length === prevLen;
+          exhausted = repeatedPage || isServerFlipPageExhausted(list.length, 100);
+          oldestTimeMs = minPositiveFlipTimeMs(oldestTimeMs, list);
+          if (!repeatedPage) {
+            beginLimit += list.length;
+          }
+          flipNextBeginRef.current = beginLimit;
+          const nextCoverage: PmFlipCoverage = {
+            loaded: true,
+            exhausted,
+            oldestTimeMs,
+          };
+          flipCoverageRef.current = nextCoverage;
+          setMemberFlips(merged);
+          setFlipCoverage(nextCoverage);
+
+          const resolved = resolvePmFlipStates({
+            messages: [
+              { msgKey: targetMsg._id, item: targetMsg.original, isMine: targetMsg.isMine },
+            ],
+            memberId: targetId,
+            memberIds: memberFlipIdsRef.current,
+            flipItems: merged,
+            syncEntries: flipSyncEntriesRef.current,
+            flipCoverage: nextCoverage,
+          }).get(targetMsg._id);
+          if (resolved?.actionMode || resolved?.statusKind || exhausted) break;
+          if (
+            targetMeta &&
+            targetMeta.timeMs > 0 &&
+            oldestTimeMs > 0 &&
+            oldestTimeMs < targetMeta.timeMs - PM_FLIP_MATCH_WINDOW_MS
+          ) {
+            break;
+          }
+        }
+      } catch {
+      } finally {
+        if (mountedRef.current && actionMsgProbeSeqRef.current === probeSeq) {
+          setActionSheetFlipLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const openActionSheet = useCallback(
+    (msg: PrivateChatIM) => {
+      Keyboard.dismiss();
+      actionMsgProbeSeqRef.current += 1;
+      setActionSheetFlipLoading(false);
+      setActionMsg(msg);
+      const match = msg.flipMatch;
+      if (
+        msg.isMine &&
+        isPrivateFlipQuestionMessage(msg.original) &&
+        !match?.hiddenDeleted &&
+        !match?.actionMode &&
+        !match?.statusKind
+      ) {
+        void probeMemberFlipsForMessage(selTargetIdRef.current, msg);
+      }
+    },
+    [probeMemberFlipsForMessage],
+  );
+
+  const confirmWithdrawPmFlip = useCallback(
+    (chatMsg: PrivateChatIM, match: ResolvedPmFlipMatch) => {
+      if (operatingPmFlipRef.current) return;
+      const qid = String(match.questionId || '').trim();
+      if (!qid) {
+        showToast(t('该翻牌缺少服务器标识，暂不支持操作'));
+        return;
+      }
+      const targetMember = String(match.memberId || selTargetIdRef.current || '').trim();
+      const serverMsgId = realServerMsgId(chatMsg.original) || '';
+      showDialog(t('撤回翻牌'), t('确定要撤回这条提问吗？撤回后鸡腿将退回到您的账户。'), [
+        { text: t('取消'), style: 'cancel' },
+        {
+          text: t('撤回'),
+          style: 'destructive',
+          onPress: async () => {
+            if (operatingPmFlipRef.current) return;
+            const runToken = String(tokenRef.current || '').trim();
+            if (!runToken) {
+              showToast(t('请先登录账号'));
+              return;
+            }
+            operatingPmFlipRef.current = true;
+            try {
+              await pocketApi.operateFlipQuestion(qid, 1, targetMember);
+              await recordSyncedFlipOperation({
+                token: runToken,
+                state: 'withdrawn',
+                questionId: qid,
+                memberId: targetMember,
+                questionText: match.questionText,
+                qtimeMs: match.qtimeMs,
+                ...(serverMsgId ? { msgId: serverMsgId } : {}),
+              });
+              void pocketApi
+                .getUserMoney()
+                .then((mr) => {
+                  if (!mountedRef.current || String(tokenRef.current || '').trim() !== runToken) {
+                    return;
+                  }
+                  const nextMoney = pickText(mr, [
+                    'content.moneyTotal',
+                    'content.total',
+                    'content.money',
+                    'content.balance',
+                    'data.moneyTotal',
+                    'data.money',
+                    'money',
+                    'balance',
+                  ]);
+                  if (nextMoney) setMoney(nextMoney);
+                })
+                .catch(() => {});
+              showToast(t('撤回成功，鸡腿将退回您的账户'));
+            } catch (error) {
+              if (mountedRef.current && String(tokenRef.current || '').trim() === runToken) {
+                showToast(t('撤回失败：{msg}', { msg: errorMessage(error) }));
+              }
+            } finally {
+              operatingPmFlipRef.current = false;
+            }
+          },
+        },
+      ]);
+    },
+    [showToast, t],
+  );
+
+  const confirmDeletePmFlip = useCallback(
+    (chatMsg: PrivateChatIM, match: ResolvedPmFlipMatch) => {
+      if (operatingPmFlipRef.current) return;
+      const serverMsgId = realServerMsgId(chatMsg.original);
+      const localKey = msgId(chatMsg.original);
+      const qid = String(match.questionId || '').trim();
+      const targetMember = String(match.memberId || selTargetIdRef.current || '').trim();
+      showDialog(
+        t('删除消息'),
+        t('确定要删除这条翻牌记录吗？删除后翻牌页与私信将同步移除，不可恢复。'),
+        [
+          { text: t('取消'), style: 'cancel' },
+          {
+            text: t('删除'),
+            style: 'destructive',
+            onPress: async () => {
+              if (operatingPmFlipRef.current) return;
+              const runToken = String(tokenRef.current || '').trim();
+              if (!runToken) {
+                showToast(t('请先登录账号'));
+                return;
+              }
+              operatingPmFlipRef.current = true;
+              try {
+                if (match.hasServerFlipRecord && qid) {
+                  await pocketApi.operateFlipQuestion(qid, 2, targetMember);
+                }
+                if (serverMsgId && !serverMsgId.startsWith('local-')) {
+                  await pocketApi.deletePrivateMessage(serverMsgId);
+                }
+                if (mountedRef.current && String(tokenRef.current || '').trim() === runToken) {
+                  setMsgs((prev) => prev.filter((m) => msgId(m) !== localKey));
+                }
+                await recordSyncedFlipOperation({
+                  token: runToken,
+                  state: 'deleted',
+                  questionId: qid,
+                  memberId: targetMember,
+                  questionText: match.questionText,
+                  qtimeMs: match.qtimeMs,
+                  ...(serverMsgId ? { msgId: serverMsgId } : {}),
+                });
+                showToast(t('已删除'));
+              } catch (error) {
+                if (mountedRef.current && String(tokenRef.current || '').trim() === runToken) {
+                  showToast(t('删除失败：{msg}', { msg: errorMessage(error) }));
+                }
+              } finally {
+                operatingPmFlipRef.current = false;
+              }
+            },
+          },
+        ],
+      );
+    },
+    [showToast, t],
+  );
 
   const copyActionMsgText = useCallback(
     (msg: PrivateChatIM) => {
@@ -1557,53 +2220,109 @@ export default function PrivateMessagesScreen() {
         : '';
       const hasText = !flip && !isMediaPlaceholderText(msg.text);
 
+      const videoTitle = flip ? t('视频回复') : t('视频消息');
       const videoCardNode =
         media && media.type === 'video' ? (
-          <ScalePressable
-            pressedScale={0.97}
-            onPress={() => setVideoModal({ url: media.url, kind: 'vod' })}
-            onLongPress={() => openActionSheet(msg)}
-            style={[
-              styles.videoReplyCard,
-              {
-                backgroundColor: mine ? 'rgba(255,255,255,0.18)' : palette.fill2,
-                borderColor: mine ? 'rgba(255,255,255,0.28)' : palette.innerStroke,
-              },
-            ]}
-          >
-            <View
-              style={[styles.videoPlayBadge, { backgroundColor: mine ? '#FFFFFF' : palette.tint }]}
+          media.cover ? (
+            <ScalePressable
+              pressedScale={0.97}
+              onPress={() =>
+                setVideoModal({
+                  url: media.url,
+                  kind: 'vod',
+                  cover: media.cover,
+                  title: videoTitle,
+                })
+              }
+              onLongPress={() => openActionSheet(msg)}
+              style={[
+                styles.videoCoverCard,
+                {
+                  backgroundColor: palette.fill2,
+                  borderColor: mine ? 'rgba(255,255,255,0.28)' : palette.innerStroke,
+                },
+              ]}
             >
-              <MaterialCommunityIcons
-                name="play"
-                size={16}
-                color={mine ? palette.tint : palette.onTint}
+              <NetworkImage
+                source={{ uri: media.cover }}
+                style={styles.videoCoverImg}
+                resizeMode="cover"
+                thumbnail={500}
+                fallbackIcon="video-outline"
               />
-            </View>
-            <View style={styles.videoCardMeta}>
-              <Text
-                style={[styles.videoCardTitle, { color: mine ? palette.onTint : palette.label }]}
-                numberOfLines={1}
+              <View style={styles.videoCoverShade} pointerEvents="none" />
+              <View style={styles.videoCoverPlay} pointerEvents="none">
+                <MaterialCommunityIcons name="play" size={22} color="#FFFFFF" />
+              </View>
+              <View style={styles.videoCoverFooter} pointerEvents="none">
+                <View style={styles.videoCoverTag}>
+                  <MaterialCommunityIcons name="video-outline" size={11} color="#FFFFFF" />
+                  <Text style={styles.videoCoverTagText}>{videoTitle}</Text>
+                </View>
+                {media.duration ? (
+                  <View style={styles.videoCoverTag}>
+                    <Text style={styles.videoCoverDur}>{formatDur(media.duration)}</Text>
+                  </View>
+                ) : null}
+              </View>
+            </ScalePressable>
+          ) : (
+            <ScalePressable
+              pressedScale={0.97}
+              onPress={() =>
+                setVideoModal({
+                  url: media.url,
+                  kind: 'vod',
+                  cover: media.cover,
+                  title: videoTitle,
+                })
+              }
+              onLongPress={() => openActionSheet(msg)}
+              style={[
+                styles.videoReplyCard,
+                {
+                  backgroundColor: mine ? 'rgba(255,255,255,0.18)' : palette.fill2,
+                  borderColor: mine ? 'rgba(255,255,255,0.28)' : palette.innerStroke,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.videoPlayBadge,
+                  { backgroundColor: mine ? '#FFFFFF' : palette.tint },
+                ]}
               >
-                {t('视频消息')}
-              </Text>
-              {media.duration ? (
+                <MaterialCommunityIcons
+                  name="play"
+                  size={16}
+                  color={mine ? palette.tint : palette.onTint}
+                />
+              </View>
+              <View style={styles.videoCardMeta}>
                 <Text
-                  style={[
-                    styles.videoCardSub,
-                    { color: mine ? 'rgba(255,255,255,0.82)' : palette.labelSecondary },
-                  ]}
+                  style={[styles.videoCardTitle, { color: mine ? palette.onTint : palette.label }]}
+                  numberOfLines={1}
                 >
-                  {formatDur(media.duration)}
+                  {videoTitle}
                 </Text>
-              ) : null}
-            </View>
-            <MaterialCommunityIcons
-              name="chevron-right"
-              size={18}
-              color={mine ? 'rgba(255,255,255,0.82)' : palette.labelTertiary}
-            />
-          </ScalePressable>
+                {media.duration ? (
+                  <Text
+                    style={[
+                      styles.videoCardSub,
+                      { color: mine ? 'rgba(255,255,255,0.82)' : palette.labelSecondary },
+                    ]}
+                  >
+                    {formatDur(media.duration)}
+                  </Text>
+                ) : null}
+              </View>
+              <MaterialCommunityIcons
+                name="chevron-right"
+                size={18}
+                color={mine ? 'rgba(255,255,255,0.82)' : palette.labelTertiary}
+              />
+            </ScalePressable>
+          )
         ) : null;
 
       let bubbleContent: React.ReactNode;
@@ -1616,6 +2335,7 @@ export default function PrivateMessagesScreen() {
               : flip.answerText
                 ? t('私密翻牌 · 文字回复')
                 : t('私密翻牌');
+        const hasFlipMedia = Boolean(media);
         bubbleContent = (
           <GlassSurface
             role="chip"
@@ -1669,28 +2389,26 @@ export default function PrivateMessagesScreen() {
               <View
                 style={[
                   styles.flipQuoteBox,
+                  !flip.answerText && !hasFlipMedia && styles.flipQuoteOnlyBox,
                   {
                     backgroundColor: mine ? 'rgba(255,255,255,0.16)' : palette.fill2,
                     borderLeftColor: mine ? '#FFFFFF' : palette.tint,
                   },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.flipQuoteText,
-                    { color: mine ? 'rgba(255,255,255,0.92)' : palette.labelSecondary },
-                  ]}
-                >
-                  {flip.question}
-                </Text>
+                {renderRichEmojiText(flip.question, [
+                  styles.flipQuoteText,
+                  { color: mine ? 'rgba(255,255,255,0.92)' : palette.labelSecondary },
+                ])}
               </View>
             ) : null}
 
-            {flip.answerText ? (
-              <Text style={[styles.ellipseText, { color: mine ? palette.onTint : palette.label }]}>
-                {flip.answerText}
-              </Text>
-            ) : null}
+            {flip.answerText
+              ? renderRichEmojiText(flip.answerText, [
+                  styles.ellipseText,
+                  { color: mine ? palette.onTint : palette.label },
+                ])
+              : null}
 
             {media?.type === 'audio' ? (
               <VoiceMessageBar
@@ -1698,8 +2416,11 @@ export default function PrivateMessagesScreen() {
                 duration={media.duration}
                 onTint={mine}
                 fullWidth
+                asrScene="pm"
                 onLongPress={() => openActionSheet(msg)}
-                onFallbackPlay={() => setVideoModal({ url: media.url, kind: 'audio' })}
+                onFallbackPlay={() =>
+                  setVideoModal({ url: media.url, kind: 'audio', title: t('语音回复') })
+                }
                 style={flip.answerText ? styles.mediaTopGap : undefined}
               />
             ) : media?.type === 'image' ? (
@@ -1721,9 +2442,9 @@ export default function PrivateMessagesScreen() {
                   fallbackIcon="image-off-outline"
                 />
               </ScalePressable>
-            ) : (
-              videoCardNode
-            )}
+            ) : videoCardNode ? (
+              <View style={flip.answerText ? styles.mediaTopGap : undefined}>{videoCardNode}</View>
+            ) : null}
           </GlassSurface>
         );
       } else if (!hasText && media?.type === 'image') {
@@ -1751,17 +2472,24 @@ export default function PrivateMessagesScreen() {
             />
           </ScalePressable>
         );
+      } else if (!hasText && media?.type === 'video' && media.cover && videoCardNode) {
+        bubbleContent = videoCardNode;
       } else if (!hasText && media?.type === 'audio') {
         bubbleContent = (
           <VoiceMessageBar
             url={media.url}
             duration={media.duration}
             solid={mine}
+            asrScene="pm"
             onLongPress={() => openActionSheet(msg)}
-            onFallbackPlay={() => setVideoModal({ url: media.url, kind: 'audio' })}
+            onFallbackPlay={() =>
+              setVideoModal({ url: media.url, kind: 'audio', title: t('语音消息') })
+            }
           />
         );
       } else {
+        const pmFlipKind =
+          mine && isPrivateFlipQuestionMessage(item) ? msg.flipMatch?.statusKind || null : null;
         bubbleContent = (
           <GlassSurface
             role="chip"
@@ -1772,10 +2500,56 @@ export default function PrivateMessagesScreen() {
             onLongPress={() => openActionSheet(msg)}
             style={styles.ellipseBubble}
           >
+            {pmFlipKind ? (
+              <View style={styles.pmFlipStatusRow}>
+                <View
+                  style={[
+                    styles.flipTypeBadge,
+                    {
+                      backgroundColor:
+                        pmFlipKind === 'withdrawn' || pmFlipKind === 'refunded'
+                          ? 'rgba(255,255,255,0.18)'
+                          : 'rgba(255,255,255,0.22)',
+                    },
+                  ]}
+                >
+                  <MaterialCommunityIcons
+                    name={
+                      pmFlipKind === 'withdrawn'
+                        ? 'undo-variant'
+                        : pmFlipKind === 'refunded'
+                          ? 'cash-refund'
+                          : pmFlipKind === 'answered'
+                            ? 'check-circle-outline'
+                            : 'card-text-outline'
+                    }
+                    size={12}
+                    color={mine ? palette.onTint : palette.tint}
+                  />
+                  <Text
+                    style={[
+                      styles.flipTypeBadgeText,
+                      { color: mine ? palette.onTint : palette.tint },
+                    ]}
+                  >
+                    {pmFlipKind === 'withdrawn'
+                      ? t('私密翻牌 · 已撤回')
+                      : pmFlipKind === 'refunded'
+                        ? t('私密翻牌 · 已退款')
+                        : pmFlipKind === 'processing'
+                          ? t('私密翻牌 · 翻牌中')
+                          : pmFlipKind === 'answered'
+                            ? t('私密翻牌 · 已回复')
+                            : t('私密翻牌 · 待回复')}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
             {hasText ? (
-              <Text style={[styles.ellipseText, { color: mine ? palette.onTint : palette.label }]}>
-                {msg.text}
-              </Text>
+              renderRichEmojiText(msg.text, [
+                styles.ellipseText,
+                { color: mine ? palette.onTint : palette.label },
+              ])
             ) : !media ? (
               <Text style={[styles.ellipseText, { color: mine ? palette.onTint : palette.label }]}>
                 {t('[空消息]')}
@@ -1806,6 +2580,7 @@ export default function PrivateMessagesScreen() {
                 url={media.url}
                 duration={media.duration}
                 onTint={mine}
+                asrScene="pm"
                 onLongPress={() => openActionSheet(msg)}
                 onFallbackPlay={() => setVideoModal({ url: media.url, kind: 'audio' })}
                 style={hasText ? styles.mediaTopGap : undefined}
@@ -1906,10 +2681,47 @@ export default function PrivateMessagesScreen() {
     [dmPeerAvatar, myAvatarUri, openPeerProfile, openActionSheet, openImagePreview, palette, t],
   );
 
+  const dmLoadEarlierWrapperStyle = useMemo(
+    () => ({
+      backgroundColor: palette.fill2,
+      borderColor: palette.hairline,
+      borderWidth: StyleSheet.hairlineWidth,
+    }),
+    [palette],
+  );
+  const dmLoadEarlierTextStyle = useMemo(
+    () => ({
+      color: palette.labelSecondary,
+      fontFamily: fontFamily.system,
+      fontWeight: '600' as const,
+    }),
+    [palette],
+  );
+  const dmLoadEarlierProps = useMemo(
+    () => ({
+      isAvailable: hasMoreMsgs,
+      isLoading: loadingEarlierMsgs,
+      onPress: () => {
+        void loadEarlierMsgs();
+      },
+      label: t('上滑加载更多'),
+      activityIndicatorColor: palette.tint,
+      wrapperStyle: dmLoadEarlierWrapperStyle,
+      textStyle: dmLoadEarlierTextStyle,
+      isInfiniteScrollEnabled: true,
+    }),
+    [
+      hasMoreMsgs,
+      loadingEarlierMsgs,
+      loadEarlierMsgs,
+      t,
+      palette.tint,
+      dmLoadEarlierWrapperStyle,
+      dmLoadEarlierTextStyle,
+    ],
+  );
   const activePriceRow = member ? prices.find((x) => x.answerType === flipType) : undefined;
   const activeFlipCost = activePriceRow ? Number(activePriceRow.privateCost) || 0 : 0;
-  const memberSendDisabled = loading || !text.trim() || !activePriceRow || activeFlipCost <= 0;
-  const dmSendDisabled = loading || !text.trim();
   // Match StackScreenBackdrop's exact solidBase so the right vertical bar strip merges seamlessly
   // with the chat canvas (zero vertical color seam).
   const sheetBg = resolvedTheme === 'dark' ? '#0F1016' : '#F4F1FA';
@@ -1927,8 +2739,8 @@ export default function PrivateMessagesScreen() {
   const selectedConvTargetId = sel ? String(convTargetId(sel)) : '';
 
   const masterPane = (
-    <View
-      style={styles.screen}
+    <Reanimated.View
+      style={[styles.screen, isSplitPane ? null : convListStyle]}
       pointerEvents={sel && !isSplitPane ? 'none' : 'auto'}
       importantForAccessibility={sel && !isSplitPane ? 'no-hide-descendants' : 'auto'}
       accessibilityElementsHidden={!!sel && !isSplitPane}
@@ -1953,7 +2765,7 @@ export default function PrivateMessagesScreen() {
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
-          contentContainerStyle={styles.convList}
+          contentContainerStyle={[styles.convList, { paddingBottom: convListBottomPadding }]}
           renderItem={({ item }) => {
             if (item.type === 'header') {
               return (
@@ -2044,7 +2856,11 @@ export default function PrivateMessagesScreen() {
                           style={[styles.convPrev, { color: palette.labelSecondary }]}
                           numberOfLines={1}
                         >
-                          {conv.newestMessage || t('点击查看')}
+                          {formatPrivateConversationPreview(
+                            conv,
+                            richPreviews[convTarget] || null,
+                            latestTime,
+                          )}
                         </Text>
                         {unread > 0 ? (
                           <View style={[styles.badge, { backgroundColor: palette.tint }]}>
@@ -2073,7 +2889,7 @@ export default function PrivateMessagesScreen() {
             ListFooterComponent={hasMoreConvs ? <CenterSpinner text={t('加载更多会话…')} /> : null}
           />
         </View>
-      </View>
+      </Reanimated.View>
     );
 
   const bottomTabClearance =
@@ -2097,7 +2913,14 @@ export default function PrivateMessagesScreen() {
           style={[
             isSplitPane ? styles.screen : StyleSheet.absoluteFill,
             styles.screenContainer,
-            { backgroundColor: isSplitPane && Platform.OS === 'ios' ? 'transparent' : sheetBg },
+            {
+              backgroundColor:
+                Platform.OS === 'ios'
+                  ? isSplitPane
+                    ? 'transparent'
+                    : sheetBg
+                  : getPageBackground(),
+            },
             isSplitPane ? null : convEnterStyle,
           ]}
         >
@@ -2164,6 +2987,7 @@ export default function PrivateMessagesScreen() {
                 theme={DM_CHAT_THEME as any}
                 darkTheme={DM_CHAT_THEME as any}
                 locale="zh"
+                messagesContainerRef={flatRef as any}
                 renderMessage={renderPrivateMessageRow as any}
                 isScrollToBottomEnabled
                 scrollToBottomOffset={80}
@@ -2171,12 +2995,10 @@ export default function PrivateMessagesScreen() {
                 renderFooter={renderChatBottomSpacer}
                 isDayAnimationEnabled={false}
                 user={DM_CHAT_USER as any}
-                onSend={(sentMsgs) => {
-                  const outgoing = String(sentMsgs?.[0]?.text ?? '').trim();
-                  if (outgoing) void doSend(outgoing);
-                }}
+                onSend={handleChatSend}
                 renderInputToolbar={DM_NO_INPUT_TOOLBAR}
-                listProps={{ keyboardDismissMode: 'on-drag', keyboardShouldPersistTaps: 'handled' }}
+                loadEarlierMessagesProps={dmLoadEarlierProps}
+                listProps={DM_LIST_PROPS}
               />
             </View>
 
@@ -2189,231 +3011,21 @@ export default function PrivateMessagesScreen() {
                   : undefined
               }
             >
-              {member ? (
-                (() => {
-                  const memberComposerInner = (
-                    <>
-                      <View style={styles.flipTierBar}>
-                        <View style={styles.flipTierGroup}>
-                          {prices.length > 0 ? (
-                            prices.map((p) => {
-                              const costVal = Number(p.privateCost);
-                              const open = costVal > 0;
-                              const active = open && flipType === p.answerType;
-                              return (
-                                <ScalePressable
-                                  key={p.answerType}
-                                  disabled={!open}
-                                  pressedScale={0.94}
-                                  style={[
-                                    styles.flipTierChip,
-                                    active
-                                      ? { backgroundColor: palette.tint }
-                                      : {
-                                          backgroundColor: open ? palette.fill2 : palette.fill3,
-                                          opacity: open ? 1 : 0.48,
-                                        },
-                                  ]}
-                                  onPress={() => open && setFlipType(Number(p.answerType) || 0)}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.flipTierText,
-                                      { color: active ? palette.onTint : palette.labelSecondary },
-                                    ]}
-                                  >
-                                    {flipTypeName(p.answerType)}·{open ? costVal : t('未开放')}
-                                  </Text>
-                                </ScalePressable>
-                              );
-                            })
-                          ) : (
-                            <Text style={[styles.flipEmptyText, { color: palette.labelTertiary }]}>
-                              {t('该成员暂未开放私密翻牌')}
-                            </Text>
-                          )}
-                        </View>
-                        <ScalePressable
-                          pressedScale={0.94}
-                          onPress={() => navigation.navigate('RechargeScreen')}
-                          style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
-                        >
-                          <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
-                            {money ? `${t('余额 {money}', { money })} · ` : ''}
-                            {t('充值')}
-                          </Text>
-                        </ScalePressable>
-                      </View>
-
-                      <View style={[styles.composerDivider, { backgroundColor: composerBorder }]} />
-
-                      <View style={styles.memberInputRow}>
-                        <TextInput
-                          style={[styles.composerInput, { color: palette.label }]}
-                          placeholder={t('输入你想提问的内容...')}
-                          placeholderTextColor={palette.labelSecondary}
-                          value={text}
-                          onChangeText={setText}
-                          multiline
-                          maxLength={200}
-                        />
-                        <View style={styles.memberSendCol}>
-                          <Text
-                            style={[styles.charCountText, { color: palette.labelSecondary }]}
-                            allowFontScaling={false}
-                          >
-                            {text.length}/200
-                          </Text>
-                          <ScalePressable
-                            style={[
-                              styles.memberSendBtn,
-                              { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
-                            ]}
-                            onPress={() => {
-                              void doSend();
-                            }}
-                            disabled={memberSendDisabled}
-                            pressedScale={0.95}
-                          >
-                            <Text
-                              style={[
-                                styles.composerSendText,
-                                {
-                                  color: memberSendDisabled
-                                    ? palette.labelSecondary
-                                    : palette.onTint,
-                                },
-                              ]}
-                            >
-                              {loading
-                                ? t('发送中')
-                                : activeFlipCost > 0
-                                  ? `${activeFlipCost} ${t('翻牌')}`
-                                  : t('翻牌')}
-                            </Text>
-                          </ScalePressable>
-                        </View>
-                      </View>
-                    </>
-                  );
-                  return Platform.OS === 'ios' ? (
-                    <LiquidGlassView
-                      variant="regular"
-                      borderRadius={24}
-                      tintColor={
-                        resolvedTheme === 'dark' ? 'rgba(20,22,30,0.34)' : 'rgba(255,255,255,0.34)'
-                      }
-                      style={[
-                        styles.memberComposerCard,
-                        styles.iosComposerGlass,
-                        { borderColor: composerBorder },
-                      ]}
-                    >
-                      {memberComposerInner}
-                    </LiquidGlassView>
-                  ) : (
-                    <GlassSurface
-                      role="bar"
-                      radius={24}
-                      frostedOnly
-                      tintColor={composerTint}
-                      style={[
-                        styles.memberComposerCard,
-                        {
-                          backgroundColor: 'transparent',
-                          borderColor: composerBorder,
-                          borderWidth: StyleSheet.hairlineWidth,
-                        },
-                      ]}
-                    >
-                      {memberComposerInner}
-                    </GlassSurface>
-                  );
-                })()
-              ) : (
-                (() => {
-                  const dmComposerInner = (
-                    <>
-                      <ScalePressable
-                        style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
-                        onPress={() => {
-                          void pickAndSendImage();
-                        }}
-                        disabled={loading}
-                        pressedScale={0.92}
-                        accessibilityLabel={t('图片')}
-                      >
-                        <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
-                      </ScalePressable>
-                      <TextInput
-                        style={[
-                          styles.composerInput,
-                          styles.dmComposerInput,
-                          { color: palette.label },
-                        ]}
-                        placeholder={t('输入内容...')}
-                        placeholderTextColor={palette.labelSecondary}
-                        value={text}
-                        onChangeText={setText}
-                        multiline
-                      />
-                      <ScalePressable
-                        style={[
-                          styles.dmSendBtn,
-                          { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
-                        ]}
-                        onPress={() => {
-                          void doSend();
-                        }}
-                        disabled={dmSendDisabled}
-                        pressedScale={0.95}
-                      >
-                        <Text
-                          style={[
-                            styles.composerSendText,
-                            { color: dmSendDisabled ? palette.labelSecondary : palette.onTint },
-                          ]}
-                        >
-                          {loading ? t('发送中') : t('发送')}
-                        </Text>
-                      </ScalePressable>
-                    </>
-                  );
-                  return Platform.OS === 'ios' ? (
-                    <LiquidGlassView
-                      variant="regular"
-                      borderRadius={25}
-                      tintColor={
-                        resolvedTheme === 'dark' ? 'rgba(20,22,30,0.34)' : 'rgba(255,255,255,0.34)'
-                      }
-                      style={[
-                        styles.dmComposerPill,
-                        styles.iosComposerGlass,
-                        { borderColor: composerBorder },
-                      ]}
-                    >
-                      {dmComposerInner}
-                    </LiquidGlassView>
-                  ) : (
-                    <GlassSurface
-                      role="bar"
-                      radius={25}
-                      frostedOnly
-                      tintColor={composerTint}
-                      style={[
-                        styles.dmComposerPill,
-                        {
-                          backgroundColor: 'transparent',
-                          borderColor: composerBorder,
-                          borderWidth: StyleSheet.hairlineWidth,
-                        },
-                      ]}
-                    >
-                      {dmComposerInner}
-                    </GlassSurface>
-                  );
-                })()
-              )}
+              <PrivateComposerBar
+                resetKey={dmTargetId}
+                isMember={Boolean(member)}
+                loading={loading}
+                prices={prices}
+                flipType={flipType}
+                onSelectFlipType={setFlipType}
+                money={money}
+                activeFlipCost={activeFlipCost}
+                composerTint={composerTint}
+                composerBorder={composerBorder}
+                onRecharge={handleRecharge}
+                onPickImage={handlePickImage}
+                onSendText={handleSendText}
+              />
             </View>
           </View>
           <ZoomImageModal
@@ -2457,7 +3069,10 @@ export default function PrivateMessagesScreen() {
                   audioOnly: videoModal.kind === 'audio',
                   headers: buildPocketHeaders(),
                 }}
-                meta={{ title: t('消息媒体') }}
+                meta={{
+                  title: videoModal.title || t('消息媒体'),
+                  ...(videoModal.cover ? { cover: videoModal.cover } : {}),
+                }}
                 features={{ kernelSwitch: true, rate: true }}
                 onClose={() => setVideoModal(null)}
               />
@@ -2465,14 +3080,14 @@ export default function PrivateMessagesScreen() {
           ) : null}
 
           <Modal
-            visible={!!actionMsg}
+            visible={!!activeActionMsg}
             transparent
             animationType="slide"
             statusBarTranslucent
             navigationBarTranslucent
-            onRequestClose={() => setActionMsg(null)}
+            onRequestClose={closeActionSheet}
           >
-            <Pressable style={styles.actionSheetShade} onPress={() => setActionMsg(null)}>
+            <Pressable style={styles.actionSheetShade} onPress={closeActionSheet}>
               <Pressable
                 style={[
                   styles.actionSheetPanel,
@@ -2485,7 +3100,7 @@ export default function PrivateMessagesScreen() {
                 onPress={() => undefined}
               >
                 <View style={[styles.actionHandle, { backgroundColor: palette.fill3 }]} />
-                {actionMsg ? (
+                {activeActionMsg ? (
                   <>
                     <View style={[styles.msgTimeMetaCard, { backgroundColor: palette.fill2 }]}>
                       <View style={styles.msgTimeMetaRow}>
@@ -2493,34 +3108,38 @@ export default function PrivateMessagesScreen() {
                           {t('发送时间')}
                         </Text>
                         <Text style={[styles.msgTimeMetaValue, { color: palette.label }]}>
-                          {actionMsg.exactTimeLabel || t('未知时间')}
+                          {activeActionMsg.exactTimeLabel || t('未知时间')}
                         </Text>
                       </View>
-                      {actionMsg.flipCard?.question ||
-                      actionMsg.flipCard?.answerText ||
-                      !isMediaPlaceholderText(actionMsg.text) ? (
+                      {activeActionMsg.flipCard?.question ||
+                      activeActionMsg.flipCard?.answerText ||
+                      !isMediaPlaceholderText(activeActionMsg.text) ? (
                         <Text
                           style={[styles.msgSnippetText, { color: palette.labelSecondary }]}
                           numberOfLines={2}
                         >
-                          {actionMsg.flipCard
-                            ? actionMsg.flipCard.question || actionMsg.flipCard.answerText
-                            : actionMsg.text}
+                          {activeActionMsg.flipCard
+                            ? activeActionMsg.flipCard.question ||
+                              activeActionMsg.flipCard.answerText
+                            : activeActionMsg.text}
                         </Text>
                       ) : null}
                     </View>
 
                     {(
-                      actionMsg.flipCard
-                        ? Boolean(actionMsg.flipCard.question || actionMsg.flipCard.answerText)
-                        : !isMediaPlaceholderText(actionMsg.text)
+                      activeActionMsg.flipCard
+                        ? Boolean(
+                            activeActionMsg.flipCard.question ||
+                            activeActionMsg.flipCard.answerText,
+                          )
+                        : !isMediaPlaceholderText(activeActionMsg.text)
                     ) ? (
                       <ScalePressable
                         pressedScale={0.98}
                         style={[styles.actionItem, { backgroundColor: palette.fill2 }]}
                         onPress={() => {
-                          const target = actionMsg;
-                          setActionMsg(null);
+                          const target = activeActionMsg;
+                          closeActionSheet();
                           copyActionMsgText(target);
                         }}
                       >
@@ -2535,13 +3154,13 @@ export default function PrivateMessagesScreen() {
                       </ScalePressable>
                     ) : null}
 
-                    {actionMsg.media?.url ? (
+                    {activeActionMsg.media?.url ? (
                       <ScalePressable
                         pressedScale={0.98}
                         style={[styles.actionItem, { backgroundColor: palette.fill2 }]}
                         onPress={() => {
-                          const target = actionMsg;
-                          setActionMsg(null);
+                          const target = activeActionMsg;
+                          closeActionSheet();
                           downloadActionMsgMedia(target);
                         }}
                       >
@@ -2551,30 +3170,82 @@ export default function PrivateMessagesScreen() {
                           color={palette.tint}
                         />
                         <Text style={[styles.actionItemText, { color: palette.label }]}>
-                          {actionMsg.media.type === 'image' ? t('保存图片') : t('下载媒体')}
+                          {activeActionMsg.media.type === 'image' ? t('保存图片') : t('下载媒体')}
                         </Text>
                       </ScalePressable>
                     ) : null}
 
-                    {actionMsg.isMine && realServerMsgId(actionMsg.original) ? (
-                      <ScalePressable
-                        pressedScale={0.98}
-                        style={[styles.actionItem, { backgroundColor: 'rgba(255,59,48,0.12)' }]}
-                        onPress={() => {
-                          const target = actionMsg.original;
-                          setActionMsg(null);
-                          confirmDeletePrivateMessage(target);
-                        }}
-                      >
-                        <MaterialCommunityIcons
-                          name="trash-can-outline"
-                          size={18}
-                          color={palette.danger}
-                        />
-                        <Text style={[styles.actionItemText, { color: palette.danger }]}>
-                          {t('删除消息')}
-                        </Text>
-                      </ScalePressable>
+                    {!isMemberThread ? (
+                      activeActionMsg.isMine && realServerMsgId(activeActionMsg.original) ? (
+                        <ScalePressable
+                          pressedScale={0.98}
+                          style={[styles.actionItem, { backgroundColor: 'rgba(255,59,48,0.12)' }]}
+                          onPress={() => {
+                            const target = activeActionMsg.original;
+                            closeActionSheet();
+                            confirmDeletePrivateMessage(target);
+                          }}
+                        >
+                          <MaterialCommunityIcons
+                            name="trash-can-outline"
+                            size={18}
+                            color={palette.danger}
+                          />
+                          <Text style={[styles.actionItemText, { color: palette.danger }]}>
+                            {t('删除消息')}
+                          </Text>
+                        </ScalePressable>
+                      ) : null
+                    ) : activeActionMsg.isMine &&
+                      isPrivateFlipQuestionMessage(activeActionMsg.original) ? (
+                      actionFlipMatch?.actionMode === 'withdraw' ? (
+                        <ScalePressable
+                          pressedScale={0.98}
+                          style={[styles.actionItem, { backgroundColor: 'rgba(255,59,48,0.12)' }]}
+                          onPress={() => {
+                            const target = activeActionMsg;
+                            const match = actionFlipMatch;
+                            closeActionSheet();
+                            confirmWithdrawPmFlip(target, match);
+                          }}
+                        >
+                          <MaterialCommunityIcons
+                            name="undo-variant"
+                            size={18}
+                            color={palette.danger}
+                          />
+                          <Text style={[styles.actionItemText, { color: palette.danger }]}>
+                            {t('撤回翻牌')}
+                          </Text>
+                        </ScalePressable>
+                      ) : actionFlipMatch?.actionMode === 'delete' ? (
+                        <ScalePressable
+                          pressedScale={0.98}
+                          style={[styles.actionItem, { backgroundColor: 'rgba(255,59,48,0.12)' }]}
+                          onPress={() => {
+                            const target = activeActionMsg;
+                            const match = actionFlipMatch;
+                            closeActionSheet();
+                            confirmDeletePmFlip(target, match);
+                          }}
+                        >
+                          <MaterialCommunityIcons
+                            name="trash-can-outline"
+                            size={18}
+                            color={palette.danger}
+                          />
+                          <Text style={[styles.actionItemText, { color: palette.danger }]}>
+                            {t('删除消息')}
+                          </Text>
+                        </ScalePressable>
+                      ) : actionSheetFlipLoading ? (
+                        <View style={[styles.actionItem, { backgroundColor: palette.fill2 }]}>
+                          <ActivityIndicator size="small" color={palette.labelSecondary} />
+                          <Text style={[styles.actionItemText, { color: palette.labelSecondary }]}>
+                            {t('正在查询翻牌状态...')}
+                          </Text>
+                        </View>
+                      ) : null
                     ) : null}
                   </>
                 ) : null}
@@ -2757,7 +3428,7 @@ const DM_NO_DAY = () => null;
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   screenContainer: { flex: 1, zIndex: 20 },
-  convList: { paddingHorizontal: 14, paddingTop: 4, paddingBottom: 24 },
+  convList: { paddingHorizontal: 14, paddingTop: 4 },
   groupTitle: {
     fontSize: 12,
     fontFamily: fontFamily.system,
@@ -2780,23 +3451,25 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  convAvatarImg: { width: 48, height: 48, borderRadius: 24 },
+  convAvatarImg: { width: 48, height: 48, borderRadius: 24, borderCurve: 'continuous' },
 
   msgAvatarTouch: { flexShrink: 0 },
   msgAvatar: {
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
   msgAvatarSpacer: { width: 36, height: 1, flexShrink: 0 },
-  headerAvatar: { width: 34, height: 34, borderRadius: 17 },
+  headerAvatar: { width: 34, height: 34, borderRadius: 17, borderCurve: 'continuous' },
   headerAvatarFallback: { alignItems: 'center', justifyContent: 'center' },
   headerRolePill: {
     flexDirection: 'row',
@@ -2842,6 +3515,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 10,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2856,6 +3530,7 @@ const styles = StyleSheet.create({
   convPrev: { fontSize: 13, fontFamily: fontFamily.system, flex: 1 },
   badge: {
     borderRadius: 999,
+    borderCurve: 'continuous',
     minWidth: 20,
     height: 20,
     alignItems: 'center',
@@ -2873,6 +3548,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 999,
+    borderCurve: 'continuous',
   },
   timelineText: {
     fontSize: 11,
@@ -2911,6 +3587,10 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     fontFamily: fontFamily.system,
   },
+  inlineEmoji: {
+    width: 19,
+    height: 19,
+  },
   flipCardBubble: {
     padding: 12,
     maxWidth: '84%',
@@ -2930,6 +3610,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
+    borderCurve: 'continuous',
+  },
+  pmFlipStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 6,
   },
   flipTypeBadgeText: {
     fontSize: 11,
@@ -2945,9 +3631,13 @@ const styles = StyleSheet.create({
   flipQuoteBox: {
     borderLeftWidth: 3,
     borderRadius: 8,
+    borderCurve: 'continuous',
     paddingHorizontal: 10,
     paddingVertical: 7,
     marginBottom: 9,
+  },
+  flipQuoteOnlyBox: {
+    marginBottom: 0,
   },
   flipQuoteText: {
     fontSize: 13,
@@ -2955,7 +3645,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
   },
   mediaTopGap: { marginTop: 8 },
-  inlineImg: { borderRadius: 14 },
+  inlineImg: { borderRadius: 14, borderCurve: 'continuous' },
   pureImageCard: {
     borderRadius: 18,
     borderCurve: 'continuous',
@@ -2963,6 +3653,66 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   pureImageFill: { width: '100%', height: '100%' },
+  videoCoverCard: {
+    width: 212,
+    height: 136,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  videoCoverImg: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  videoCoverShade: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  videoCoverPlay: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(0,0,0,0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoCoverFooter: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    bottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  videoCoverTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(0,0,0,0.58)',
+  },
+  videoCoverTagText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  videoCoverDur: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   videoReplyCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2978,6 +3728,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2997,6 +3748,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 12,
     marginTop: 8,
     borderRadius: 24,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 10,
     paddingTop: 8,
@@ -3017,7 +3769,12 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 5,
   },
-  flipTierChip: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 14 },
+  flipTierChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+  },
   flipTierText: {
     fontSize: 11,
     fontFamily: fontFamily.system,
@@ -3025,7 +3782,13 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
   },
   flipEmptyText: { fontSize: 12, fontFamily: fontFamily.system },
-  flipRechargePill: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 14, flexShrink: 0 },
+  flipRechargePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    flexShrink: 0,
+  },
   flipRechargeText: {
     fontSize: 11,
     fontFamily: fontFamily.system,
@@ -3046,6 +3809,7 @@ const styles = StyleSheet.create({
     minWidth: 72,
     paddingHorizontal: 14,
     borderRadius: 19,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3059,12 +3823,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 6,
     borderRadius: 25,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
   imgPickerBtn: {
     width: 38,
     height: 38,
     borderRadius: 19,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3086,6 +3852,7 @@ const styles = StyleSheet.create({
     minWidth: 62,
     paddingHorizontal: 16,
     borderRadius: 19,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3107,12 +3874,20 @@ const styles = StyleSheet.create({
   actionSheetPanel: {
     borderTopLeftRadius: radii.sheet,
     borderTopRightRadius: radii.sheet,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
     paddingTop: 12,
     gap: 8,
   },
-  actionHandle: { width: 38, height: 4, borderRadius: 2, alignSelf: 'center', marginBottom: 4 },
+  actionHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    borderCurve: 'continuous',
+    alignSelf: 'center',
+    marginBottom: 4,
+  },
   actionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3123,14 +3898,16 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  actionAvatarImg: { width: 36, height: 36, borderRadius: 18 },
+  actionAvatarImg: { width: 36, height: 36, borderRadius: 18, borderCurve: 'continuous' },
   actionTitle: { fontSize: 16, fontFamily: fontFamily.system, fontWeight: '700', flex: 1 },
   msgTimeMetaCard: {
     borderRadius: 14,
+    borderCurve: 'continuous',
     paddingHorizontal: 14,
     paddingVertical: 10,
     gap: 4,
@@ -3156,6 +3933,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 13,
     borderRadius: 14,
+    borderCurve: 'continuous',
   },
   actionItemText: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '600' },
   actionReorderRow: { flexDirection: 'row', gap: 8 },
@@ -3167,5 +3945,6 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 12,
     borderRadius: 14,
+    borderCurve: 'continuous',
   },
 });

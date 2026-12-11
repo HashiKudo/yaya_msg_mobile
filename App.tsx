@@ -64,8 +64,18 @@ import Video from 'react-native-video';
 import {
   ensureGlobalQChatConnection,
   pauseQChatSession,
+  resolveQChatMessageType,
   subscribeRoomChannelsBatch,
 } from './src/services/pocketNim/qchat';
+import {
+  flushQChatSmallRoomCache,
+  markQChatCacheDeleted,
+  queueQChatSmallRoomMessage,
+} from './src/services/qchatRoomCache';
+import { extractDeletedMessageIds, isDeletedMessage } from './src/utils/data';
+import type { Member } from './src/types';
+import { peekNimCredentials } from './src/services/pocketNim/credentials';
+import { getNimSessionEpoch, subscribeNimSession } from './src/services/pocketNim/session';
 import { onQChatMessage } from './src/native/PocketNimQChat';
 import { parseVoiceEvent } from './src/services/pocketNim/voiceEvent';
 import { useOnMicStore } from './src/store/onMicStore';
@@ -98,30 +108,30 @@ import { fetchCoverToFile, normalizeCoverUrl, peekCoverFile } from './src/utils/
 import { lyricIndexAt } from './src/utils/lyrics';
 import { Palettes, usePalette } from './src/theme/colors';
 import ErrorBoundary from './src/components/ErrorBoundary';
-import { SquircleView } from './src/components/SquircleView';
 import { VoiceAudioHost } from './src/components/VoiceAudioHost';
+import { OnMicRecorderHost } from './src/components/OnMicRecorderHost';
 import UpdateBanner from './src/components/UpdateBanner';
 import UpdateInstaller from './src/components/UpdateInstaller';
 import { isApkUpdaterAvailable } from './src/native/ApkUpdater';
 import { translate } from './src/i18n';
-import { useSafeAreaInsets } from './src/hooks/useSafeAreaInsets';
+import { setNativeWindowTheme, useSafeAreaInsets } from './src/hooks/useSafeAreaInsets';
+import { dismissNativeSplash } from './src/utils/pip';
 
 import { SafeAreaInsetsContext, SafeAreaProvider } from 'react-native-safe-area-context';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
-function SafeAreaBridge({ children }: { children: React.ReactNode }) {
-  const insets = useSafeAreaInsets();
+const SafeAreaBridge = React.memo(function SafeAreaBridge({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { top, right, bottom, left } = useSafeAreaInsets();
+  const value = useMemo(() => ({ top, right, bottom, left }), [top, right, bottom, left]);
   if (Platform.OS === 'ios') {
     return <SafeAreaProvider>{children}</SafeAreaProvider>;
   }
-  return (
-    <SafeAreaInsetsContext.Provider
-      value={{ top: insets.top, right: 0, bottom: insets.bottom, left: 0 }}
-    >
-      {children}
-    </SafeAreaInsetsContext.Provider>
-  );
-}
+  return <SafeAreaInsetsContext.Provider value={value}>{children}</SafeAreaInsetsContext.Provider>;
+});
 
 function installGlobalErrorHandler() {
   const g = global as unknown as {
@@ -659,16 +669,18 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
             const staleTrack = !!p?.trackId && !!currentId && String(p.trackId) !== currentId;
             const staleUrl = !!p?.url && !!st.url && String(p.url) !== String(st.url);
             if (!staleUrl && !staleTrack) {
-              if (playingN) noteExoProgress();
-              if (Number(p?.duration) > 0) st.setDuration(Number(p.duration));
-              if (typeof p?.position === 'number') {
-                st.setPosition(p.position);
-                if (playingN && p.position > 1) {
+              if (playingN) {
+                noteExoProgress();
+                if (typeof p?.position === 'number' && p.position > 1) {
                   trackRetryRef.current = { key: '', count: 0, consecutiveErrors: 0 };
                 }
               }
-              if (typeof p?.buffered === 'number') st.setBuffered(p.buffered);
-              if (typeof p?.buffering === 'boolean') st.setBuffering(p.buffering);
+              st.updateProgress({
+                ...(Number(p?.duration) > 0 ? { duration: Number(p.duration) } : null),
+                ...(typeof p?.position === 'number' ? { position: p.position } : null),
+                ...(typeof p?.buffered === 'number' ? { buffered: p.buffered } : null),
+                ...(typeof p?.buffering === 'boolean' ? { buffering: p.buffering } : null),
+              });
             }
             if (playingN) {
               clearSyncPause();
@@ -861,12 +873,11 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
   }, []);
   const playbackState = useMusicPlayerStore((s) => s.playbackState);
   const currentIndex = useMusicPlayerStore((s) => s.currentIndex);
-  const position = useMusicPlayerStore((s) => s.position);
 
   const lastNotifySig = useRef('');
 
   useEffect(() => {
-    if (playbackState !== 'playing') return;
+    if (!nativeDisabled || playbackState !== 'playing') return;
     const id = setInterval(() => {
       if (!isNativeExoDisabled()) return;
       try {
@@ -874,10 +885,10 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
       } catch {}
     }, 500);
     return () => clearInterval(id);
-  }, [playbackState]);
+  }, [nativeDisabled, playbackState]);
   useEffect(() => {
+    if (!nativeDisabled) return;
     if (playbackState === 'playing') {
-      if (!isNativeExoDisabled()) return;
       const st = useMusicPlayerStore.getState();
       const track = st.queue[st.currentIndex];
       const sig = `${st.currentIndex}|${playbackState}|${st.url || ''}`;
@@ -921,8 +932,6 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
           } catch {}
         });
     } else if (playbackState === 'paused') {
-      if (!isNativeExoDisabled()) return;
-
       const st = useMusicPlayerStore.getState();
       const track = st.queue[st.currentIndex];
       const sigP = `paused|${st.currentIndex}`;
@@ -959,27 +968,29 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
     } else if (playbackState === 'idle') {
       stopRadioForeground();
     }
-  }, [playbackState, currentIndex, position]);
+  }, [nativeDisabled, playbackState, currentIndex]);
 
-  const lyrics = useMusicPlayerStore((s) => s.lyrics);
-  const lastLyricIdx = useRef(-1);
   const playing = playbackState === 'playing';
+
   useEffect(() => {
-    if (!playing) {
-      lastLyricIdx.current = -1;
-      return;
-    }
-    if (!isNativeExoDisabled()) {
-      lastLyricIdx.current = -1;
-      return;
-    }
-    const idx = currentLyricIndex(lyrics, position);
-    if (idx !== lastLyricIdx.current) {
-      lastLyricIdx.current = idx;
-      const text = idx >= 0 && lyrics[idx] ? lyrics[idx].text : '';
-      updateRadioLyric(text);
-    }
-  }, [playing, lyrics, position]);
+    if (!nativeDisabled || !playing) return;
+    let lastLyricIdx = -1;
+    const syncLyric = () => {
+      const st = useMusicPlayerStore.getState();
+      const idx = currentLyricIndex(st.lyrics, st.position);
+      if (idx !== lastLyricIdx) {
+        lastLyricIdx = idx;
+        const text = idx >= 0 && st.lyrics[idx] ? st.lyrics[idx].text : '';
+        updateRadioLyric(text);
+      }
+    };
+    syncLyric();
+    return useMusicPlayerStore.subscribe((st, prev) => {
+      if (st.position !== prev.position || st.lyrics !== prev.lyrics) {
+        syncLyric();
+      }
+    });
+  }, [nativeDisabled, playing]);
 
   useEffect(
     () =>
@@ -1072,11 +1083,12 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
       }}
       onProgress={(e) => {
         try {
-          const st = useMusicPlayerStore.getState();
-          st.setPosition(e.currentTime || 0);
-          if (typeof (e as any).playableDuration === 'number') {
-            st.setBuffered((e as any).playableDuration);
-          }
+          useMusicPlayerStore.getState().updateProgress({
+            position: e.currentTime || 0,
+            ...(typeof (e as any).playableDuration === 'number'
+              ? { buffered: (e as any).playableDuration }
+              : null),
+          });
         } catch {}
       }}
       onEnd={() => {
@@ -1100,13 +1112,70 @@ function MusicForegroundBridge({ ready }: { ready: boolean }) {
   );
 }
 
+interface QChatMemberIndex {
+  membersRef: Member[];
+  smallChannelMap: Map<string, Member>;
+  memberIdSet: Set<string>;
+}
+
+let cachedQChatMemberIndex: QChatMemberIndex | null = null;
+
+function getQChatMemberIndex(members: Member[]): QChatMemberIndex {
+  if (cachedQChatMemberIndex && cachedQChatMemberIndex.membersRef === members) {
+    return cachedQChatMemberIndex;
+  }
+  const smallChannelMap = new Map<string, Member>();
+  const memberIdSet = new Set<string>();
+  for (const member of members) {
+    const smallCid = String(member.yklzId || '').trim();
+    if (smallCid && smallCid !== '0') smallChannelMap.set(smallCid, member);
+    for (const rawId of [member.id, member.userId, member.memberId]) {
+      const id = String(rawId || '').trim();
+      if (id) memberIdSet.add(id);
+    }
+  }
+  cachedQChatMemberIndex = { membersRef: members, smallChannelMap, memberIdSet };
+  return cachedQChatMemberIndex;
+}
+
 function QChatGlobalBridge({ ready }: { ready: boolean }) {
   const p48Token = useSettingsStore((s) => s.settings.p48Token);
   const membersLoaded = useMemberStore((s) => s.membersLoaded);
+  const cacheEnabled = useSettingsStore(
+    (s) => s.settings.yaya_qchat_small_room_cache_enabled === true,
+  );
+  const cacheScope = useSettingsStore((s) =>
+    s.settings.yaya_qchat_small_room_cache_scope === 'all' ? 'all' : 'idol',
+  );
+  const cacheLimitMb = useSettingsStore((s) => Number(s.settings.yaya_room_cache_limit_mb ?? 50));
+  const cacheConfigRef = useRef<{
+    enabled: boolean;
+    scope: 'idol' | 'all';
+    limitMb: number;
+    token: string;
+  }>({
+    enabled: cacheEnabled,
+    scope: cacheScope === 'all' ? 'all' : 'idol',
+    limitMb: cacheLimitMb,
+    token: String(p48Token || '').trim(),
+  });
+  cacheConfigRef.current = {
+    enabled: cacheEnabled,
+    scope: cacheScope === 'all' ? 'all' : 'idol',
+    limitMb: cacheLimitMb,
+    token: String(p48Token || '').trim(),
+  };
+  const [nimEpoch, setNimEpoch] = useState(getNimSessionEpoch);
   const bgPauseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pausedByBgRef = useRef(false);
+
+  useEffect(() => subscribeNimSession(setNimEpoch), []);
 
   useEffect(() => {
-    if (!ready || !p48Token) return;
+    if (!ready || !p48Token) {
+      if (ready && !p48Token) pauseQChatSession('未登录口袋账号');
+      return;
+    }
     let disposed = false;
 
     const subscribeFollowedRooms = (ids: Set<string>) => {
@@ -1119,9 +1188,9 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
       if (serverIds.length) void subscribeRoomChannelsBatch(serverIds);
     };
 
-    const connectAndSubscribe = async () => {
+    const connectAndSubscribe = async (bypassCooldown = false) => {
       if (disposed || AppState.currentState !== 'active') return;
-      const ok = await ensureGlobalQChatConnection();
+      const ok = await ensureGlobalQChatConnection(bypassCooldown);
       if (!ok || disposed) return;
       try {
         const list = await fetchFollowedIdsShared(p48Token);
@@ -1138,31 +1207,71 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
 
     const offMsg = onQChatMessage((message) => {
       try {
+        const channelIdStr = String(message.channelId || '').trim();
+        const rawAtt = message.attachment || '';
+        const rawExt = message.ext || '';
+        const cacheConfig = cacheConfigRef.current;
+        const memberIdx =
+          cacheConfig.enabled && cacheConfig.token && channelIdStr
+            ? getQChatMemberIndex(useMemberStore.getState().members)
+            : null;
+        const smallMember = memberIdx ? memberIdx.smallChannelMap.get(channelIdStr) : undefined;
+        const isVoiceCandidate =
+          message.type === 100 ||
+          rawAtt.includes('TEAM_VOICE') ||
+          rawAtt.includes('VOICE_OPERATE') ||
+          rawExt.includes('TEAM_VOICE') ||
+          rawExt.includes('VOICE_OPERATE');
+        if (!isVoiceCandidate && !smallMember) return;
+
         let ext: Record<string, any> = {};
         try {
-          ext = message.ext ? JSON.parse(message.ext) : {};
+          ext = rawExt ? JSON.parse(rawExt) : {};
         } catch {}
         let attachment: Record<string, any> = {};
         try {
-          attachment = message.attachment ? JSON.parse(message.attachment) : {};
+          attachment = rawAtt ? JSON.parse(rawAtt) : {};
         } catch {}
-        const voiceEvent = parseVoiceEvent({
+        const liveMessage = {
           uuid: message.msgIdClient || message.msgIdServer || `${message.time}`,
+          msgIdClient: message.msgIdClient || '',
+          msgIdServer: message.msgIdServer || '',
           serverId: Number(message.serverId) || 0,
           channelId: Number(message.channelId) || 0,
           fromAccount: message.fromAccount,
           fromNick: message.fromNick || String(ext?.user?.nickName || ''),
           time: message.time || Date.now(),
           text: message.body || String(ext?.text || ''),
-          messageType: String(attachment.messageType || ext.messageType || 'TEXT'),
+          messageType: resolveQChatMessageType(message, attachment, ext),
           attachment,
           ext,
-        });
-        if (voiceEvent) useOnMicStore.getState().applyVoiceEvent(voiceEvent);
+        };
+        if (isVoiceCandidate) {
+          const voiceEvent = parseVoiceEvent(liveMessage);
+          if (voiceEvent) useOnMicStore.getState().applyVoiceEvent(voiceEvent);
+        }
+
+        if (smallMember && cacheConfig.enabled && cacheConfig.token && memberIdx) {
+          if (isDeletedMessage(liveMessage)) {
+            const delIds = extractDeletedMessageIds(liveMessage);
+            if (delIds.length) markQChatCacheDeleted(delIds);
+            return;
+          }
+          queueQChatSmallRoomMessage({
+            token: cacheConfig.token,
+            member: smallMember,
+            message: liveMessage,
+            scope: cacheConfig.scope,
+            limitMb: cacheConfig.limitMb,
+            memberIds: memberIdx.memberIdSet,
+            selfAccount: peekNimCredentials()?.accid || '',
+          });
+        }
       } catch {}
     });
 
-    if (AppState.currentState === 'active') void connectAndSubscribe();
+    // 切号（p48Token / nimEpoch 变更）后绕过 10s 登录冷却立即建连并重订房间。
+    if (AppState.currentState === 'active') void connectAndSubscribe(true);
 
     const sub = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
@@ -1170,11 +1279,15 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
           clearTimeout(bgPauseTimer.current);
           bgPauseTimer.current = null;
         }
-        void connectAndSubscribe();
+        const fromBgPause = pausedByBgRef.current;
+        pausedByBgRef.current = false;
+        void connectAndSubscribe(fromBgPause);
       } else if (next === 'background') {
+        void flushQChatSmallRoomCache();
         if (bgPauseTimer.current) clearTimeout(bgPauseTimer.current);
         bgPauseTimer.current = setTimeout(() => {
           bgPauseTimer.current = null;
+          pausedByBgRef.current = true;
           pauseQChatSession('切到后台');
         }, 5000);
       }
@@ -1190,7 +1303,7 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
         bgPauseTimer.current = null;
       }
     };
-  }, [ready, p48Token, membersLoaded]);
+  }, [ready, p48Token, membersLoaded, nimEpoch]);
 
   return null;
 }
@@ -1208,10 +1321,15 @@ export default function App() {
       ? 'dark'
       : 'light';
   const splashPalette = effectiveSplashTheme === 'dark' ? Palettes.dark : Palettes.light;
+  useEffect(() => {
+    setNativeWindowTheme(effectiveSplashTheme === 'dark');
+  }, [effectiveSplashTheme]);
   const splashOpacity = React.useRef(new Animated.Value(1)).current;
   const splashDismissStartedRef = useRef(false);
 
-  const { seenIds, markSeen, lastFetched, hydrated } = useAnnouncementStore();
+  const seenIds = useAnnouncementStore((s) => s.seenIds);
+  const markSeen = useAnnouncementStore((s) => s.markSeen);
+  const hydrated = useAnnouncementStore((s) => s.hydrated);
   const pendingDailyPrompt = useUpdateStore((s) => s.pendingDailyPrompt);
   const latestVersion = useUpdateStore((s) => s.latestVersion);
   const latestUrl = useUpdateStore((s) => s.latestUrl);
@@ -1313,7 +1431,26 @@ export default function App() {
     if (!ready || splashDismissStartedRef.current) return;
     splashDismissStartedRef.current = true;
     let alive = true;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    if (Platform.OS === 'android') {
+      const rafId = requestAnimationFrame(() => {
+        settleTimer = setTimeout(() => {
+          dismissNativeSplash();
+          fallbackTimer = setTimeout(() => {
+            if (alive) setSplashDismissed(true);
+          }, 220);
+        }, 24);
+      });
+      return () => {
+        alive = false;
+        cancelAnimationFrame(rafId);
+        if (settleTimer) clearTimeout(settleTimer);
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+      };
+    }
+
     const rafId = requestAnimationFrame(() => {
       fallbackTimer = setTimeout(() => {
         if (alive) setSplashDismissed(true);
@@ -1504,7 +1641,7 @@ export default function App() {
       <StatusBar style={effectiveSplashTheme === 'dark' ? 'light' : 'dark'} />
       {ready ? <ErrorBoundary>{content}</ErrorBoundary> : null}
 
-      {!splashDismissed ? (
+      {Platform.OS !== 'android' && !splashDismissed ? (
         <Animated.View
           pointerEvents={ready ? 'none' : 'auto'}
           style={[
@@ -1512,29 +1649,7 @@ export default function App() {
             anStyles.splashRoot,
             { backgroundColor: splashPalette.background, opacity: splashOpacity },
           ]}
-        >
-          <SquircleView
-            radius={24}
-            style={[
-              anStyles.splashIconBox,
-              {
-                borderColor:
-                  effectiveSplashTheme === 'dark'
-                    ? 'rgba(255,255,255,0.18)'
-                    : 'rgba(255,255,255,0.72)',
-              },
-            ]}
-          >
-            <Image
-              source={require('./assets/logo.jpg')}
-              style={anStyles.splashIconImg}
-              resizeMode="cover"
-            />
-            {effectiveSplashTheme === 'dark' ? (
-              <View pointerEvents="none" style={anStyles.splashDarkScrim} />
-            ) : null}
-          </SquircleView>
-        </Animated.View>
+        />
       ) : null}
 
       <WebViewSignerHost />
@@ -1542,6 +1657,8 @@ export default function App() {
       <MusicForegroundBridge ready={ready} />
 
       <VoiceAudioHost />
+
+      <OnMicRecorderHost ready={ready} />
 
       <QChatGlobalBridge ready={ready} />
     </GestureHandlerRootView>
@@ -1553,22 +1670,6 @@ const anStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 999,
-  },
-  splashIconBox: {
-    width: 96,
-    height: 96,
-    borderRadius: 24,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  splashIconImg: {
-    width: '100%',
-    height: '100%',
-  },
-  splashDarkScrim: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(11,11,15,0.14)',
   },
   overlay: {
     flex: 1,

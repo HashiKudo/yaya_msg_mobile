@@ -13,7 +13,7 @@ import { useI18n } from '../i18n';
 import { usePalette } from '../theme';
 import { typography } from '../theme/typography';
 
-const AUTO_HIDE_MS = 8000;
+const AUTO_HIDE_MS = 12000;
 const EXIT_MS = 140;
 
 export default function UpdateBanner({
@@ -145,7 +145,7 @@ export default function UpdateBanner({
               {t('发现新版本 {v}', { v: version })}
             </Text>
             <Text style={[styles.sub, { color: palette.labelSecondary }]} numberOfLines={1}>
-              {t('点击查看更新内容')}
+              {t('点击即可在软件内下载并升级')}
             </Text>
           </View>
           <View style={[styles.ctaPill, { backgroundColor: palette.tint }]}>
@@ -185,6 +185,7 @@ const styles = StyleSheet.create({
     paddingRight: 8,
     paddingVertical: 8,
     borderRadius: 22,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     ...Platform.select({
       ios: {
@@ -207,6 +208,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 12,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -217,6 +219,7 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 4.5,
+    borderCurve: 'continuous',
     backgroundColor: '#FF3B30',
     borderWidth: 1.5,
   },
@@ -235,6 +238,7 @@ const styles = StyleSheet.create({
   },
   ctaPill: {
     borderRadius: 12,
+    borderCurve: 'continuous',
     paddingHorizontal: 10,
     paddingVertical: 5,
   },

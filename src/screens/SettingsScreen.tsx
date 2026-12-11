@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { showDialog } from '../components/AppDialog';
 import { LinearGradient } from 'expo-linear-gradient';
 import { toMs } from '../utils/format';
@@ -9,10 +9,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { CompositeNavigationProp, useNavigation } from '@react-navigation/native';
+import { CompositeNavigationProp, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { StackNavigationProp } from '@react-navigation/stack';
 import * as ImagePicker from 'expo-image-picker';
@@ -44,6 +45,9 @@ import { SquircleView } from '../components/SquircleView';
 import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
 import { sniffImageBase64Mime } from '../utils/dataUri';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import { MAX_CUSTOM_APP_NAME_LENGTH, sanitizeCustomAppName } from '../utils/appBrand';
+import { runManualUpdateCheck } from '../utils/appUpdateAction';
 
 type SettingsNavProp = CompositeNavigationProp<
   BottomTabNavigationProp<TabParamList, 'Settings'>,
@@ -212,13 +216,23 @@ export default function SettingsScreen() {
   const latestVersion = useUpdateStore((s) => s.latestVersion);
   const latestUrl = useUpdateStore((s) => s.latestUrl);
   const releaseNotes = useUpdateStore((s) => s.releaseNotes);
+  const updateCheckStatus = useUpdateStore((s) => s.checkStatus);
   const showUpdateBadge = hasUpdate && !IS_PLUS_BUILD;
+  const displayLatestVersion = latestVersion
+    ? latestVersion.startsWith('v') || latestVersion.startsWith('V')
+      ? `v${latestVersion.slice(1)}`
+      : `v${latestVersion}`
+    : '';
   const [updateVisible, setUpdateVisible] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [meta, setMeta] = useState<MemberDataMeta | null>(null);
   const [logVisible, setLogVisible] = useState(false);
   const [memberSyncing, setMemberSyncing] = useState(false);
   const account = usePocketAccountSummary(settings.p48Token);
   const [langVisible, setLangVisible] = useState(false);
+  const [appNameVisible, setAppNameVisible] = useState(false);
+  const [appNameDraft, setAppNameDraft] = useState('');
+  const appNameKbHeight = useKeyboardHeight(appNameVisible);
 
   const mountedRef = useRef(true);
   useEffect(
@@ -233,6 +247,16 @@ export default function SettingsScreen() {
       .then(setMeta)
       .catch(() => {});
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (IS_PLUS_BUILD) return;
+      const st = useUpdateStore.getState();
+      if (st.checkStatus === 'idle' || st.checkStatus === 'error') {
+        void st.checkUpdate().catch(() => {});
+      }
+    }, []),
+  );
 
   const manualSyncMembers = useCallback(async () => {
     if (memberSyncing || !mountedRef.current) return;
@@ -268,20 +292,48 @@ export default function SettingsScreen() {
     { label: t('深色'), value: 'dark' },
   ];
 
-  const update = async (key: string, value: any, extra: any = {}) => {
-    const patch: Record<string, any> = { [key]: value, ...extra };
+  const update = useCallback(
+    async (key: string, value: any, extra: any = {}) => {
+      const patch: Record<string, any> = { [key]: value, ...extra };
 
-    const previous: Record<string, any> = {};
-    for (const k of Object.keys(patch)) previous[k] = (settings as any)[k];
-    setSettings(patch);
-    try {
-      await saveSettings(patch);
-      showToast(t('设置已保存'));
-    } catch (error: any) {
-      setSettings(previous as any);
-      showToast(t('保存失败：{msg}', { msg: error?.message || String(error) }));
-    }
+      const previous: Record<string, any> = {};
+      for (const k of Object.keys(patch)) previous[k] = (settings as any)[k];
+      setSettings(patch);
+      try {
+        await saveSettings(patch);
+        showToast(t('设置已保存'));
+      } catch (error: any) {
+        setSettings(previous as any);
+        showToast(t('保存失败：{msg}', { msg: error?.message || String(error) }));
+      }
+    },
+    [setSettings, settings, showToast, t],
+  );
+
+  const customAppName = sanitizeCustomAppName(settings.customAppName);
+  const submitAppName = (raw: string) => {
+    const next = sanitizeCustomAppName(raw);
+    setAppNameVisible(false);
+    void update('customAppName', next);
   };
+
+  const handleCheckUpdate = useCallback(() => {
+    if (checkingUpdate || !mountedRef.current) return;
+    setCheckingUpdate(true);
+    void runManualUpdateCheck({
+      onOpenInstaller: () => {
+        if (mountedRef.current) setUpdateVisible(true);
+      },
+      onAlreadyLatest: () => {
+        if (mountedRef.current) showToast(t('已是最新版本'));
+      },
+      onError: () => {
+        if (mountedRef.current) showToast(t('检查更新失败，请稍后重试'));
+      },
+    }).finally(() => {
+      if (mountedRef.current) setCheckingUpdate(false);
+    });
+  }, [checkingUpdate, showToast, t]);
 
   const pickBg = async () => {
     try {
@@ -316,30 +368,37 @@ export default function SettingsScreen() {
     return item ? (cur === 'system' ? t(item.label) : item.label) : t('跟随系统');
   })();
 
+  const headerLeft = useMemo(
+    () => (
+      <Text style={[styles.headerTitle, { color: palette.label }]} numberOfLines={1}>
+        {t('设置')}
+      </Text>
+    ),
+    [palette.label, t],
+  );
+
+  const headerRight = useMemo(
+    () => (
+      <>
+        <FloatingHeaderAction
+          icon={palette.name === 'dark' ? 'white-balance-sunny' : 'weather-night'}
+          accessibilityLabel={t('切换主题')}
+          onPress={() => update('theme', palette.name === 'dark' ? 'light' : 'dark')}
+        />
+        <FloatingHeaderAction
+          icon="tune-variant"
+          accessibilityLabel={t('使用偏好')}
+          onPress={() => navigation.navigate('UsagePreferences' as never)}
+        />
+      </>
+    ),
+    [navigation, palette.name, t, update],
+  );
+
   return (
     <>
       <View style={[styles.container, { backgroundColor: getPageBackground() }]}>
-        <FloatingTabHeader
-          left={
-            <Text style={[styles.headerTitle, { color: palette.label }]} numberOfLines={1}>
-              {t('设置')}
-            </Text>
-          }
-          right={
-            <>
-              <FloatingHeaderAction
-                icon={palette.name === 'dark' ? 'white-balance-sunny' : 'weather-night'}
-                accessibilityLabel={t('切换主题')}
-                onPress={() => update('theme', palette.name === 'dark' ? 'light' : 'dark')}
-              />
-              <FloatingHeaderAction
-                icon="tune-variant"
-                accessibilityLabel={t('使用偏好')}
-                onPress={() => navigation.navigate('UsagePreferences' as never)}
-              />
-            </>
-          }
-        />
+        <FloatingTabHeader left={headerLeft} right={headerRight} />
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={[styles.content, { paddingTop: headerOffset }]}
@@ -401,7 +460,7 @@ export default function SettingsScreen() {
                     style={[styles.updateBannerSub, { color: palette.labelSecondary }]}
                     numberOfLines={1}
                   >
-                    {t('当前 v{v} · 点击查看并更新', { v: APP_VERSION })}
+                    {t('当前为 v{v}，点击即可自动下载并安装', { v: APP_VERSION })}
                   </Text>
                 </View>
                 <View style={[styles.updateBannerPill, { backgroundColor: palette.tint }]}>
@@ -510,6 +569,16 @@ export default function SettingsScreen() {
             ) : null}
             <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
             <Row
+              icon="pencil-outline"
+              title={t('软件名称')}
+              value={customAppName || t('牙牙消息')}
+              onPress={() => {
+                setAppNameDraft(customAppName);
+                setAppNameVisible(true);
+              }}
+            />
+            <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+            <Row
               icon="translate"
               title={t('语言')}
               value={languageLabel}
@@ -569,6 +638,32 @@ export default function SettingsScreen() {
           </Section>
 
           <Section title={t('其他')} icon="dots-horizontal">
+            {!IS_PLUS_BUILD ? (
+              <>
+                <Row
+                  icon="cellphone-arrow-down"
+                  title={t('版本更新')}
+                  badge={
+                    showUpdateBadge
+                      ? displayLatestVersion
+                        ? t('有新版本 {version}', { version: displayLatestVersion })
+                        : t('发现新版本')
+                      : undefined
+                  }
+                  value={
+                    checkingUpdate || updateCheckStatus === 'checking'
+                      ? t('正在自动检测更新…')
+                      : showUpdateBadge
+                        ? undefined
+                        : updateCheckStatus === 'done'
+                          ? t('当前已经是最新版本')
+                          : t('当前 v{v} · 点击检查更新', { v: APP_VERSION })
+                  }
+                  onPress={handleCheckUpdate}
+                />
+                <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+              </>
+            ) : null}
             <Row
               icon="information-outline"
               title={t('关于软件')}
@@ -587,7 +682,7 @@ export default function SettingsScreen() {
           <Text style={[styles.footer, { color: palette.labelTertiary }]}>
             Version {APP_VERSION}
           </Text>
-          <ListBottomSpacer base={16} />
+          <ListBottomSpacer base={16} routeName="Settings" />
         </ScrollView>
       </View>
 
@@ -620,6 +715,7 @@ export default function SettingsScreen() {
                 width: 38,
                 height: 4,
                 borderRadius: 2,
+                borderCurve: 'continuous',
                 backgroundColor: palette.fill3,
                 alignSelf: 'center',
                 marginBottom: 10,
@@ -657,6 +753,118 @@ export default function SettingsScreen() {
         </TouchableOpacity>
       </Modal>
 
+      <Modal
+        visible={appNameVisible}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        navigationBarTranslucent
+        onRequestClose={() => setAppNameVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.langShade}
+          activeOpacity={1}
+          onPress={() => setAppNameVisible(false)}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={[
+              styles.langSheet,
+              {
+                backgroundColor: palette.surface,
+                paddingBottom:
+                  appNameKbHeight > 0 ? appNameKbHeight + 12 : Math.max(20, insets.bottom + 12),
+              },
+            ]}
+            onPress={() => {}}
+          >
+            <View
+              style={{
+                width: 38,
+                height: 4,
+                borderRadius: 2,
+                borderCurve: 'continuous',
+                backgroundColor: palette.fill3,
+                alignSelf: 'center',
+                marginBottom: 10,
+              }}
+            />
+            <Text style={[styles.langTitle, { color: palette.label }]}>{t('自定义软件名称')}</Text>
+            <Text style={[styles.nameHint, { color: palette.labelTertiary }]}>
+              {t('仅修改首页等软件内显示名，设置与关于页及桌面图标保留原名')}
+            </Text>
+            <View
+              style={[
+                styles.nameInputWrap,
+                {
+                  backgroundColor: palette.fill3,
+                  borderColor: palette.innerStroke,
+                },
+              ]}
+            >
+              <TextInput
+                style={[styles.nameInput, { color: palette.label }]}
+                value={appNameDraft}
+                onChangeText={setAppNameDraft}
+                placeholder={t('输入自定义名称（留空使用默认）')}
+                placeholderTextColor={palette.labelTertiary}
+                maxLength={MAX_CUSTOM_APP_NAME_LENGTH}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={() => submitAppName(appNameDraft)}
+              />
+              {appNameDraft ? (
+                <TouchableOpacity
+                  onPress={() => setAppNameDraft('')}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('恢复默认')}
+                >
+                  <MaterialCommunityIcons
+                    name="close-circle"
+                    size={18}
+                    color={palette.labelTertiary}
+                  />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <View style={styles.nameActionRow}>
+              <TouchableOpacity
+                style={[styles.nameActionBtn, { backgroundColor: palette.fill3 }]}
+                activeOpacity={0.8}
+                onPress={() => submitAppName('')}
+                accessibilityRole="button"
+                accessibilityLabel={t('恢复默认')}
+              >
+                <Text style={[styles.nameActionText, { color: palette.label }]}>
+                  {t('恢复默认')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.nameActionBtn, { backgroundColor: palette.fill3 }]}
+                activeOpacity={0.8}
+                onPress={() => setAppNameVisible(false)}
+                accessibilityRole="button"
+                accessibilityLabel={t('取消')}
+              >
+                <Text style={[styles.nameActionText, { color: palette.labelTertiary }]}>
+                  {t('取消')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.nameActionBtn, { backgroundColor: palette.tint }]}
+                activeOpacity={0.8}
+                onPress={() => submitAppName(appNameDraft)}
+                accessibilityRole="button"
+                accessibilityLabel={t('保存')}
+              >
+                <Text style={[styles.nameActionText, { color: '#FFFFFF' }]}>{t('保存')}</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
+
       <RuntimeLogViewer visible={logVisible} onClose={() => setLogVisible(false)} />
 
       <UpdateInstaller
@@ -671,7 +879,7 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { paddingBottom: 112, paddingHorizontal: 16 },
+  content: { paddingBottom: 0, paddingHorizontal: 16 },
   headerTitle: {
     fontSize: Platform.OS === 'ios' ? 25 : 16,
     lineHeight: Platform.OS === 'ios' ? 31 : 20,
@@ -694,6 +902,7 @@ const styles = StyleSheet.create({
     width: 20,
     height: 20,
     borderRadius: 7,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -723,6 +932,7 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -751,12 +961,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
+    borderCurve: 'continuous',
     marginRight: 6,
   },
   rowBadgeDot: {
     width: 7,
     height: 7,
     borderRadius: 3.5,
+    borderCurve: 'continuous',
     backgroundColor: '#FF3B30',
   },
   rowBadgeText: {
@@ -780,6 +992,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -790,6 +1003,7 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 4.5,
+    borderCurve: 'continuous',
     backgroundColor: '#FF3B30',
     borderWidth: 1.5,
   },
@@ -807,6 +1021,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 14,
+    borderCurve: 'continuous',
   },
   updateBannerPillText: {
     fontSize: 12.5,
@@ -827,6 +1042,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 16,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -835,7 +1051,13 @@ const styles = StyleSheet.create({
   accountAvatarImg: { width: 48, height: 48 },
   accountName: { fontSize: 16, fontFamily: fontFamily.system, fontWeight: '600' },
   accountSub: { fontSize: 12, fontFamily: fontFamily.system, marginTop: 3 },
-  accountStatus: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, marginRight: 2 },
+  accountStatus: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    marginRight: 2,
+  },
   accountStatusText: { fontSize: 11, fontFamily: fontFamily.system, fontWeight: '600' },
 
   memberCompact: {
@@ -853,6 +1075,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
+    borderCurve: 'continuous',
   },
   syncPillText: { fontSize: 11, fontFamily: fontFamily.system, fontWeight: '600' },
   note: {
@@ -871,6 +1094,7 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderCurve: 'continuous',
   },
   langTitle: { fontSize: 16, fontFamily: fontFamily.system, fontWeight: '700', marginBottom: 6 },
   langItem: {
@@ -880,4 +1104,45 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   langLabel: { fontSize: 15, fontFamily: fontFamily.system, fontWeight: '600' },
+  nameHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontFamily: fontFamily.system,
+    marginBottom: 12,
+  },
+  nameInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    minHeight: 46,
+    gap: 8,
+  },
+  nameInput: {
+    flex: 1,
+    fontSize: 15,
+    fontFamily: fontFamily.system,
+    paddingVertical: 10,
+  },
+  nameActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 14,
+  },
+  nameActionBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nameActionText: {
+    fontSize: 14,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+  },
 });

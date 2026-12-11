@@ -1,6 +1,7 @@
-import React, { createContext, Fragment, useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { createContext, useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppTabBar, type TabBarItem } from './AppTabBar';
 import { DuoVerticalBar } from './DuoVerticalBar';
+import { FloatingTopDockBar, type TopDockEntry } from './FloatingTopDockBar';
 import { useDuoLayout } from '../hooks/useDuoLayout';
 import {
   configureNativeTabBar,
@@ -69,22 +70,22 @@ export function useBottomDockVisible(): boolean {
   return Boolean(state && !state.hidden);
 }
 
-interface TopDockEntry {
+interface VerticalNodeEntry {
   id: string;
   node: React.ReactNode;
 }
 
-const topDockMap = new Map<string, React.ReactNode>();
+const topDockMap = new Map<string, TopDockEntry>();
 let topDockSnapshot: TopDockEntry[] = [];
 const topListeners = new Set<() => void>();
 
 function emitTopDock() {
-  topDockSnapshot = Array.from(topDockMap, ([id, node]) => ({ id, node }));
+  topDockSnapshot = Array.from(topDockMap.values());
   for (const listener of topListeners) listener();
 }
 
-export function setTopDockEntry(id: string, node: React.ReactNode) {
-  topDockMap.set(id, node);
+export function setTopDockEntry(id: string, entry: TopDockEntry) {
+  topDockMap.set(id, entry);
   emitTopDock();
 }
 
@@ -104,7 +105,7 @@ function getTopDockSnapshot() {
 }
 
 const verticalToolbarMap = new Map<string, React.ReactNode>();
-let verticalToolbarSnapshot: TopDockEntry[] = [];
+let verticalToolbarSnapshot: VerticalNodeEntry[] = [];
 const verticalToolbarListeners = new Set<() => void>();
 
 function emitVerticalToolbar() {
@@ -174,7 +175,7 @@ function getVerticalBackSnapshot() {
 }
 
 const verticalModeMap = new Map<string, React.ReactNode>();
-let verticalModeSnapshot: TopDockEntry[] = [];
+let verticalModeSnapshot: VerticalNodeEntry[] = [];
 const verticalModeListeners = new Set<() => void>();
 
 function emitVerticalMode() {
@@ -298,12 +299,6 @@ export const BottomDockHost = React.memo(function BottomDockHost() {
 
 export const TopDockHost = React.memo(function TopDockHost() {
   const entries = useSyncExternalStore(subscribeTopDock, getTopDockSnapshot, getTopDockSnapshot);
-  if (entries.length === 0) return null;
-  return (
-    <>
-      {entries.map((entry) => (
-        <Fragment key={entry.id}>{entry.node}</Fragment>
-      ))}
-    </>
-  );
+  const active = entries[entries.length - 1] ?? null;
+  return active ? <FloatingTopDockBar entry={active} /> : null;
 });

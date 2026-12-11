@@ -22,7 +22,7 @@ import {
   onApkProgress,
   openInstallPermissionSettings,
 } from '../native/ApkUpdater';
-import { buildApkAsset, findSelfHostedUrl } from '../utils/appUpdate';
+import { buildApkAsset, resolveApkDownloadUrls } from '../utils/appUpdate';
 import { formatReleaseNotesForDisplay } from '../utils/updateCache';
 import { IS_PLUS_BUILD } from '../constants/channel';
 
@@ -128,15 +128,9 @@ export default function UpdateInstaller({
     downloadInFlightRef.current = true;
     try {
       setPhase('checking');
-      const a = buildApkAsset(version, abiRef.current, IS_PLUS_BUILD ? 'plus' : 'public');
-
-      let primary = a.primaryUrl;
-      let fallback = a.fallbackUrl;
-      const selfUrl = await findSelfHostedUrl(a.assetName);
-      if (selfUrl) {
-        fallback = primary;
-        primary = selfUrl;
-      }
+      const flavor = IS_PLUS_BUILD ? 'plus' : 'public';
+      const a = buildApkAsset(version, abiRef.current, flavor);
+      const { primaryUrl, fallbackUrl } = await resolveApkDownloadUrls(a, version, flavor);
       setPhase('downloading');
       setPercent(0);
       setReceived(0);
@@ -149,7 +143,7 @@ export default function UpdateInstaller({
         setTotal(tot);
         setPercent(tot > 0 ? Math.min(100, Math.round((rec / tot) * 100)) : 0);
       });
-      const path = await downloadApk(primary, fallback, a.fileName);
+      const path = await downloadApk(primaryUrl, fallbackUrl, a.fileName);
       apkPathRef.current = path;
       cleanup();
       setPhase('installing');
@@ -357,6 +351,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 420,
     borderRadius: radiiAlias.card,
+    borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     padding: 18,
   },
@@ -365,6 +360,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 13,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -373,12 +369,13 @@ const styles = StyleSheet.create({
   notesBox: {
     maxHeight: 168,
     borderRadius: 12,
+    borderCurve: 'continuous',
     marginBottom: 14,
   },
   notesContent: { paddingHorizontal: 12, paddingVertical: 10 },
   notesText: { fontSize: 12.5, fontFamily: fontFamily.system, lineHeight: 19 },
-  track: { height: 6, borderRadius: 3, overflow: 'hidden' },
-  fill: { height: 6, borderRadius: 3 },
+  track: { height: 6, borderRadius: 3, borderCurve: 'continuous', overflow: 'hidden' },
+  fill: { height: 6, borderRadius: 3, borderCurve: 'continuous' },
   meta: { fontSize: 12, fontFamily: fontFamily.system, marginTop: 8, lineHeight: 17 },
   tip: { fontSize: 12, marginTop: 8, lineHeight: 18 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 18 },
@@ -386,6 +383,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 44,
     borderRadius: radiiAlias.button,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -6,6 +6,7 @@ import { ExoKernel } from './ExoKernel';
 import { WebKernel, WebKernelHandle } from './WebKernel';
 import { kernelForSource } from '../store/playerStore';
 import { isRtmpUrl } from '../resolve/streamResolver';
+import { claimAudioFocus } from '../../services/audioFocus';
 
 export function PlayerCore({
   onVideoSize,
@@ -113,7 +114,9 @@ export function PlayerCore({
   const handleLoad = useCallback(
     (duration: number, naturalSize?: { width: number; height: number }) => {
       setDuration(duration);
-      setState('playing');
+      if (usePlayerStore.getState().state === 'loading') {
+        setState('playing');
+      }
       if (naturalSize && naturalSize.width > 0 && naturalSize.height > 0) {
         usePlayerStore
           .getState()
@@ -127,11 +130,27 @@ export function PlayerCore({
     [setDuration, setState, onVideoSize],
   );
 
+  const abSeekAtRef = useRef(0);
   const handleProgress = useCallback(
     (t: number) => {
+      const st = usePlayerStore.getState();
+      if (
+        source?.kind !== 'live' &&
+        st.abLoopStart != null &&
+        st.abLoopEnd != null &&
+        st.abLoopEnd > st.abLoopStart + 0.5 &&
+        t >= st.abLoopEnd
+      ) {
+        const now = Date.now();
+        if (now - abSeekAtRef.current > 400) {
+          abSeekAtRef.current = now;
+          st.setSeekTarget(st.abLoopStart);
+          return;
+        }
+      }
       if (state !== 'paused') setPosition(t);
     },
-    [state, setPosition],
+    [state, setPosition, source?.kind],
   );
 
   const switchToWeb = useCallback(() => {
@@ -184,8 +203,16 @@ export function PlayerCore({
     [setError, setState, setUseWebKernel, source?.kind, source?.url, useWebKernel],
   );
 
+  const prevStateRef = useRef(state);
   useEffect(() => {
-    if (state === 'playing') liveRetry.current.count = 0;
+    const prev = prevStateRef.current;
+    prevStateRef.current = state;
+    if (state === 'playing') {
+      liveRetry.current.count = 0;
+      if (prev === 'paused' || prev === 'error') {
+        claimAudioFocus('video');
+      }
+    }
   }, [state]);
   useEffect(() => {
     liveRetry.current.count = 0;
@@ -220,7 +247,7 @@ export function PlayerCore({
 
   if (!source || !source.url) return null;
 
-  const paused = state !== 'playing';
+  const paused = state === 'paused' || state === 'error' || state === 'idle';
 
   if (lastLogged.current !== `${kernel}|${source.url}`) {
     lastLogged.current = `${kernel}|${source.url}`;
@@ -293,6 +320,9 @@ export function PlayerCore({
       onLoad={handleLoad}
       onProgress={handleProgress}
       onEnd={() => setState('paused')}
+      onPlaybackPause={() => {
+        if (usePlayerStore.getState().state === 'playing') setState('paused');
+      }}
       onFirstFrame={() => {
         if (usePlayerStore.getState().state === 'loading') setState('playing');
       }}
