@@ -1,0 +1,145 @@
+name: iOS Release IPA
+
+# 每次 push 到 feat/ios-duo 时自动在云端 macOS (Xcode 27) 构建无签名 Release .ipa，
+# 并滚动更新 GitHub Pre-release（tag: ios-latest），方便 SideStore / AltStore / TrollStore 下载。
+on:
+  push:
+    branches:
+      - feat/ios-duo
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Print build environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
+
+      - name: Quality gate
+        run: |
+          npm run typecheck
+          npm run check
+          npm run test:core
+
+      - name: Configure Xcode Node binary
+        run: echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
+
+      - name: Cache CocoaPods
+        id: pods-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-xcode27-${{ hashFiles('ios/Podfile.lock') }}
+          restore-keys: |
+            pods-xcode27-
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: |
+          if ! command -v pod >/dev/null 2>&1; then
+            gem install cocoapods --no-document
+          fi
+          if [ ! -f Pods/Manifest.lock ] || ! diff -q Podfile.lock Pods/Manifest.lock >/dev/null 2>&1; then
+            pod install --repo-update || pod install
+          else
+            echo "CocoaPods cache hit; skipping pod install."
+          fi
+
+      - name: Build unsigned Release IPA
+        env:
+          YAYA_FLAVOR: public
+          CI: 'true'
+        run: node scripts/build-ipa.js
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yaya-msg-ios-ipa-${{ github.run_number }}
+          path: |
+            dist/ios/*.ipa
+            dist/ios/SHA256SUMS-*.txt
+          retention-days: 14
+
+      - name: Publish rolling GitHub Release (ios-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          TAG="ios-latest"
+          VERSION=$(node -p "require('./app.json').expo.version")
+          SHORT_SHA="${GITHUB_SHA::7}"
+          BUILD_TIME=$(TZ=Asia/Shanghai date "+%Y-%m-%d %H:%M:%S CST")
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          IPA_FILE=$(ls dist/ios/*.ipa | head -n 1)
+          SUM_FILE=$(ls dist/ios/SHA256SUMS-*.txt | head -n 1)
+          IPA_NAME=$(basename "$IPA_FILE")
+          IPA_SIZE=$(du -h "$IPA_FILE" | awk '{print $1}')
+          SHA256_VAL=$(awk '{print $1}' "$SUM_FILE")
+
+          # 将滚动 tag ios-latest 指向当前最新提交
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          cat > /tmp/release-notes.md <<EOF
+          ## 牙牙消息 iOS 滚动测试版（v${VERSION}）
+
+          > 本 Release 由 GitHub Actions 在每次推送 \`feat/ios-duo\` 时自动覆盖更新。
+          > 产物为**无签名 Release IPA**（不含任何开发者账号信息），请使用 **SideStore / AltStore / Sideloadly / TrollStore** 安装。
+
+          - **版本**：\`v${VERSION}\` (Build #${GITHUB_RUN_NUMBER})
+          - **提交**：\`${SHORT_SHA}\` — ${COMMIT_MSG}
+          - **构建时间**：${BUILD_TIME}
+          - **安装包**：\`${IPA_NAME}\` (${IPA_SIZE})
+          - **SHA-256**：\`${SHA256_VAL}\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # 清理旧版本残余的 .ipa 与校验文件，保持滚动 Release 里永远只有最新一份
+            OLD_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
+            while IFS= read -r asset; do
+              [ -n "$asset" ] && gh release delete-asset "$TAG" "$asset" --yes || true
+            done <<< "$OLD_ASSETS"
+            gh release edit "$TAG" \
+              --title "iOS Latest (v${VERSION} · ${SHORT_SHA})" \
+              --notes-file /tmp/release-notes.md \
+              --prerelease
+            gh release upload "$TAG" "$IPA_FILE" "$SUM_FILE" --clobber
+          else
+            gh release create "$TAG" "$IPA_FILE" "$SUM_FILE" \
+              --title "iOS Latest (v${VERSION} · ${SHORT_SHA})" \
+              --notes-file /tmp/release-notes.md \
+              --prerelease
+          fi
