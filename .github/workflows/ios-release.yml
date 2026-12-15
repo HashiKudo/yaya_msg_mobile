@@ -1,6 +1,6 @@
 name: iOS Release IPA
 
-# 每次 push 到 feat/ios-duo 时自动在云端 macOS (Xcode 27) 构建无签名 Release .ipa，
+# 每次 push 到 feat/ios-duo 时自动在本机 Mac (self-hosted runner, Xcode 27) 构建无签名 Release .ipa，
 # 并滚动更新 GitHub Pre-release（tag: ios-latest），方便 SideStore / AltStore / TrollStore 下载。
 on:
   push:
@@ -21,26 +21,32 @@ concurrency:
 
 jobs:
   build-ios-ipa:
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS]
     timeout-minutes: 60
 
     steps:
+      - name: Ensure Homebrew in PATH
+        run: |
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/usr/local/bin" >> "$GITHUB_PATH"
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          clean: true
 
       - name: Print build environment
         run: |
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          pod --version
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install JS dependencies
         run: npm ci --no-audit --no-fund --legacy-peer-deps
@@ -54,28 +60,9 @@ jobs:
       - name: Configure Xcode Node binary
         run: echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
 
-      - name: Cache CocoaPods
-        id: pods-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ios/Pods
-            ~/Library/Caches/CocoaPods
-          key: pods-xcode27-${{ hashFiles('ios/Podfile.lock') }}
-          restore-keys: |
-            pods-xcode27-
-
       - name: Install CocoaPods
         working-directory: ios
-        run: |
-          if ! command -v pod >/dev/null 2>&1; then
-            gem install cocoapods --no-document
-          fi
-          if [ ! -f Pods/Manifest.lock ] || ! diff -q Podfile.lock Pods/Manifest.lock >/dev/null 2>&1; then
-            pod install --repo-update || pod install
-          else
-            echo "CocoaPods cache hit; skipping pod install."
-          fi
+        run: pod install
 
       - name: Build unsigned Release IPA
         env:
@@ -83,16 +70,7 @@ jobs:
           CI: 'true'
         run: node scripts/build-ipa.js
 
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: yaya-msg-ios-ipa-${{ github.run_number }}
-          path: |
-            dist/ios/*.ipa
-            dist/ios/SHA256SUMS-*.txt
-          retention-days: 14
-
-      - name: Publish rolling GitHub Release (ios-latest)
+      - name: Prepare rolling release (ios-latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -108,6 +86,8 @@ jobs:
           IPA_NAME=$(basename "$IPA_FILE")
           IPA_SIZE=$(du -h "$IPA_FILE" | awk '{print $1}')
           SHA256_VAL=$(awk '{print $1}' "$SUM_FILE")
+
+          echo "RELEASE_TITLE=iOS Latest (v${VERSION} · ${SHORT_SHA})" >> "$GITHUB_ENV"
 
           # 将滚动 tag ios-latest 指向当前最新提交
           git tag -f "$TAG" "$GITHUB_SHA"
@@ -126,20 +106,39 @@ jobs:
           - **SHA-256**：\`${SHA256_VAL}\`
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            # 清理旧版本残余的 .ipa 与校验文件，保持滚动 Release 里永远只有最新一份
-            OLD_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
-            while IFS= read -r asset; do
-              [ -n "$asset" ] && gh release delete-asset "$TAG" "$asset" --yes || true
-            done <<< "$OLD_ASSETS"
-            gh release edit "$TAG" \
-              --title "iOS Latest (v${VERSION} · ${SHORT_SHA})" \
-              --notes-file /tmp/release-notes.md \
-              --prerelease
-            gh release upload "$TAG" "$IPA_FILE" "$SUM_FILE" --clobber
-          else
-            gh release create "$TAG" "$IPA_FILE" "$SUM_FILE" \
-              --title "iOS Latest (v${VERSION} · ${SHORT_SHA})" \
-              --notes-file /tmp/release-notes.md \
-              --prerelease
-          fi
+          # 清理旧版本残余附件（不依赖本机安装 gh CLI，直接用 Node 内置 fetch）
+          node -e '
+          (async () => {
+            const token = process.env.GH_TOKEN;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const tag = "ios-latest";
+            const headers = {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+            };
+            const res = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers });
+            if (!res.ok) return;
+            const rel = await res.json();
+            for (const asset of rel.assets || []) {
+              const del = await fetch(`https://api.github.com/repos/${repo}/releases/assets/${asset.id}`, {
+                method: "DELETE",
+                headers,
+              });
+              console.log(`Deleted old asset ${asset.name}: ${del.status}`);
+            }
+          })().catch((err) => {
+            console.warn("Cleanup old assets skipped:", err?.message || err);
+          });
+          '
+
+      - name: Publish rolling GitHub Release (ios-latest)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-latest
+          name: ${{ env.RELEASE_TITLE }}
+          body_path: /tmp/release-notes.md
+          prerelease: true
+          files: |
+            dist/ios/*.ipa
+            dist/ios/SHA256SUMS-*.txt
