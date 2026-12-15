@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { GlassToggle } from '../components/GlassToggle';
 import { CompositeNavigationProp, useFocusEffect, useNavigation } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -49,7 +49,11 @@ function Section({
         <View style={styles.sectionTitleRow}>
           {icon ? (
             <View style={[styles.sectionIcon, { backgroundColor: palette.tintSoft }]}>
-              <MaterialCommunityIcons name={icon} size={11} color={palette.tint} />
+              <MaterialCommunityIcons
+                name={icon}
+                size={Platform.OS === 'ios' ? 16 : 11}
+                color={palette.tint}
+              />
             </View>
           ) : null}
           <Text style={[styles.sectionTitle, { color: palette.label }]}>{title}</Text>
@@ -719,24 +723,24 @@ const styles = StyleSheet.create({
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 20,
-    marginBottom: 8,
+    gap: Platform.OS === 'ios' ? 9 : 7,
+    marginTop: 22,
+    marginBottom: Platform.OS === 'ios' ? 10 : 8,
     paddingHorizontal: 4,
   },
   sectionIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: 7,
+    width: Platform.OS === 'ios' ? 28 : 20,
+    height: Platform.OS === 'ios' ? 28 : 20,
+    borderRadius: Platform.OS === 'ios' ? 9 : 7,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sectionTitle: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 18 : 13,
     fontFamily: fontFamily.system,
-    fontWeight: '600',
-    letterSpacing: 0.3,
+    fontWeight: Platform.OS === 'ios' ? '800' : '600',
+    letterSpacing: Platform.OS === 'ios' ? -0.2 : 0.3,
   },
   pageSub: {
     fontSize: 12,
@@ -749,11 +753,11 @@ const styles = StyleSheet.create({
   section: { overflow: 'hidden' },
   innerPad: { padding: 16 },
   rowLabel: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 15.5 : 13,
     fontFamily: fontFamily.system,
-    lineHeight: 19,
-    marginBottom: 6,
-    fontWeight: '600',
+    lineHeight: Platform.OS === 'ios' ? 21 : 19,
+    marginBottom: Platform.OS === 'ios' ? 8 : 6,
+    fontWeight: Platform.OS === 'ios' ? '700' : '600',
   },
   settingsDivider: { height: StyleSheet.hairlineWidth, marginHorizontal: 14 },
 

@@ -1,9 +1,25 @@
-import React, { useMemo } from 'react';
-import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  PanResponder,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import Reanimated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { fontFamily, usePalette } from '../theme';
 import { useBottomDockVisible } from './DockPortal';
+
+let persistedMasterWidth: number | null = null;
 
 export interface AdaptiveSplitViewProps {
   /** Master pane (sidebar list). Always mounted so list scroll position is preserved. */
@@ -14,12 +30,16 @@ export interface AdaptiveSplitViewProps {
   emptyDetail?: React.ReactNode;
   /** Whether split-pane mode is permitted right now (e.g. false during fullscreen video). */
   enabled?: boolean;
-  /** Target master pane width ratio relative to available stage width (default 0.38). */
+  /** Target master pane width ratio relative to available stage width (default 0.40). */
   masterRatio?: number;
-  /** Minimum master pane width in pt (default 290). */
+  /** Minimum master pane width in pt (default 280). */
   minMasterWidth?: number;
-  /** Maximum master pane width in pt (default 380). */
+  /** Maximum master pane width in pt (default 480). */
   maxMasterWidth?: number;
+  /** Allow dragging the split divider to resize master pane width (default true). */
+  resizable?: boolean;
+  /** Optional override for the hairline divider color between master and detail panes. */
+  dividerColor?: string;
   /** Optional style for the outer container. */
   style?: StyleProp<ViewStyle>;
 }
@@ -29,7 +49,8 @@ export interface AdaptiveSplitViewProps {
  *
  * - On unfolded iPhone Duo (`Platform.OS === 'ios' && duo.isUnfolded && enabled`):
  *   renders `master` and `detail` (or `emptyDetail`) side-by-side, snapping the
- *   divider to any active vertical hinge `division` reported by UIKit.
+ *   divider to any active vertical hinge `division` reported by UIKit and supporting
+ *   drag-to-resize on the center divider.
  * - On compact outer screen, standard iPhones, and Android:
  *   renders `master` with `detail` overlaid cleanly without changing single-pane behavior.
  */
@@ -38,9 +59,11 @@ export function AdaptiveSplitView({
   detail,
   emptyDetail,
   enabled = true,
-  masterRatio = 0.38,
-  minMasterWidth = 290,
-  maxMasterWidth = 380,
+  masterRatio = 0.4,
+  minMasterWidth = 280,
+  maxMasterWidth = 480,
+  resizable = true,
+  dividerColor,
   style,
 }: AdaptiveSplitViewProps) {
   const duo = useDuoLayout();
@@ -48,37 +71,47 @@ export function AdaptiveSplitView({
   const dockVisible = useBottomDockVisible();
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
 
-  const isSplit = Platform.OS === 'ios' && duo.isUnfolded && duo.isLandscape && enabled;
+  const canSplit = Platform.OS === 'ios' && duo.isUnfolded && duo.isLandscape;
+  const isSplit = canSplit && enabled;
+  // Keep splitRoot mounted when collapsing the master sidebar (e.g. entering dual-pane room live)
+  // so the left room list smoothly eases out instead of snapping away abruptly.
+  const keepSplitHost = canSplit && (enabled || detail != null);
+  const [customWidth, setCustomWidth] = useState<number | null>(() => persistedMasterWidth);
+  const [dragging, setDragging] = useState(false);
 
   const splitMetrics = useMemo(() => {
-    if (!isSplit) return null;
+    if (!keepSplitHost) return null;
     const stageWidth = Math.max(320, duo.width - stageInsets.left - stageInsets.right);
-    // Snap to vertical hinge division if UIKit reports one within usable bounds.
+    const hardMax = Math.max(
+      minMasterWidth,
+      Math.min(maxMasterWidth, Math.round(stageWidth * 0.56)),
+    );
+    // Snap to vertical hinge division if UIKit reports one within usable bounds and user hasn't dragged.
     const verticalDivision = duo.divisions.find(
       (d) =>
         d.height > d.width &&
         d.x - stageInsets.left >= 220 &&
         d.x - stageInsets.left <= stageWidth - 260,
     );
-    if (verticalDivision) {
-      return {
-        masterWidth: Math.round(verticalDivision.x - stageInsets.left),
-        dividerWidth: Math.max(1, Math.round(verticalDivision.width)),
-        isHingeGap: verticalDivision.width >= 4,
-      };
-    }
-    const target = Math.round(stageWidth * masterRatio);
-    const clamped = Math.max(
-      minMasterWidth,
-      Math.min(maxMasterWidth, Math.min(target, Math.round(stageWidth * 0.46))),
-    );
+    const defaultWidth = verticalDivision
+      ? Math.round(verticalDivision.x + verticalDivision.width / 2 - stageInsets.left)
+      : Math.max(
+          minMasterWidth,
+          Math.min(hardMax, Math.round(stageWidth * masterRatio)),
+        );
+    const activeWidth =
+      customWidth !== null
+        ? Math.max(minMasterWidth, Math.min(hardMax, Math.round(customWidth)))
+        : defaultWidth;
     return {
-      masterWidth: clamped,
+      masterWidth: activeWidth,
+      minWidth: minMasterWidth,
+      maxWidth: hardMax,
       dividerWidth: StyleSheet.hairlineWidth,
       isHingeGap: false,
     };
   }, [
-    isSplit,
+    keepSplitHost,
     duo.width,
     duo.divisions,
     stageInsets.left,
@@ -86,9 +119,98 @@ export function AdaptiveSplitView({
     masterRatio,
     minMasterWidth,
     maxMasterWidth,
+    customWidth,
   ]);
 
-  if (!isSplit || !splitMetrics) {
+  const targetMasterW = isSplit && splitMetrics ? splitMetrics.masterWidth : 0;
+  const masterWidthSv = useSharedValue(targetMasterW);
+  const masterOpacitySv = useSharedValue(Platform.OS === 'ios' ? 1 : isSplit ? 1 : 0);
+  const masterShiftSv = useSharedValue(isSplit ? 0 : -24);
+  const draggingRef = useRef(false);
+  draggingRef.current = dragging;
+  const prevIsSplitRef = useRef(isSplit);
+  const prevCanSplitRef = useRef(canSplit);
+
+  useEffect(() => {
+    const toggledSplit = prevIsSplitRef.current !== isSplit;
+    const stayedInSplitHost = prevCanSplitRef.current && canSplit;
+    prevIsSplitRef.current = isSplit;
+    prevCanSplitRef.current = canSplit;
+    if (draggingRef.current) {
+      masterWidthSv.value = targetMasterW;
+      return;
+    }
+    // Only animate width/shift when toggling sidebar visibility while already unfolded;
+    // when unfolding outer -> inner, snap immediately so iOS UIGlassEffect never mounts at width 0.
+    if (toggledSplit && stayedInSplitHost) {
+      const ease = Easing.out(Easing.cubic);
+      masterWidthSv.value = withTiming(targetMasterW, { duration: 280, easing: ease });
+      if (Platform.OS !== 'ios') {
+        masterOpacitySv.value = withTiming(isSplit ? 1 : 0, {
+          duration: isSplit ? 260 : 200,
+          easing: ease,
+        });
+      } else {
+        // Never animate opacity < 1 on iOS ancestors of UIGlassEffect (breaks backdrop sampling).
+        masterOpacitySv.value = 1;
+      }
+      masterShiftSv.value = withTiming(isSplit ? 0 : -24, { duration: 260, easing: ease });
+    } else {
+      masterWidthSv.value = targetMasterW;
+      masterOpacitySv.value = Platform.OS === 'ios' ? 1 : isSplit ? 1 : 0;
+      masterShiftSv.value = isSplit ? 0 : -24;
+    }
+  }, [canSplit, isSplit, targetMasterW, masterWidthSv, masterOpacitySv, masterShiftSv]);
+
+  const masterOuterAnimStyle = useAnimatedStyle(() => ({
+    width: masterWidthSv.value,
+  }));
+  const masterInnerAnimStyle = useAnimatedStyle(() =>
+    Platform.OS === 'ios'
+      ? {
+          transform: [{ translateX: masterShiftSv.value }],
+        }
+      : {
+          opacity: masterOpacitySv.value,
+          transform: [{ translateX: masterShiftSv.value }],
+        },
+  );
+
+  const dragStateRef = useRef({ startW: 380, minW: 280, maxW: 480 });
+  if (splitMetrics) {
+    dragStateRef.current.minW = splitMetrics.minWidth;
+    dragStateRef.current.maxW = splitMetrics.maxWidth;
+  }
+  const activeWidthRef = useRef(splitMetrics?.masterWidth ?? 380);
+  activeWidthRef.current = splitMetrics?.masterWidth ?? 380;
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => resizable,
+        onMoveShouldSetPanResponder: (_evt, g) => resizable && Math.abs(g.dx) > 2,
+        onPanResponderGrant: () => {
+          dragStateRef.current.startW = activeWidthRef.current;
+          setDragging(true);
+        },
+        onPanResponderMove: (_evt, g) => {
+          const { startW, minW, maxW } = dragStateRef.current;
+          const next = Math.max(minW, Math.min(maxW, Math.round(startW + g.dx)));
+          persistedMasterWidth = next;
+          masterWidthSv.value = next;
+          setCustomWidth(next);
+        },
+        onPanResponderRelease: () => {
+          setDragging(false);
+        },
+        onPanResponderTerminate: () => {
+          setDragging(false);
+        },
+      }),
+    [resizable, masterWidthSv],
+  );
+
+  if (!keepSplitHost || !splitMetrics) {
     return (
       <View style={[styles.singleRoot, style]}>
         {master}
@@ -99,16 +221,55 @@ export function AdaptiveSplitView({
 
   return (
     <View style={[styles.splitRoot, style]}>
-      <View style={[styles.masterPane, { width: splitMetrics.masterWidth }]}>{master}</View>
-      <View
-        style={[
-          styles.divider,
-          {
-            width: splitMetrics.dividerWidth,
-            backgroundColor: splitMetrics.isHingeGap ? 'transparent' : palette.hairline,
-          },
-        ]}
-      />
+      <Reanimated.View
+        pointerEvents={isSplit ? 'auto' : 'none'}
+        style={[styles.masterPane, masterOuterAnimStyle]}
+      >
+        <Reanimated.View
+          style={[styles.masterInner, { width: splitMetrics.masterWidth }, masterInnerAnimStyle]}
+        >
+          {master}
+        </Reanimated.View>
+      </Reanimated.View>
+      {isSplit ? (
+        <View
+          style={[
+            styles.divider,
+            {
+              width: splitMetrics.dividerWidth,
+              backgroundColor: dragging
+                ? palette.tint
+                : splitMetrics.isHingeGap
+                  ? 'transparent'
+                  : (dividerColor ?? palette.hairline),
+            },
+          ]}
+        />
+      ) : null}
+      {isSplit && resizable ? (
+        <View
+          {...panResponder.panHandlers}
+          style={[
+            styles.resizeHitZone,
+            { left: splitMetrics.masterWidth - 11 },
+          ]}
+        >
+          <View
+            pointerEvents="none"
+            style={[
+              styles.resizeGrabPill,
+              {
+                backgroundColor: dragging
+                  ? palette.tint
+                  : palette.name === 'dark'
+                    ? 'rgba(255,255,255,0.28)'
+                    : 'rgba(15,23,42,0.18)',
+                opacity: dragging ? 0.95 : 0.6,
+              },
+            ]}
+          />
+        </View>
+      ) : null}
       <View style={styles.detailPane}>{detail ?? emptyDetail ?? null}</View>
     </View>
   );
@@ -150,9 +311,27 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     overflow: 'hidden',
   },
+  masterInner: {
+    height: '100%',
+  },
   divider: {
     height: '100%',
     flexShrink: 0,
+  },
+  resizeHitZone: {
+    position: 'absolute',
+    top: '30%',
+    bottom: '30%',
+    width: 22,
+    zIndex: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resizeGrabPill: {
+    width: 4,
+    height: 36,
+    borderRadius: 2,
+    borderCurve: 'continuous',
   },
   detailPane: {
     flex: 1,

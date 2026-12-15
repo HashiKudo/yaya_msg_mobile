@@ -17,6 +17,8 @@ import {
   Keyboard,
   type LayoutChangeEvent,
   Modal,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   StyleSheet,
@@ -47,7 +49,7 @@ import { EmptyState, ErrorState } from '../components/StateViews';
 import ScreenHeader from '../components/ScreenHeader';
 import { HeaderAction } from '../components/HeaderAction';
 import { AdaptiveSplitView, SplitEmptyPane } from '../components/AdaptiveSplitView';
-import { useDuoLayout } from '../hooks/useDuoLayout';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { formatTimestamp, toMs } from '../utils/format';
 import {
   errorMessage,
@@ -93,6 +95,7 @@ import { VoiceMessageBar } from '../components/VoiceMessageBar';
 import { enqueueDownload } from '../services/downloads';
 import { shareRemoteImage } from '../services/shareImage';
 import { UserProfileSheet, type UserProfileTarget } from '../components/UserProfileSheet';
+import { IosGlassActionMenu, type GlassActionItem } from '../components/IosGlassActionMenu';
 import { resolvePrivateAvatar } from '../utils/mediaUrl';
 import { tokenHash } from '../utils/tokenHash';
 import {
@@ -357,6 +360,7 @@ function renderRichEmojiText(
 const DM_LIST_PROPS = {
   keyboardDismissMode: 'on-drag' as const,
   keyboardShouldPersistTaps: 'handled' as const,
+  showsVerticalScrollIndicator: false,
 };
 
 const PrivateComposerBar = React.memo(function PrivateComposerBar({
@@ -389,7 +393,6 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
   onSendText: (text: string) => Promise<boolean>;
 }) {
   const palette = usePalette();
-  const resolvedTheme = useResolvedTheme();
   const { t } = useI18n();
   const [draft, setDraft] = useState('');
 
@@ -401,8 +404,7 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
   const memberSendDisabled = loading || !trimmed || activeFlipCost <= 0;
   const dmSendDisabled = loading || !trimmed;
   const mutedTextColor = Platform.OS === 'ios' ? palette.labelSecondary : palette.labelTertiary;
-  const iosGlassTint =
-    resolvedTheme === 'dark' ? 'rgba(20,22,30,0.34)' : 'rgba(255,255,255,0.34)';
+  const isIos = Platform.OS === 'ios';
 
   const submit = async () => {
     if (!trimmed) return;
@@ -420,6 +422,38 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
                 const costVal = Number(p.privateCost);
                 const open = costVal > 0;
                 const active = open && flipType === p.answerType;
+                const chipLabel = `${flipTypeName(p.answerType)}·${open ? costVal : t('未开放')}`;
+                if (isIos) {
+                  return (
+                    <ScalePressable
+                      key={p.answerType}
+                      disabled={!open}
+                      pressedScale={0.94}
+                      onPress={() => open && onSelectFlipType(Number(p.answerType) || 0)}
+                    >
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive={open}
+                        borderRadius={14}
+                        tintColor={active ? palette.tint : undefined}
+                        style={[
+                          styles.flipTierChip,
+                          styles.iosGlassBtn,
+                          !open && styles.flipTierDisabled,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.flipTierText,
+                            { color: active ? palette.onTint : palette.label },
+                          ]}
+                        >
+                          {chipLabel}
+                        </Text>
+                      </LiquidGlassView>
+                    </ScalePressable>
+                  );
+                }
                 return (
                   <ScalePressable
                     key={p.answerType}
@@ -442,7 +476,7 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
                         { color: active ? palette.onTint : palette.labelSecondary },
                       ]}
                     >
-                      {flipTypeName(p.answerType)}·{open ? costVal : t('未开放')}
+                      {chipLabel}
                     </Text>
                   </ScalePressable>
                 );
@@ -453,16 +487,32 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
               </Text>
             )}
           </View>
-          <ScalePressable
-            pressedScale={0.94}
-            onPress={onRecharge}
-            style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
-          >
-            <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
-              {money ? `${t('余额 {money}', { money })} · ` : ''}
-              {t('充值')}
-            </Text>
-          </ScalePressable>
+          {isIos ? (
+            <ScalePressable pressedScale={0.94} onPress={onRecharge}>
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={14}
+                style={[styles.flipRechargePill, styles.iosGlassBtn]}
+              >
+                <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
+                  {money ? `${t('余额 {money}', { money })} · ` : ''}
+                  {t('充值')}
+                </Text>
+              </LiquidGlassView>
+            </ScalePressable>
+          ) : (
+            <ScalePressable
+              pressedScale={0.94}
+              onPress={onRecharge}
+              style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
+            >
+              <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
+                {money ? `${t('余额 {money}', { money })} · ` : ''}
+                {t('充值')}
+              </Text>
+            </ScalePressable>
+          )}
         </View>
 
         <View style={[styles.composerDivider, { backgroundColor: composerBorder }]} />
@@ -484,45 +534,76 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
             >
               {draft.length}/200
             </Text>
-            <ScalePressable
-              style={[
-                styles.memberSendBtn,
-                { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
-              ]}
-              onPress={() => {
-                void submit();
-              }}
-              disabled={memberSendDisabled}
-              pressedScale={0.95}
-            >
-              <Text
-                style={[
-                  styles.composerSendText,
-                  { color: memberSendDisabled ? mutedTextColor : palette.onTint },
-                ]}
+            {isIos ? (
+              <ScalePressable
+                onPress={() => {
+                  void submit();
+                }}
+                disabled={memberSendDisabled}
+                pressedScale={0.95}
               >
-                {loading
-                  ? t('发送中')
-                  : activeFlipCost > 0
-                    ? `${activeFlipCost} ${t('翻牌')}`
-                    : t('翻牌')}
-              </Text>
-            </ScalePressable>
+                <LiquidGlassView
+                  variant="regular"
+                  interactive={!memberSendDisabled}
+                  borderRadius={19}
+                  tintColor={!memberSendDisabled ? palette.tint : undefined}
+                  style={[
+                    styles.memberSendBtn,
+                    styles.iosGlassBtn,
+                    memberSendDisabled && styles.sendBtnDisabledIos,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.composerSendText,
+                      { color: memberSendDisabled ? mutedTextColor : palette.onTint },
+                    ]}
+                  >
+                    {loading
+                      ? t('发送中')
+                      : activeFlipCost > 0
+                        ? `${activeFlipCost} ${t('翻牌')}`
+                        : t('翻牌')}
+                  </Text>
+                </LiquidGlassView>
+              </ScalePressable>
+            ) : (
+              <ScalePressable
+                style={[
+                  styles.memberSendBtn,
+                  { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
+                ]}
+                onPress={() => {
+                  void submit();
+                }}
+                disabled={memberSendDisabled}
+                pressedScale={0.95}
+              >
+                <Text
+                  style={[
+                    styles.composerSendText,
+                    { color: memberSendDisabled ? mutedTextColor : palette.onTint },
+                  ]}
+                >
+                  {loading
+                    ? t('发送中')
+                    : activeFlipCost > 0
+                      ? `${activeFlipCost} ${t('翻牌')}`
+                      : t('翻牌')}
+                </Text>
+              </ScalePressable>
+            )}
           </View>
         </View>
       </>
     );
 
-    return Platform.OS === 'ios' ? (
+    return isIos ? (
       <LiquidGlassView
         variant="regular"
+        interactive={false}
         borderRadius={24}
-        tintColor={iosGlassTint}
-        style={[
-          styles.memberComposerCard,
-          styles.iosComposerGlass,
-          { borderColor: composerBorder },
-        ]}
+        style={[styles.memberComposerCard, styles.iosComposerGlass]}
       >
         {memberComposerInner}
       </LiquidGlassView>
@@ -548,15 +629,33 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
 
   const dmComposerInner = (
     <>
-      <ScalePressable
-        style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
-        onPress={onPickImage}
-        disabled={loading}
-        pressedScale={0.92}
-        accessibilityLabel={t('图片')}
-      >
-        <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
-      </ScalePressable>
+      {isIos ? (
+        <ScalePressable
+          onPress={onPickImage}
+          disabled={loading}
+          pressedScale={0.92}
+          accessibilityLabel={t('图片')}
+        >
+          <LiquidGlassView
+            variant="regular"
+            interactive={!loading}
+            borderRadius={19}
+            style={[styles.imgPickerBtn, styles.iosGlassBtn]}
+          >
+            <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
+          </LiquidGlassView>
+        </ScalePressable>
+      ) : (
+        <ScalePressable
+          style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
+          onPress={onPickImage}
+          disabled={loading}
+          pressedScale={0.92}
+          accessibilityLabel={t('图片')}
+        >
+          <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
+        </ScalePressable>
+      )}
       <TextInput
         style={[styles.composerInput, styles.dmComposerInput, { color: palette.label }]}
         placeholder={t('输入内容...')}
@@ -565,35 +664,66 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
         onChangeText={setDraft}
         multiline
       />
-      <ScalePressable
-        style={[
-          styles.dmSendBtn,
-          { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
-        ]}
-        onPress={() => {
-          void submit();
-        }}
-        disabled={dmSendDisabled}
-        pressedScale={0.95}
-      >
-        <Text
-          style={[
-            styles.composerSendText,
-            { color: dmSendDisabled ? mutedTextColor : palette.onTint },
-          ]}
+      {isIos ? (
+        <ScalePressable
+          onPress={() => {
+            void submit();
+          }}
+          disabled={dmSendDisabled}
+          pressedScale={0.95}
         >
-          {loading ? t('发送中') : t('发送')}
-        </Text>
-      </ScalePressable>
+          <LiquidGlassView
+            variant="regular"
+            interactive={!dmSendDisabled}
+            borderRadius={19}
+            tintColor={!dmSendDisabled ? palette.tint : undefined}
+            style={[
+              styles.dmSendBtn,
+              styles.iosGlassBtn,
+              dmSendDisabled && styles.sendBtnDisabledIos,
+            ]}
+          >
+            <Text
+              style={[
+                styles.composerSendText,
+                { color: dmSendDisabled ? mutedTextColor : palette.onTint },
+              ]}
+            >
+              {loading ? t('发送中') : t('发送')}
+            </Text>
+          </LiquidGlassView>
+        </ScalePressable>
+      ) : (
+        <ScalePressable
+          style={[
+            styles.dmSendBtn,
+            { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
+          ]}
+          onPress={() => {
+            void submit();
+          }}
+          disabled={dmSendDisabled}
+          pressedScale={0.95}
+        >
+          <Text
+            style={[
+              styles.composerSendText,
+              { color: dmSendDisabled ? mutedTextColor : palette.onTint },
+            ]}
+          >
+            {loading ? t('发送中') : t('发送')}
+          </Text>
+        </ScalePressable>
+      )}
     </>
   );
 
-  return Platform.OS === 'ios' ? (
+  return isIos ? (
     <LiquidGlassView
       variant="regular"
+      interactive={false}
       borderRadius={25}
-      tintColor={iosGlassTint}
-      style={[styles.dmComposerPill, styles.iosComposerGlass, { borderColor: composerBorder }]}
+      style={[styles.dmComposerPill, styles.iosComposerGlass]}
     >
       {dmComposerInner}
     </LiquidGlassView>
@@ -710,7 +840,9 @@ export default function PrivateMessagesScreen() {
   const { t } = useI18n();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const [composerHeight, setComposerHeight] = useState(124);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const handleComposerLayout = useCallback((e: LayoutChangeEvent) => {
     const h = Math.ceil(e.nativeEvent.layout.height);
     if (h > 36) {
@@ -718,6 +850,40 @@ export default function PrivateMessagesScreen() {
     }
   }, []);
   const isSplitPane = Platform.OS === 'ios' && duo.isUnfolded && duo.isLandscape;
+  const masterStageLeft = stageInsets.left;
+  const masterStageRight = isSplitPane ? 0 : stageInsets.right;
+  const detailStageLeft = isSplitPane ? 0 : stageInsets.left;
+  const detailStageRight = stageInsets.right;
+  const masterHeaderStageStyle =
+    masterStageLeft > 0 || masterStageRight > 0
+      ? {
+          paddingLeft: Math.max(
+            12,
+            duo.topBarInsets.left > 0 ? duo.topBarInsets.left + 8 : 12,
+            masterStageLeft > 0 ? masterStageLeft + 12 : 12,
+          ),
+          paddingRight: Math.max(
+            12,
+            !isSplitPane && duo.topBarInsets.right > 0 ? duo.topBarInsets.right + 8 : 12,
+            masterStageRight > 0 ? masterStageRight + 12 : 12,
+          ),
+        }
+      : undefined;
+  const detailHeaderStageStyle =
+    detailStageLeft > 0 || detailStageRight > 0
+      ? {
+          paddingLeft: Math.max(
+            12,
+            !isSplitPane && duo.topBarInsets.left > 0 ? duo.topBarInsets.left + 8 : 12,
+            detailStageLeft > 0 ? detailStageLeft + 12 : 12,
+          ),
+          paddingRight: Math.max(
+            12,
+            duo.topBarInsets.right > 0 ? duo.topBarInsets.right + 8 : 12,
+            detailStageRight > 0 ? detailStageRight + 12 : 12,
+          ),
+        }
+      : undefined;
   const members = useMemberStore((s) => s.members);
 
   const memberById = useMemo(() => {
@@ -2748,6 +2914,7 @@ export default function PrivateMessagesScreen() {
       <ScreenHeader
         title={t('私信列表')}
         paneRole={isSplitPane ? 'master' : 'full'}
+        style={masterHeaderStageStyle}
         right={
           !sel || isSplitPane ? (
             <HeaderAction label={t('刷新')} onPress={() => loadConvs(true)} />
@@ -2760,12 +2927,20 @@ export default function PrivateMessagesScreen() {
           extraData={isSplitPane ? selectedConvTargetId : undefined}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
           maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           keyExtractor={(item) => item.key}
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
-          contentContainerStyle={[styles.convList, { paddingBottom: convListBottomPadding }]}
+          contentContainerStyle={[
+            styles.convList,
+            {
+              paddingLeft: 14 + masterStageLeft,
+              paddingRight: 14 + masterStageRight,
+              paddingBottom: convListBottomPadding,
+            },
+          ]}
           renderItem={({ item }) => {
             if (item.type === 'header') {
               return (
@@ -2784,6 +2959,76 @@ export default function PrivateMessagesScreen() {
             const isSelected = isSplitPane && selectedConvTargetId === convTarget;
             const convMember = memberById.get(convTarget);
             const convAvatarUrl = peerAvatarUrl(conv, convMember);
+            const convCardContent = (
+              <>
+                <ScalePressable
+                  style={[styles.convAvatar, { backgroundColor: palette.fill2 }]}
+                  onPress={() =>
+                    setProfileTarget({
+                      userId: convTarget,
+                      nick: name,
+                      avatar: convAvatarUrl,
+                    })
+                  }
+                  accessibilityLabel={t('头像')}
+                >
+                  {convAvatarUrl ? (
+                    <NetworkImage
+                      source={{ uri: convAvatarUrl }}
+                      style={styles.convAvatarImg}
+                      resizeMode="cover"
+                      thumbnail={AVATAR_THUMB_WIDTH}
+                      fallbackIcon="account"
+                    />
+                  ) : (
+                    <MaterialCommunityIcons
+                      name="account"
+                      size={22}
+                      color={palette.labelTertiary}
+                    />
+                  )}
+                </ScalePressable>
+                <View style={styles.convInfo}>
+                  <View style={styles.convTitleRow}>
+                    <View style={styles.convTitleLeft}>
+                      <Text style={[styles.convName, { color: palette.label }]} numberOfLines={1}>
+                        {name}
+                      </Text>
+                      {isPinned ? (
+                        <View style={[styles.pinTag, { backgroundColor: palette.tintSoft }]}>
+                          <MaterialCommunityIcons name="pin" size={11} color={palette.tint} />
+                        </View>
+                      ) : null}
+                    </View>
+                    {latestTime > 0 ? (
+                      <Text
+                        style={[styles.convTime, { color: palette.labelTertiary }]}
+                        numberOfLines={1}
+                      >
+                        {formatTimestamp(latestTime).slice(5, 16)}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.convMetaRow}>
+                    <Text
+                      style={[styles.convPrev, { color: palette.labelSecondary }]}
+                      numberOfLines={1}
+                    >
+                      {formatPrivateConversationPreview(
+                        conv,
+                        richPreviews[convTarget] || null,
+                        latestTime,
+                      )}
+                    </Text>
+                    {unread > 0 ? (
+                      <View style={[styles.badge, { backgroundColor: palette.tint }]}>
+                        <Text style={styles.badgeT}>{unread > 99 ? '99+' : unread}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+              </>
+            );
             return (
               <TouchableOpacity
                 onPress={() => openConv(conv)}
@@ -2791,88 +3036,32 @@ export default function PrivateMessagesScreen() {
                 activeOpacity={0.86}
                 style={styles.convItemOuter}
               >
-                <View
-                  style={[
-                    styles.convCard,
-                    {
-                      backgroundColor: isSelected ? palette.tintSoft : listCardBg,
-                      borderColor: isSelected ? palette.tint : palette.innerStroke,
-                    },
-                  ]}
-                >
-                    <ScalePressable
-                      style={[styles.convAvatar, { backgroundColor: palette.fill2 }]}
-                      onPress={() =>
-                        setProfileTarget({
-                          userId: convTarget,
-                          nick: name,
-                          avatar: convAvatarUrl,
-                        })
-                      }
-                      accessibilityLabel={t('头像')}
-                    >
-                      {convAvatarUrl ? (
-                        <NetworkImage
-                          source={{ uri: convAvatarUrl }}
-                          style={styles.convAvatarImg}
-                          resizeMode="cover"
-                          thumbnail={AVATAR_THUMB_WIDTH}
-                          fallbackIcon="account"
-                        />
-                      ) : (
-                        <MaterialCommunityIcons
-                          name="account"
-                          size={22}
-                          color={palette.labelTertiary}
-                        />
-                      )}
-                    </ScalePressable>
-                    <View style={styles.convInfo}>
-                      <View style={styles.convTitleRow}>
-                        <View style={styles.convTitleLeft}>
-                          <Text
-                            style={[styles.convName, { color: palette.label }]}
-                            numberOfLines={1}
-                          >
-                            {name}
-                          </Text>
-                          {isPinned ? (
-                            <View style={[styles.pinTag, { backgroundColor: palette.tintSoft }]}>
-                              <MaterialCommunityIcons name="pin" size={11} color={palette.tint} />
-                            </View>
-                          ) : null}
-                        </View>
-                        {latestTime > 0 ? (
-                          <Text
-                            style={[styles.convTime, { color: palette.labelTertiary }]}
-                            numberOfLines={1}
-                          >
-                            {formatTimestamp(latestTime).slice(5, 16)}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <View style={styles.convMetaRow}>
-                        <Text
-                          style={[styles.convPrev, { color: palette.labelSecondary }]}
-                          numberOfLines={1}
-                        >
-                          {formatPrivateConversationPreview(
-                            conv,
-                            richPreviews[convTarget] || null,
-                            latestTime,
-                          )}
-                        </Text>
-                        {unread > 0 ? (
-                          <View style={[styles.badge, { backgroundColor: palette.tint }]}>
-                            <Text style={styles.badgeT}>{unread > 99 ? '99+' : unread}</Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    </View>
+                {Platform.OS === 'ios' ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={22}
+                    tintColor={isSelected ? palette.tintSoft : undefined}
+                    style={[styles.convCard, styles.convCardIos]}
+                  >
+                    {convCardContent}
+                  </LiquidGlassView>
+                ) : (
+                  <View
+                    style={[
+                      styles.convCard,
+                      {
+                        backgroundColor: isSelected ? palette.tintSoft : listCardBg,
+                        borderColor: isSelected ? palette.tint : palette.innerStroke,
+                      },
+                    ]}
+                  >
+                    {convCardContent}
                   </View>
-                </TouchableOpacity>
-              );
-            }}
+                )}
+              </TouchableOpacity>
+            );
+          }}
             ListEmptyComponent={
               convLoading ? (
                 <CenterSpinner text={t('正在加载会话…')} />
@@ -2894,13 +3083,45 @@ export default function PrivateMessagesScreen() {
 
   const bottomTabClearance =
     Platform.OS === 'ios' && dockVisible && duo.railPlacement === 'bottom' ? 76 : 0;
+  // Native iOS 27 vertical UITabBar capsule sits ~19pt above bottom on outer portrait & inner
+  // landscape (~14pt on outer landscape). Match its bottom edge directly instead of safe.bottom
+  // (which inflates to 34pt on outer portrait and lifts the composer above the tab bar).
+  const verticalBarBottomInset = duo.isCompact && duo.isLandscape ? 14 : 19;
+  const iosComposerBaseBottom =
+    duo.railPlacement !== 'bottom'
+      ? verticalBarBottomInset
+      : bottomTabClearance > 0
+        ? Math.max(10, insets.bottom > 0 ? insets.bottom - 4 : 10) + bottomTabClearance
+        : Math.max(14, insets.bottom);
   const composerBottom =
-    keyboardHeight > 0 ? keyboardHeight + 6 : inputBarSafeBottom + bottomTabClearance + 4;
+    keyboardHeight > 0
+      ? keyboardHeight + 6
+      : Platform.OS === 'ios'
+        ? iosComposerBaseBottom
+        : inputBarSafeBottom + bottomTabClearance + 4;
+  useEffect(() => {
+    setShowScrollBottom(false);
+  }, [dmTargetId]);
+  const handleChatScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e?.nativeEvent?.contentOffset?.y ?? 0;
+    setShowScrollBottom((prev) => {
+      const next = y > 90;
+      return prev === next ? prev : next;
+    });
+  }, []);
+  const dmListProps = useMemo(
+    () => ({
+      ...DM_LIST_PROPS,
+      onScroll: handleChatScroll,
+      scrollEventThrottle: 32,
+    }),
+    [handleChatScroll],
+  );
   const renderChatBottomSpacer = useCallback(
     () => (
       <View
         style={{
-          height: Platform.OS === 'ios' ? composerHeight + composerBottom + 20 : 28,
+          height: Platform.OS === 'ios' ? composerHeight + composerBottom + 14 : 28,
         }}
       />
     ),
@@ -2938,6 +3159,7 @@ export default function PrivateMessagesScreen() {
               title={dmPeerName}
               onTitlePress={openPeerProfile}
               titleAccessibilityLabel={t('查看资料')}
+              style={detailHeaderStageStyle}
               titleBadge={
                 member ? (
                   <View style={[styles.headerRolePill, { backgroundColor: palette.tintSoft }]}>
@@ -2981,7 +3203,14 @@ export default function PrivateMessagesScreen() {
               }
             />
 
-            <View style={styles.screen}>
+            <View
+              style={[
+                styles.screen,
+                detailStageLeft > 0 || detailStageRight > 0
+                  ? { paddingLeft: detailStageLeft, paddingRight: detailStageRight }
+                  : null,
+              ]}
+            >
               <Chat
                 messages={dmIms}
                 theme={DM_CHAT_THEME as any}
@@ -2989,7 +3218,7 @@ export default function PrivateMessagesScreen() {
                 locale="zh"
                 messagesContainerRef={flatRef as any}
                 renderMessage={renderPrivateMessageRow as any}
-                isScrollToBottomEnabled
+                isScrollToBottomEnabled={Platform.OS !== 'ios'}
                 scrollToBottomOffset={80}
                 renderDay={DM_NO_DAY}
                 renderFooter={renderChatBottomSpacer}
@@ -2998,17 +3227,51 @@ export default function PrivateMessagesScreen() {
                 onSend={handleChatSend}
                 renderInputToolbar={DM_NO_INPUT_TOOLBAR}
                 loadEarlierMessagesProps={dmLoadEarlierProps}
-                listProps={DM_LIST_PROPS}
+                listProps={Platform.OS === 'ios' ? dmListProps : DM_LIST_PROPS}
               />
             </View>
+
+            {Platform.OS === 'ios' && showScrollBottom ? (
+              <ScalePressable
+                pressedScale={0.92}
+                onPress={() => {
+                  try {
+                    flatRef.current?.scrollToOffset?.({ offset: 0, animated: true });
+                  } catch {}
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={t('回到底部')}
+                style={[
+                  styles.iosScrollBottomWrap,
+                  {
+                    bottom: composerHeight + composerBottom + 10,
+                    right: detailStageRight + 14,
+                  },
+                ]}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={20}
+                  style={styles.iosScrollBottomGlass}
+                >
+                  <MaterialCommunityIcons name="chevron-down" size={22} color={palette.label} />
+                </LiquidGlassView>
+              </ScalePressable>
+            ) : null}
 
             <View
               onLayout={handleComposerLayout}
               pointerEvents="box-none"
               style={
                 Platform.OS === 'ios'
-                  ? [styles.iosFloatingComposerWrap, { bottom: composerBottom }]
-                  : undefined
+                  ? [
+                      styles.iosFloatingComposerWrap,
+                      { bottom: composerBottom, left: detailStageLeft, right: detailStageRight },
+                    ]
+                  : detailStageLeft > 0 || detailStageRight > 0
+                    ? { paddingLeft: detailStageLeft, paddingRight: detailStageRight }
+                    : undefined
               }
             >
               <PrivateComposerBar
@@ -3079,29 +3342,133 @@ export default function PrivateMessagesScreen() {
             </Modal>
           ) : null}
 
-          <Modal
-            visible={!!activeActionMsg}
-            transparent
-            animationType="slide"
-            statusBarTranslucent
-            navigationBarTranslucent
-            onRequestClose={closeActionSheet}
-          >
-            <Pressable style={styles.actionSheetShade} onPress={closeActionSheet}>
-              <Pressable
-                style={[
-                  styles.actionSheetPanel,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                    paddingBottom: Math.max(20, insets.bottom + 12),
-                  },
-                ]}
-                onPress={() => undefined}
+          {activeActionMsg ? (
+            Platform.OS === 'ios' ? (
+              <IosGlassActionMenu
+                visible
+                title={`${t('发送时间')} · ${activeActionMsg.exactTimeLabel || t('未知时间')}`}
+                subtitle={
+                  activeActionMsg.flipCard?.question ||
+                  activeActionMsg.flipCard?.answerText ||
+                  (!isMediaPlaceholderText(activeActionMsg.text)
+                    ? activeActionMsg.text
+                    : undefined)
+                }
+                onClose={closeActionSheet}
+                items={(() => {
+                  const list: GlassActionItem[] = [];
+                  const hasText = activeActionMsg.flipCard
+                    ? Boolean(
+                        activeActionMsg.flipCard.question ||
+                        activeActionMsg.flipCard.answerText,
+                      )
+                    : !isMediaPlaceholderText(activeActionMsg.text);
+                  if (hasText) {
+                    list.push({
+                      key: 'copy',
+                      icon: 'content-copy',
+                      label: t('复制文字'),
+                      onPress: () => {
+                        const target = activeActionMsg;
+                        closeActionSheet();
+                        copyActionMsgText(target);
+                      },
+                    });
+                  }
+                  if (activeActionMsg.media?.url) {
+                    list.push({
+                      key: 'download',
+                      icon: 'download-outline',
+                      label:
+                        activeActionMsg.media.type === 'image' ? t('保存图片') : t('下载媒体'),
+                      tint: true,
+                      onPress: () => {
+                        const target = activeActionMsg;
+                        closeActionSheet();
+                        downloadActionMsgMedia(target);
+                      },
+                    });
+                  }
+                  if (!isMemberThread) {
+                    if (activeActionMsg.isMine && realServerMsgId(activeActionMsg.original)) {
+                      list.push({
+                        key: 'delete',
+                        icon: 'trash-can-outline',
+                        label: t('删除消息'),
+                        danger: true,
+                        onPress: () => {
+                          const target = activeActionMsg.original;
+                          closeActionSheet();
+                          setTimeout(() => confirmDeletePrivateMessage(target), 240);
+                        },
+                      });
+                    }
+                  } else if (
+                    activeActionMsg.isMine &&
+                    isPrivateFlipQuestionMessage(activeActionMsg.original)
+                  ) {
+                    if (actionFlipMatch?.actionMode === 'withdraw') {
+                      list.push({
+                        key: 'withdraw',
+                        icon: 'undo-variant',
+                        label: t('撤回翻牌'),
+                        danger: true,
+                        onPress: () => {
+                          const target = activeActionMsg;
+                          const match = actionFlipMatch;
+                          closeActionSheet();
+                          setTimeout(() => confirmWithdrawPmFlip(target, match), 240);
+                        },
+                      });
+                    } else if (actionFlipMatch?.actionMode === 'delete') {
+                      list.push({
+                        key: 'delete-flip',
+                        icon: 'trash-can-outline',
+                        label: t('删除消息'),
+                        danger: true,
+                        onPress: () => {
+                          const target = activeActionMsg;
+                          const match = actionFlipMatch;
+                          closeActionSheet();
+                          setTimeout(() => confirmDeletePmFlip(target, match), 240);
+                        },
+                      });
+                    } else if (actionSheetFlipLoading) {
+                      list.push({
+                        key: 'loading-flip',
+                        icon: 'clock-outline',
+                        label: t('正在查询翻牌状态...'),
+                        loading: true,
+                        disabled: true,
+                        onPress: () => undefined,
+                      });
+                    }
+                  }
+                  return list;
+                })()}
+              />
+            ) : (
+              <Modal
+                visible
+                transparent
+                animationType="slide"
+                statusBarTranslucent
+                navigationBarTranslucent
+                onRequestClose={closeActionSheet}
               >
-                <View style={[styles.actionHandle, { backgroundColor: palette.fill3 }]} />
-                {activeActionMsg ? (
-                  <>
+                <Pressable style={styles.actionSheetShade} onPress={closeActionSheet}>
+                  <Pressable
+                    style={[
+                      styles.actionSheetPanel,
+                      {
+                        backgroundColor: palette.surface,
+                        borderColor: palette.hairline,
+                        paddingBottom: Math.max(20, insets.bottom + 12),
+                      },
+                    ]}
+                    onPress={() => undefined}
+                  >
+                    <View style={[styles.actionHandle, { backgroundColor: palette.fill3 }]} />
                     <View style={[styles.msgTimeMetaCard, { backgroundColor: palette.fill2 }]}>
                       <View style={styles.msgTimeMetaRow}>
                         <Text style={[styles.msgTimeMetaLabel, { color: palette.labelSecondary }]}>
@@ -3247,11 +3614,11 @@ export default function PrivateMessagesScreen() {
                         </View>
                       ) : null
                     ) : null}
-                  </>
-                ) : null}
-              </Pressable>
-            </Pressable>
-          </Modal>
+                  </Pressable>
+                </Pressable>
+              </Modal>
+            )
+          ) : null}
         </Reanimated.View>
       ) : null;
 
@@ -3273,131 +3640,200 @@ export default function PrivateMessagesScreen() {
         }
       />
 
-      <Modal
-        visible={!!actionConv}
-        transparent
-        animationType="slide"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setActionConv(null)}
-      >
-        <Pressable style={styles.actionSheetShade} onPress={() => setActionConv(null)}>
-          <Pressable
-            style={[
-              styles.actionSheetPanel,
+      {actionConv ? (
+        Platform.OS === 'ios' ? (
+          <IosGlassActionMenu
+            visible
+            title={actionName || undefined}
+            onClose={() => setActionConv(null)}
+            items={[
               {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                paddingBottom: Math.max(20, insets.bottom + 12),
+                key: 'pin',
+                icon: actionIsPinned ? 'pin-off-outline' : 'pin-outline',
+                label: actionIsPinned ? t('取消置顶') : t('置顶'),
+                tint: true,
+                onPress: () => {
+                  const c = actionConv;
+                  setActionConv(null);
+                  if (c) togglePinConv(c);
+                },
+              },
+              ...(actionIsPinned && pinnedConvs.length > 1
+                ? [
+                    {
+                      key: 'pin-up',
+                      icon: 'chevron-up',
+                      label: t('置顶上移'),
+                      disabled: actionPinnedIdx === 0,
+                      onPress: () => {
+                        if (actionTargetId) movePinConv(actionTargetId, -1);
+                        setActionConv(null);
+                      },
+                    },
+                    {
+                      key: 'pin-down',
+                      icon: 'chevron-down',
+                      label: t('置顶下移'),
+                      disabled: actionPinnedIdx === pinnedConvs.length - 1,
+                      onPress: () => {
+                        if (actionTargetId) movePinConv(actionTargetId, 1);
+                        setActionConv(null);
+                      },
+                    },
+                  ]
+                : []),
+              {
+                key: 'profile',
+                icon: 'account-circle-outline',
+                label: t('查看资料'),
+                onPress: () => {
+                  const target = actionTargetId
+                    ? {
+                        userId: actionTargetId,
+                        nick: actionName,
+                        avatar: actionAvatar,
+                      }
+                    : null;
+                  setActionConv(null);
+                  if (target) setTimeout(() => setProfileTarget(target), 260);
+                },
               },
             ]}
-            onPress={() => undefined}
+          />
+        ) : (
+          <Modal
+            visible
+            transparent
+            animationType="slide"
+            statusBarTranslucent
+            navigationBarTranslucent
+            onRequestClose={() => setActionConv(null)}
           >
-            <View style={[styles.actionHandle, { backgroundColor: palette.fill3 }]} />
-            <View style={styles.actionHeaderRow}>
-              <View style={[styles.actionAvatar, { backgroundColor: palette.fill2 }]}>
-                {actionAvatar ? (
-                  <NetworkImage
-                    source={{ uri: actionAvatar }}
-                    style={styles.actionAvatarImg}
-                    resizeMode="cover"
-                    thumbnail={120}
-                    fallbackIcon="account"
+            <Pressable style={styles.actionSheetShade} onPress={() => setActionConv(null)}>
+              <Pressable
+                style={[
+                  styles.actionSheetPanel,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    paddingBottom: Math.max(20, insets.bottom + 12),
+                  },
+                ]}
+                onPress={() => undefined}
+              >
+                <View style={[styles.actionHandle, { backgroundColor: palette.fill3 }]} />
+                <View style={styles.actionHeaderRow}>
+                  <View style={[styles.actionAvatar, { backgroundColor: palette.fill2 }]}>
+                    {actionAvatar ? (
+                      <NetworkImage
+                        source={{ uri: actionAvatar }}
+                        style={styles.actionAvatarImg}
+                        resizeMode="cover"
+                        thumbnail={120}
+                        fallbackIcon="account"
+                      />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name="account"
+                        size={20}
+                        color={palette.labelTertiary}
+                      />
+                    )}
+                  </View>
+                  <Text style={[styles.actionTitle, { color: palette.label }]} numberOfLines={1}>
+                    {actionName}
+                  </Text>
+                </View>
+                <ScalePressable
+                  pressedScale={0.98}
+                  style={[styles.actionItem, { backgroundColor: palette.fill2 }]}
+                  onPress={() => {
+                    const c = actionConv;
+                    setActionConv(null);
+                    if (c) togglePinConv(c);
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name={actionIsPinned ? 'pin-off-outline' : 'pin-outline'}
+                    size={18}
+                    color={palette.tint}
                   />
-                ) : (
-                  <MaterialCommunityIcons name="account" size={20} color={palette.labelTertiary} />
-                )}
-              </View>
-              <Text style={[styles.actionTitle, { color: palette.label }]} numberOfLines={1}>
-                {actionName}
-              </Text>
-            </View>
-            <ScalePressable
-              pressedScale={0.98}
-              style={[styles.actionItem, { backgroundColor: palette.fill2 }]}
-              onPress={() => {
-                const c = actionConv;
-                setActionConv(null);
-                if (c) togglePinConv(c);
-              }}
-            >
-              <MaterialCommunityIcons
-                name={actionIsPinned ? 'pin-off-outline' : 'pin-outline'}
-                size={18}
-                color={palette.tint}
-              />
-              <Text style={[styles.actionItemText, { color: palette.label }]}>
-                {actionIsPinned ? t('取消置顶') : t('置顶')}
-              </Text>
-            </ScalePressable>
-            {actionIsPinned && pinnedConvs.length > 1 ? (
-              <View style={styles.actionReorderRow}>
-                <ScalePressable
-                  pressedScale={0.98}
-                  disabled={actionPinnedIdx === 0}
-                  style={[
-                    styles.actionHalfBtn,
-                    {
-                      backgroundColor: palette.fill2,
-                      opacity: actionPinnedIdx === 0 ? 0.45 : 1,
-                    },
-                  ]}
-                  onPress={() => {
-                    if (actionTargetId) movePinConv(actionTargetId, -1);
-                    setActionConv(null);
-                  }}
-                >
-                  <MaterialCommunityIcons name="chevron-up" size={18} color={palette.label} />
                   <Text style={[styles.actionItemText, { color: palette.label }]}>
-                    {t('置顶上移')}
+                    {actionIsPinned ? t('取消置顶') : t('置顶')}
                   </Text>
                 </ScalePressable>
+                {actionIsPinned && pinnedConvs.length > 1 ? (
+                  <View style={styles.actionReorderRow}>
+                    <ScalePressable
+                      pressedScale={0.98}
+                      disabled={actionPinnedIdx === 0}
+                      style={[
+                        styles.actionHalfBtn,
+                        {
+                          backgroundColor: palette.fill2,
+                          opacity: actionPinnedIdx === 0 ? 0.45 : 1,
+                        },
+                      ]}
+                      onPress={() => {
+                        if (actionTargetId) movePinConv(actionTargetId, -1);
+                        setActionConv(null);
+                      }}
+                    >
+                      <MaterialCommunityIcons name="chevron-up" size={18} color={palette.label} />
+                      <Text style={[styles.actionItemText, { color: palette.label }]}>
+                        {t('置顶上移')}
+                      </Text>
+                    </ScalePressable>
+                    <ScalePressable
+                      pressedScale={0.98}
+                      disabled={actionPinnedIdx === pinnedConvs.length - 1}
+                      style={[
+                        styles.actionHalfBtn,
+                        {
+                          backgroundColor: palette.fill2,
+                          opacity: actionPinnedIdx === pinnedConvs.length - 1 ? 0.45 : 1,
+                        },
+                      ]}
+                      onPress={() => {
+                        if (actionTargetId) movePinConv(actionTargetId, 1);
+                        setActionConv(null);
+                      }}
+                    >
+                      <MaterialCommunityIcons name="chevron-down" size={18} color={palette.label} />
+                      <Text style={[styles.actionItemText, { color: palette.label }]}>
+                        {t('置顶下移')}
+                      </Text>
+                    </ScalePressable>
+                  </View>
+                ) : null}
                 <ScalePressable
                   pressedScale={0.98}
-                  disabled={actionPinnedIdx === pinnedConvs.length - 1}
-                  style={[
-                    styles.actionHalfBtn,
-                    {
-                      backgroundColor: palette.fill2,
-                      opacity: actionPinnedIdx === pinnedConvs.length - 1 ? 0.45 : 1,
-                    },
-                  ]}
+                  style={[styles.actionItem, { backgroundColor: palette.fill2 }]}
                   onPress={() => {
-                    if (actionTargetId) movePinConv(actionTargetId, 1);
                     setActionConv(null);
+                    if (actionTargetId) {
+                      setProfileTarget({
+                        userId: actionTargetId,
+                        nick: actionName,
+                        avatar: actionAvatar,
+                      });
+                    }
                   }}
                 >
-                  <MaterialCommunityIcons name="chevron-down" size={18} color={palette.label} />
+                  <MaterialCommunityIcons
+                    name="account-circle-outline"
+                    size={18}
+                    color={palette.labelSecondary}
+                  />
                   <Text style={[styles.actionItemText, { color: palette.label }]}>
-                    {t('置顶下移')}
+                    {t('查看资料')}
                   </Text>
                 </ScalePressable>
-              </View>
-            ) : null}
-            <ScalePressable
-              pressedScale={0.98}
-              style={[styles.actionItem, { backgroundColor: palette.fill2 }]}
-              onPress={() => {
-                setActionConv(null);
-                if (actionTargetId) {
-                  setProfileTarget({
-                    userId: actionTargetId,
-                    nick: actionName,
-                    avatar: actionAvatar,
-                  });
-                }
-              }}
-            >
-              <MaterialCommunityIcons
-                name="account-circle-outline"
-                size={18}
-                color={palette.labelSecondary}
-              />
-              <Text style={[styles.actionItemText, { color: palette.label }]}>{t('查看资料')}</Text>
-            </ScalePressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
+              </Pressable>
+            </Pressable>
+          </Modal>
+        )
+      ) : null}
 
       <UserProfileSheet
         visible={!!profileTarget}
@@ -3447,6 +3883,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  convCardIos: {
+    borderRadius: 22,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
   convAvatar: {
     width: 48,
     height: 48,
@@ -3493,9 +3935,31 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 15,
   },
+  iosScrollBottomWrap: {
+    position: 'absolute',
+    zIndex: 16,
+  },
+  iosScrollBottomGlass: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
   iosComposerGlass: {
     backgroundColor: 'transparent',
-    overflow: 'hidden',
+    borderWidth: 0,
+    overflow: 'visible',
+  },
+  iosGlassBtn: {
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  flipTierDisabled: {
+    opacity: 0.45,
+  },
+  sendBtnDisabledIos: {
+    opacity: 0.55,
   },
   convInfo: { flex: 1, minWidth: 0, marginLeft: 12 },
   convTitleRow: {

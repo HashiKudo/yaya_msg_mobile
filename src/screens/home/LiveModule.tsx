@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   AppState,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -16,6 +17,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { NetworkImage } from '../../components/NetworkImage';
 import { Skeleton } from '../../components/Skeleton';
 import { GlassSurface } from '../../components/GlassSurface';
+import { LiquidGlassBadge } from '../../components/LiquidGlassBadge';
 import { SquircleView } from '../../components/SquircleView';
 import { Button } from '../../components/Button';
 import { FadeInView, ScalePressable } from '../../components/Motion';
@@ -40,7 +42,17 @@ export interface LiveModuleProps {
   onBannerDragChange?: (_dragging: boolean) => void;
 }
 
-function LiveBanner({ item, onPress }: { item: LiveCardItem; onPress: () => void }) {
+function LiveBanner({
+  item,
+  isUnfolded,
+  active,
+  onPress,
+}: {
+  item: LiveCardItem;
+  isUnfolded: boolean;
+  active: boolean;
+  onPress: () => void;
+}) {
   const { t } = useI18n();
   const palette = usePalette();
   const [broken, setBroken] = useState(false);
@@ -67,6 +79,73 @@ function LiveBanner({ item, onPress }: { item: LiveCardItem; onPress: () => void
       setBroken(true);
     }
   };
+  const bannerInner = (
+    <SquircleView
+      radius={radii.lg}
+      style={[
+        styles.liveBannerWrap,
+        Platform.OS === 'ios'
+          ? { backgroundColor: palette.fill3, borderWidth: 0, shadowOpacity: 0 }
+          : {
+              backgroundColor: palette.fill3,
+              borderColor: palette.innerStroke,
+              borderWidth: StyleSheet.hairlineWidth,
+            },
+      ]}
+    >
+      {!broken && item.cover ? (
+        <NetworkImage
+          source={{ uri: item.cover }}
+          style={styles.liveBannerCover}
+          resizeMode="cover"
+          fallback={false}
+          thumbnail={720}
+          onError={handleCoverError}
+        />
+      ) : (
+        <View style={styles.liveBannerFallback}>
+          <MaterialCommunityIcons name="video" color={palette.labelTertiary} size={44} />
+        </View>
+      )}
+
+      <LinearGradient
+        pointerEvents="none"
+        colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0.88)']}
+        locations={[0, 0.5, 1]}
+        style={styles.liveBannerShade}
+      />
+      <View
+        pointerEvents="none"
+        style={[
+          styles.liveBannerBadge,
+          isUnfolded ? styles.liveBannerBadgeUnfolded : null,
+        ]}
+      >
+        <LiquidGlassBadge
+          label={t('直播中')}
+          live
+          animated={active}
+          size={isUnfolded ? 'lg' : 'md'}
+          tone="dark"
+        />
+      </View>
+      <View style={[styles.liveBannerInfo, isUnfolded ? styles.liveBannerInfoUnfolded : null]}>
+        <Text
+          style={[styles.liveBannerTitle, isUnfolded ? styles.liveBannerTitleUnfolded : null]}
+          numberOfLines={2}
+        >
+          {item.title}
+        </Text>
+        <Text
+          style={[styles.liveBannerNick, isUnfolded ? styles.liveBannerNickUnfolded : null]}
+          numberOfLines={1}
+        >
+          {item.nickname}
+        </Text>
+      </View>
+    </SquircleView>
+  );
+
   return (
     <ScalePressable
       style={styles.liveBanner}
@@ -75,51 +154,11 @@ function LiveBanner({ item, onPress }: { item: LiveCardItem; onPress: () => void
       accessibilityRole="button"
       accessibilityLabel={item.nickname ? `${item.nickname} ${item.title}` : item.title}
     >
-      <SquircleView
-        radius={radii.lg}
-        style={[
-          styles.liveBannerWrap,
-          {
-            backgroundColor: palette.fill3,
-            borderColor: palette.innerStroke,
-            borderWidth: StyleSheet.hairlineWidth,
-          },
-        ]}
-      >
-        {!broken && item.cover ? (
-          <NetworkImage
-            source={{ uri: item.cover }}
-            style={styles.liveBannerCover}
-            resizeMode="cover"
-            fallback={false}
-
-            thumbnail={1080}
-            onError={handleCoverError}
-          />
-        ) : (
-          <View style={styles.liveBannerFallback}>
-            <MaterialCommunityIcons name="video" color={palette.labelTertiary} size={44} />
-          </View>
-        )}
-
-        <LinearGradient
-          pointerEvents="none"
-          colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.35)', 'rgba(0,0,0,0.88)']}
-          locations={[0, 0.5, 1]}
-          style={styles.liveBannerShade}
-        />
-        <View style={[styles.liveBadge, styles.liveBannerBadge]}>
-          <Text style={styles.liveBadgeText}>{t('直播中')}</Text>
-        </View>
-        <View style={styles.liveBannerInfo}>
-          <Text style={styles.liveBannerTitle} numberOfLines={2}>
-            {item.title}
-          </Text>
-          <Text style={styles.liveBannerNick} numberOfLines={1}>
-            {item.nickname}
-          </Text>
-        </View>
-      </SquircleView>
+      {Platform.OS === 'ios' ? (
+        <View style={styles.liveBannerShadowHost}>{bannerInner}</View>
+      ) : (
+        bannerInner
+      )}
     </ScalePressable>
   );
 }
@@ -170,7 +209,7 @@ function AnimatedDots({
   );
 }
 
-const BLEED_BANNER_GAP = 12;
+const BLEED_BANNER_GAP = 16;
 
 export default React.memo(function LiveModule({
   lives,
@@ -273,6 +312,7 @@ export default React.memo(function LiveModule({
     const idxChanged = prevScrollIdxRef.current !== safeBannerIndex;
     prevStepRef.current = bannerStep;
     prevScrollIdxRef.current = safeBannerIndex;
+    if (!focusedRef.current) return;
     if (!draggingRef.current && (widthChanged || idxChanged)) {
       pagerRef.current?.scrollTo({
         x: safeBannerIndex * bannerStep,
@@ -295,7 +335,12 @@ export default React.memo(function LiveModule({
   const handleSettle = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       draggingRef.current = false;
-      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      if (resumeTimerRef.current) {
+        clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
+      onBannerDragChange?.(false);
+      if (!focusedRef.current) return;
       if (!controlled) {
         draggingRef.current = true;
         resumeTimerRef.current = setTimeout(() => {
@@ -303,7 +348,6 @@ export default React.memo(function LiveModule({
           draggingRef.current = false;
         }, 1500);
       }
-      onBannerDragChange?.(false);
       if (bannerCount <= 1 || bannerStep <= 0) return;
       const offsetX = e.nativeEvent?.contentOffset?.x ?? 0;
       const nextIdx = Math.min(bannerCount - 1, Math.max(0, Math.round(offsetX / bannerStep)));
@@ -397,11 +441,16 @@ export default React.memo(function LiveModule({
                     ? {
                         paddingLeft: spacing.md + insetLeft,
                         paddingRight: spacing.md + insetRight,
+                        paddingTop: 12,
+                        paddingBottom: 22,
                         gap: BLEED_BANNER_GAP,
                       }
-                    : undefined
+                    : styles.liveBannerPagerContent
                 }
-                style={hasStageBleed ? undefined : { marginHorizontal: spacing.md }}
+                style={[
+                  hasStageBleed ? undefined : { marginHorizontal: spacing.md },
+                  styles.liveBannerPager,
+                ]}
                 onScrollBeginDrag={() => {
                   draggingRef.current = true;
                   if (resumeTimerRef.current) {
@@ -416,9 +465,14 @@ export default React.memo(function LiveModule({
                 }}
                 onMomentumScrollEnd={handleSettle}
               >
-                {bannerItems.map((live) => (
+                {bannerItems.map((live, i) => (
                   <View key={live.liveId} style={{ width: bannerW }}>
-                    <LiveBanner item={live} onPress={() => onPressLive(live)} />
+                    <LiveBanner
+                      item={live}
+                      isUnfolded={duo.isUnfolded}
+                      active={i === safeBannerIndex}
+                      onPress={() => onPressLive(live)}
+                    />
                   </View>
                 ))}
               </ScrollView>

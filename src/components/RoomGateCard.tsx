@@ -1,5 +1,14 @@
 import React from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
 import { fontFamily, radii, radiiAlias, usePalette } from '../theme';
@@ -16,6 +25,8 @@ export interface RoomGateCardProps {
   onRetry: () => void;
   onBackToBig?: () => void;
   bottomPadding?: number;
+  paddingLeft?: number;
+  paddingRight?: number;
   scrollable?: boolean;
 }
 
@@ -40,10 +51,13 @@ export function RoomGateCard({
   onRetry,
   onBackToBig,
   bottomPadding = 24,
+  paddingLeft,
+  paddingRight,
   scrollable = true,
 }: RoomGateCardProps) {
   const palette = usePalette();
   const { t } = useI18n();
+  const isIos = Platform.OS === 'ios';
 
   const titleText =
     gate.kind === 'question'
@@ -55,109 +69,206 @@ export function RoomGateCard({
           : t('暂无权限访问该小房间');
 
   if (!scrollable) {
-    return (
-      <View style={[styles.compactWrap, { paddingBottom: bottomPadding }]}>
-        <View
-          style={[
-            styles.compactCard,
-            {
-              backgroundColor: palette.surfaceGlassStrong,
-              borderColor: palette.hairline,
-            },
-          ]}
-        >
-          {gate.kind === 'question' ? (
-            <>
-              <View style={styles.compactHeaderRow}>
-                <View style={[styles.compactBadge, { backgroundColor: palette.tintSoft }]}>
-                  <MaterialCommunityIcons name="key-variant" size={11} color={palette.tint} />
-                  <Text style={[styles.compactBadgeText, { color: palette.tint }]}>
-                    {t('暗号')}
-                  </Text>
-                </View>
-                <Text
-                  style={[styles.compactQuestion, { color: palette.label }]}
-                  numberOfLines={2}
-                  ellipsizeMode="tail"
-                >
-                  {gate.question || gate.rawMessage}
-                </Text>
+    const compactContent =
+      gate.kind === 'question' ? (
+        <>
+          <View style={styles.compactHeaderRow}>
+            <Text
+              style={[styles.compactQuestion, { color: palette.label }]}
+              numberOfLines={2}
+              ellipsizeMode="tail"
+            >
+              {gate.question || gate.rawMessage}
+            </Text>
+            {isIos ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive={false}
+                borderRadius={12}
+                tintColor={palette.tintSoft}
+                style={styles.compactBadgeIos}
+              >
+                <MaterialCommunityIcons name="key-variant" size={12} color={palette.tint} />
+                <Text style={[styles.compactBadgeText, { color: palette.tint }]}>{t('暗号')}</Text>
+              </LiquidGlassView>
+            ) : (
+              <View style={[styles.compactBadge, { backgroundColor: palette.tintSoft }]}>
+                <MaterialCommunityIcons name="key-variant" size={11} color={palette.tint} />
+                <Text style={[styles.compactBadgeText, { color: palette.tint }]}>{t('暗号')}</Text>
               </View>
-              <View style={styles.compactInputRow}>
+            )}
+          </View>
+          <View style={styles.compactInputRow}>
+            {isIos ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive={false}
+                borderRadius={21}
+                style={[
+                  styles.compactInputGlass,
+                  error ? { borderWidth: 1, borderColor: palette.danger } : null,
+                ]}
+              >
                 <TextInput
-                  style={[
-                    styles.compactInput,
-                    {
-                      backgroundColor: palette.surface,
-                      borderColor: error ? palette.danger : palette.innerStroke,
-                      color: palette.label,
-                    },
-                  ]}
+                  style={[styles.compactInputIos, { color: palette.label }]}
                   placeholder={t('请输入暗号答案')}
-                  placeholderTextColor={palette.labelTertiary}
+                  placeholderTextColor={palette.labelSecondary}
                   value={answer}
                   onChangeText={onChangeAnswer}
                   editable={!submitting}
                   returnKeyType="done"
                   onSubmitEditing={onSubmitAnswer}
                 />
+              </LiquidGlassView>
+            ) : (
+              <TextInput
+                style={[
+                  styles.compactInput,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: error ? palette.danger : palette.innerStroke,
+                    color: palette.label,
+                  },
+                ]}
+                placeholder={t('请输入暗号答案')}
+                placeholderTextColor={palette.labelTertiary}
+                value={answer}
+                onChangeText={onChangeAnswer}
+                editable={!submitting}
+                returnKeyType="done"
+                onSubmitEditing={onSubmitAnswer}
+              />
+            )}
+            {isIos ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={21}
+                tintColor={palette.tint}
+                style={[styles.compactVerifyGlass, { opacity: submitting ? 0.7 : 1 }]}
+              >
                 <ScalePressable
                   pressedScale={0.96}
                   disabled={submitting}
                   onPress={onSubmitAnswer}
-                  style={[
-                    styles.compactVerifyBtn,
-                    {
-                      backgroundColor: palette.tint,
-                      opacity: submitting ? 0.7 : 1,
-                    },
-                  ]}
+                  style={styles.compactVerifyGlassTap}
                 >
                   {submitting ? <ActivityIndicator size="small" color={palette.onTint} /> : null}
                   <Text style={[styles.compactVerifyText, { color: palette.onTint }]}>
                     {t('验证')}
                   </Text>
                 </ScalePressable>
-              </View>
-              {error ? (
-                <Text style={[styles.compactError, { color: palette.danger }]}>{error}</Text>
-              ) : null}
-            </>
-          ) : (
-            <View style={styles.compactStatusRow}>
-              <MaterialCommunityIcons
-                name={gateIconName(gate.kind)}
-                size={16}
-                color={palette.tint}
-              />
-              <View style={styles.compactStatusCopy}>
-                <Text
-                  style={[styles.compactStatusTitle, { color: palette.label }]}
-                  numberOfLines={1}
-                >
-                  {titleText}
+              </LiquidGlassView>
+            ) : (
+              <ScalePressable
+                pressedScale={0.96}
+                disabled={submitting}
+                onPress={onSubmitAnswer}
+                style={[
+                  styles.compactVerifyBtn,
+                  {
+                    backgroundColor: palette.tint,
+                    opacity: submitting ? 0.7 : 1,
+                  },
+                ]}
+              >
+                {submitting ? <ActivityIndicator size="small" color={palette.onTint} /> : null}
+                <Text style={[styles.compactVerifyText, { color: palette.onTint }]}>
+                  {t('验证')}
                 </Text>
-                {gate.message ? (
-                  <Text
-                    style={[styles.compactStatusDesc, { color: palette.labelSecondary }]}
-                    numberOfLines={2}
-                  >
-                    {gate.message}
-                  </Text>
-                ) : null}
-              </View>
+              </ScalePressable>
+            )}
+          </View>
+          {error ? (
+            <Text style={[styles.compactError, { color: palette.danger }]}>{error}</Text>
+          ) : null}
+        </>
+      ) : (
+        <View style={styles.compactStatusRow}>
+          <MaterialCommunityIcons
+            name={gateIconName(gate.kind)}
+            size={18}
+            color={palette.tint}
+          />
+          <View style={styles.compactStatusCopy}>
+            <Text
+              style={[styles.compactStatusTitle, { color: palette.label }]}
+              numberOfLines={1}
+            >
+              {titleText}
+            </Text>
+            {gate.message ? (
+              <Text
+                style={[styles.compactStatusDesc, { color: palette.labelSecondary }]}
+                numberOfLines={2}
+              >
+                {gate.message}
+              </Text>
+            ) : null}
+          </View>
+          {isIos ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={16}
+              tintColor={palette.tint}
+              style={styles.compactRetryGlass}
+            >
               <ScalePressable
                 pressedScale={0.96}
                 onPress={onRetry}
-                style={[styles.compactRetryBtn, { backgroundColor: palette.tint }]}
+                style={styles.compactRetryGlassTap}
               >
                 <Text style={[styles.compactRetryText, { color: palette.onTint }]}>
                   {t('重试')}
                 </Text>
               </ScalePressable>
-            </View>
+            </LiquidGlassView>
+          ) : (
+            <ScalePressable
+              pressedScale={0.96}
+              onPress={onRetry}
+              style={[styles.compactRetryBtn, { backgroundColor: palette.tint }]}
+            >
+              <Text style={[styles.compactRetryText, { color: palette.onTint }]}>{t('重试')}</Text>
+            </ScalePressable>
           )}
         </View>
+      );
+
+    return (
+      <View
+        style={[
+          styles.compactWrap,
+          {
+            paddingBottom: bottomPadding,
+            paddingLeft: paddingLeft ?? 12,
+            paddingRight: paddingRight ?? 12,
+          },
+        ]}
+      >
+        {isIos ? (
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={22}
+            style={styles.compactCardIos}
+          >
+            {compactContent}
+          </LiquidGlassView>
+        ) : (
+          <View
+            style={[
+              styles.compactCard,
+              {
+                backgroundColor: palette.surfaceGlassStrong,
+                borderColor: palette.hairline,
+              },
+            ]}
+          >
+            {compactContent}
+          </View>
+        )}
       </View>
     );
   }
@@ -300,114 +411,167 @@ export function RoomGateCard({
 const styles = StyleSheet.create({
   compactWrap: {
     width: '100%',
-    paddingHorizontal: 10,
-    paddingTop: 4,
+    paddingTop: 6,
+    overflow: 'visible',
   },
   compactCard: {
     width: '100%',
-    maxWidth: 260,
-    alignSelf: 'center',
     borderRadius: radii.md,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  compactCardIos: {
+    width: '100%',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+    overflow: 'visible',
   },
   compactHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'space-between',
+    gap: 10,
   },
   compactBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
     borderCurve: 'continuous',
   },
+  compactBadgeIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 24,
+    paddingHorizontal: 9,
+    overflow: 'visible',
+  },
   compactBadgeText: {
-    fontSize: 11,
+    fontSize: 12,
     fontFamily: fontFamily.system,
     fontWeight: '700',
+    includeFontPadding: false,
   },
   compactQuestion: {
     flex: 1,
-    fontSize: 12.5,
+    fontSize: 15.5,
     fontFamily: fontFamily.system,
-    fontWeight: '600',
-    lineHeight: 17,
+    fontWeight: '700',
+    lineHeight: 21,
   },
   compactInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    overflow: 'visible',
   },
   compactInput: {
     flex: 1,
-    height: 34,
-    borderRadius: 10,
+    height: 40,
+    borderRadius: 14,
     borderCurve: 'continuous',
     borderWidth: 1,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 0,
-    fontSize: 13,
+    fontSize: 14,
     fontFamily: fontFamily.system,
     textAlignVertical: 'center',
     includeFontPadding: false,
   },
-  compactVerifyBtn: {
-    height: 34,
+  compactInputGlass: {
+    flex: 1,
+    height: 42,
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  compactInputIos: {
+    flex: 1,
+    height: 42,
     paddingHorizontal: 14,
-    borderRadius: 10,
+    paddingVertical: 0,
+    fontSize: 14.5,
+    fontFamily: fontFamily.system,
+    includeFontPadding: false,
+  },
+  compactVerifyBtn: {
+    height: 40,
+    paddingHorizontal: 18,
+    borderRadius: 14,
     borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
   },
+  compactVerifyGlass: {
+    height: 42,
+    overflow: 'visible',
+  },
+  compactVerifyGlassTap: {
+    height: 42,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+  },
   compactVerifyText: {
-    fontSize: 13,
+    fontSize: 14,
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },
   compactError: {
-    fontSize: 11,
+    fontSize: 12,
     fontFamily: fontFamily.system,
     fontWeight: '600',
-    lineHeight: 14,
+    lineHeight: 16,
   },
   compactStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   compactStatusCopy: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   compactStatusTitle: {
-    fontSize: 12.5,
+    fontSize: 14,
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },
   compactStatusDesc: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontFamily: fontFamily.system,
-    lineHeight: 15,
+    lineHeight: 17,
   },
   compactRetryBtn: {
-    height: 30,
-    paddingHorizontal: 12,
-    borderRadius: 9,
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
+  compactRetryGlass: {
+    height: 34,
+    overflow: 'visible',
+  },
+  compactRetryGlassTap: {
+    height: 34,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   compactRetryText: {
-    fontSize: 12,
+    fontSize: 13,
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },

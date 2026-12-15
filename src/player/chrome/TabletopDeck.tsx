@@ -1,5 +1,15 @@
 import React, { useMemo } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Keyboard,
+  Platform,
+  PlatformColor,
+  Pressable,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NetworkImage } from '../../components/NetworkImage';
 import { useSafeAreaInsets } from '../../hooks/useSafeAreaInsets';
@@ -25,6 +35,8 @@ interface Props {
     onPress: () => void;
   }>;
   barrageInput?: React.ReactNode;
+  /** True when PlayerScreen renders barrageInput in a keyboard-aware floating overlay. */
+  reserveInputSpace?: boolean;
   onClose?: () => void;
 }
 
@@ -43,6 +55,7 @@ export function TabletopDeck({
   hingeAngle,
   extraActions = [],
   barrageInput,
+  reserveInputSpace = false,
   onClose,
 }: Props) {
   const { t } = useI18n();
@@ -54,16 +67,30 @@ export function TabletopDeck({
   const hideEnter = usePlayerStore((s) => s.hideEnter);
   const danmakuOn = usePlayerStore((s) => s.danmakuOn);
   const tabletopFill = usePlayerStore((s) => s.tabletopFill);
-  const setState = usePlayerStore((s) => s.setState);
   const setSeekTarget = usePlayerStore((s) => s.setSeekTarget);
   const toggleDanmaku = usePlayerStore((s) => s.toggleDanmaku);
   const toggleTabletopFill = usePlayerStore((s) => s.toggleTabletopFill);
   const openTabletopMore = usePlayerStore((s) => s.openTabletopMore);
   const danmakuFontSize = useDanmakuSettings((s) => s.fontSize);
 
+  const isIos = Platform.OS === 'ios';
+  const adaptiveFg = (isIos ? PlatformColor('label') : '#FFFFFF') as unknown as string;
+
   const playing = state === 'playing';
   const togglePlay = () => {
-    setState(playing ? 'paused' : 'playing');
+    const s = usePlayerStore.getState();
+    if (s.state === 'playing') {
+      s.setState('paused');
+      return;
+    }
+    const isVod = s.source?.kind !== 'live';
+    const nearEnd = s.duration > 0 && s.position >= s.duration - 0.35;
+    if (isVod && (s.ended || nearEnd)) {
+      s.setEnded(false);
+      s.setPosition(0);
+      s.setSeekTarget(0);
+    }
+    s.setState('playing');
   };
   const handleClose = () => {
     Keyboard.dismiss();
@@ -92,6 +119,254 @@ export function TabletopDeck({
   const pipAction = extraActions.find((a) => a.key === 'pip');
   const validAngle = hingeAngle >= 20 && hingeAngle <= 170 ? `${Math.round(hingeAngle)}°` : '';
 
+  const renderCircleAction = ({
+    icon,
+    iconColor,
+    active = false,
+    accessibilityLabel,
+    onPress,
+    size = 18,
+  }: {
+    icon: string;
+    iconColor: string;
+    active?: boolean;
+    accessibilityLabel: string;
+    onPress: () => void;
+    size?: number;
+  }) => (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.82}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+    >
+      {isIos ? (
+        <LiquidGlassView
+          variant="regular"
+          interactive
+          borderRadius={18}
+          tintColor={active ? 'rgba(255,111,145,0.28)' : undefined}
+          style={styles.iosCircleBtn}
+        >
+          <MaterialCommunityIcons name={icon as any} size={size} color={iconColor} />
+        </LiquidGlassView>
+      ) : (
+        <View style={[styles.iconBtn, active && styles.iconBtnActive]}>
+          <MaterialCommunityIcons name={icon as any} size={size} color={iconColor} />
+        </View>
+      )}
+    </TouchableOpacity>
+  );
+
+  const headerRow = (
+    <View style={styles.header}>
+      <View style={styles.headerLeft}>
+        <TouchableOpacity
+          style={styles.hostWrap}
+          disabled={!pocket?.onHostPress}
+          onPress={pocket?.onHostPress}
+          activeOpacity={0.82}
+        >
+          {isIos ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive={Boolean(pocket?.onHostPress)}
+              borderRadius={18}
+              style={styles.iosHostPill}
+            >
+              {pocket?.avatar ? (
+                <NetworkImage
+                  source={{ uri: pocket.avatar }}
+                  thumbnail={AVATAR_THUMB_WIDTH}
+                  fallbackIcon="account"
+                  style={styles.hostAvatar}
+                />
+              ) : null}
+              <View style={styles.poseChip}>
+                <MaterialCommunityIcons name="laptop" size={12} color={TINT} />
+                <Text style={styles.poseChipText}>
+                  {validAngle ? `${t('悬停模式')} · ${validAngle}` : t('悬停模式')}
+                </Text>
+              </View>
+              <Text style={[styles.headerTitle, { color: adaptiveFg }]} numberOfLines={1}>
+                {pocket?.name || meta.title || t('实时互动')}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.hostCluster}>
+              {pocket?.avatar ? (
+                <NetworkImage
+                  source={{ uri: pocket.avatar }}
+                  thumbnail={AVATAR_THUMB_WIDTH}
+                  fallbackIcon="account"
+                  style={styles.hostAvatar}
+                />
+              ) : null}
+              <View style={styles.poseChip}>
+                <MaterialCommunityIcons name="laptop" size={12} color={TINT} />
+                <Text style={styles.poseChipText}>
+                  {validAngle ? `${t('悬停模式')} · ${validAngle}` : t('悬停模式')}
+                </Text>
+              </View>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {pocket?.name || meta.title || t('实时互动')}
+              </Text>
+            </View>
+          )}
+        </TouchableOpacity>
+        {pocket?.announcement && pocket?.onAnnouncementPress ? (
+          <TouchableOpacity
+            onPress={pocket.onAnnouncementPress}
+            activeOpacity={0.82}
+            accessibilityLabel={t('公告')}
+          >
+            {isIos ? (
+              <LiquidGlassView variant="regular" interactive borderRadius={18} style={styles.iosMetaPill}>
+                <MaterialCommunityIcons name="bullhorn" size={14} color={adaptiveFg} />
+                <Text style={[styles.iosMetaText, { color: adaptiveFg }]} numberOfLines={1}>
+                  {t('公告')}
+                </Text>
+              </LiquidGlassView>
+            ) : (
+              <View style={styles.announcePill}>
+                <MaterialCommunityIcons name="bullhorn" size={13} color="#fff" />
+                <Text style={styles.audienceText} numberOfLines={1}>
+                  {t('公告')}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        ) : null}
+        {pocket?.audience ? (
+          <TouchableOpacity
+            disabled={!pocket.onRankPress}
+            onPress={pocket.onRankPress}
+            activeOpacity={0.82}
+            accessibilityLabel={t('贡献榜')}
+          >
+            {isIos ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive={Boolean(pocket.onRankPress)}
+                borderRadius={18}
+                style={styles.iosMetaPill}
+              >
+                <MaterialCommunityIcons name="account-group-outline" size={14} color={adaptiveFg} />
+                <Text style={[styles.iosMetaText, { color: adaptiveFg }]} numberOfLines={1}>
+                  {pocket.audience}
+                </Text>
+              </LiquidGlassView>
+            ) : (
+              <View style={styles.audiencePill}>
+                <MaterialCommunityIcons
+                  name="account-group-outline"
+                  size={13}
+                  color="rgba(255,255,255,0.8)"
+                />
+                <Text style={styles.audienceText} numberOfLines={1}>
+                  {pocket.audience}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      <View style={styles.headerActions}>
+        <TouchableOpacity
+          onPress={toggleTabletopFill}
+          activeOpacity={0.82}
+          accessibilityLabel={tabletopFill ? t('撑满画面') : t('保持原比例')}
+        >
+          {isIos ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={18}
+              tintColor={tabletopFill ? 'rgba(255,111,145,0.28)' : undefined}
+              style={styles.iosAspectPill}
+            >
+              <MaterialCommunityIcons
+                name={tabletopFill ? 'arrow-collapse' : 'arrow-expand'}
+                size={14}
+                color={tabletopFill ? TINT : adaptiveFg}
+              />
+              <Text
+                style={[
+                  styles.iosAspectText,
+                  { color: tabletopFill ? TINT : adaptiveFg },
+                ]}
+              >
+                {tabletopFill ? t('撑满画面') : t('保持原比例')}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={[styles.aspectChip, tabletopFill && styles.iconBtnActive]}>
+              <MaterialCommunityIcons
+                name={tabletopFill ? 'arrow-collapse' : 'arrow-expand'}
+                size={14}
+                color={tabletopFill ? TINT : 'rgba(255,255,255,0.85)'}
+              />
+              <Text style={[styles.aspectChipText, tabletopFill && styles.aspectChipTextActive]}>
+                {tabletopFill ? t('撑满画面') : t('保持原比例')}
+              </Text>
+            </View>
+          )}
+        </TouchableOpacity>
+        {renderCircleAction({
+          icon: playing ? 'pause' : 'play',
+          iconColor: adaptiveFg,
+          accessibilityLabel: playing ? t('暂停') : t('播放'),
+          onPress: togglePlay,
+        })}
+        {pocket
+          ? renderCircleAction({
+              icon: danmakuOn ? 'comment-text-multiple' : 'comment-off-outline',
+              iconColor: danmakuOn ? TINT : isIos ? adaptiveFg : 'rgba(255,255,255,0.75)',
+              active: danmakuOn,
+              accessibilityLabel: danmakuOn ? t('屏蔽弹幕') : t('显示弹幕'),
+              onPress: toggleDanmaku,
+              size: 17,
+            })
+          : null}
+        {giftAction
+          ? renderCircleAction({
+              icon: 'gift-outline',
+              iconColor: TINT,
+              accessibilityLabel: t('礼物'),
+              onPress: giftAction.onPress,
+            })
+          : null}
+        {pipAction
+          ? renderCircleAction({
+              icon: 'picture-in-picture-bottom-right-outline',
+              iconColor: isIos ? adaptiveFg : 'rgba(255,255,255,0.88)',
+              accessibilityLabel: t('小窗'),
+              onPress: pipAction.onPress,
+              size: 17,
+            })
+          : null}
+        {renderCircleAction({
+          icon: 'dots-horizontal',
+          iconColor: isIos ? adaptiveFg : 'rgba(255,255,255,0.9)',
+          accessibilityLabel: t('更多'),
+          onPress: openTabletopMore,
+        })}
+        {renderCircleAction({
+          icon: 'close',
+          iconColor: adaptiveFg,
+          accessibilityLabel: t('关闭'),
+          onPress: handleClose,
+        })}
+      </View>
+    </View>
+  );
+
+  const deckBottomPad = reserveInputSpace
+    ? Math.max(14, insets.bottom + 8) + 56
+    : kbHeight > 0
+      ? kbHeight + 8
+      : Math.max(14, insets.bottom + 8);
+
   return (
     <View
       style={[
@@ -99,211 +374,157 @@ export function TabletopDeck({
         {
           paddingLeft: Math.max(16, insets.left + 12),
           paddingRight: Math.max(16, insets.right + 12),
-          paddingBottom: kbHeight > 0 ? kbHeight + 8 : Math.max(14, insets.bottom + 8),
+          paddingBottom: deckBottomPad,
         },
       ]}
     >
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <TouchableOpacity
-            style={styles.hostCluster}
-            disabled={!pocket?.onHostPress}
-            onPress={pocket?.onHostPress}
-            activeOpacity={0.8}
-          >
-            {pocket?.avatar ? (
-              <NetworkImage
-                source={{ uri: pocket.avatar }}
-                thumbnail={AVATAR_THUMB_WIDTH}
-                fallbackIcon="account"
-                style={styles.hostAvatar}
-              />
-            ) : null}
-            <View style={styles.poseChip}>
-              <MaterialCommunityIcons name="laptop" size={12} color={TINT} />
-              <Text style={styles.poseChipText}>
-                {validAngle ? `${t('悬停模式')} · ${validAngle}` : t('悬停模式')}
-              </Text>
-            </View>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {pocket?.name || meta.title || t('实时互动')}
-            </Text>
-          </TouchableOpacity>
-          {pocket?.announcement && pocket?.onAnnouncementPress ? (
-            <TouchableOpacity
-              style={styles.announcePill}
-              onPress={pocket.onAnnouncementPress}
-              activeOpacity={0.8}
-              accessibilityLabel={t('公告')}
-            >
-              <MaterialCommunityIcons name="bullhorn" size={13} color="#fff" />
-              <Text style={styles.audienceText} numberOfLines={1}>
-                {t('公告')}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-          {pocket?.audience ? (
-            <TouchableOpacity
-              style={styles.audiencePill}
-              disabled={!pocket.onRankPress}
-              onPress={pocket.onRankPress}
-              activeOpacity={0.8}
-            >
-              <MaterialCommunityIcons name="account-group-outline" size={13} color="rgba(255,255,255,0.8)" />
-              <Text style={styles.audienceText} numberOfLines={1}>
-                {pocket.audience}
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            style={[styles.aspectChip, tabletopFill && styles.iconBtnActive]}
-            onPress={toggleTabletopFill}
-            activeOpacity={0.8}
-            accessibilityLabel={tabletopFill ? t('撑满画面') : t('保持原比例')}
-          >
-            <MaterialCommunityIcons
-              name={tabletopFill ? 'arrow-collapse' : 'arrow-expand'}
-              size={14}
-              color={tabletopFill ? TINT : 'rgba(255,255,255,0.85)'}
-            />
-            <Text style={[styles.aspectChipText, tabletopFill && styles.aspectChipTextActive]}>
-              {tabletopFill ? t('撑满画面') : t('保持原比例')}
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={togglePlay}
-            activeOpacity={0.8}
-            accessibilityLabel={playing ? t('暂停') : t('播放')}
-          >
-            <MaterialCommunityIcons name={playing ? 'pause' : 'play'} size={18} color="#fff" />
-          </TouchableOpacity>
-          {pocket ? (
-            <TouchableOpacity
-              style={[styles.iconBtn, danmakuOn && styles.iconBtnActive]}
-              onPress={toggleDanmaku}
-              activeOpacity={0.8}
-              accessibilityLabel={danmakuOn ? t('屏蔽弹幕') : t('显示弹幕')}
-            >
-              <MaterialCommunityIcons
-                name={danmakuOn ? 'comment-text-multiple' : 'comment-off-outline'}
-                size={17}
-                color={danmakuOn ? TINT : 'rgba(255,255,255,0.75)'}
-              />
-            </TouchableOpacity>
-          ) : null}
-          {giftAction ? (
-            <TouchableOpacity
-              style={styles.iconBtn}
-              onPress={giftAction.onPress}
-              activeOpacity={0.8}
-              accessibilityLabel={t('礼物')}
-            >
-              <MaterialCommunityIcons name="gift-outline" size={18} color={TINT} />
-            </TouchableOpacity>
-          ) : null}
-          {pipAction ? (
-            <TouchableOpacity
-              style={styles.iconBtn}
-              onPress={pipAction.onPress}
-              activeOpacity={0.8}
-              accessibilityLabel={t('小窗')}
-            >
-              <MaterialCommunityIcons
-                name="picture-in-picture-bottom-right-outline"
-                size={17}
-                color="rgba(255,255,255,0.88)"
-              />
-            </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={openTabletopMore}
-            activeOpacity={0.8}
-            accessibilityLabel={t('更多')}
-          >
-            <MaterialCommunityIcons name="dots-horizontal" size={18} color="rgba(255,255,255,0.9)" />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.iconBtn}
-            onPress={handleClose}
-            activeOpacity={0.8}
-            accessibilityLabel={t('关闭')}
-          >
-            <MaterialCommunityIcons name="close" size={18} color="#fff" />
-          </TouchableOpacity>
-        </View>
-      </View>
+      {isIos ? <LiquidGlassContainer spacing={8}>{headerRow}</LiquidGlassContainer> : headerRow}
 
       {pocket ? (
-        <Pressable
-          style={styles.chatArea}
-          onPress={() => {
-            if (kbHeight > 0 || Keyboard.isVisible()) Keyboard.dismiss();
-          }}
-        >
-          {danmakuOn && comments.length > 0 ? (
-            <PocketCommentFeed
-              comments={comments}
-              onCommentPress={pocket.onCommentPress}
-              hideEnter={hideEnter}
-              fontSize={danmakuFontSize}
-              opacity={1}
-              bottom={0}
-              inlineDeck
-            />
-          ) : (
-            <View style={styles.emptyChat}>
-              <MaterialCommunityIcons
-                name="comment-processing-outline"
-                size={24}
-                color="rgba(255,255,255,0.32)"
+        isIos ? (
+          <LiquidGlassView
+            variant="clear"
+            interactive={false}
+            borderRadius={20}
+            style={styles.iosChatGlass}
+          >
+            <Pressable
+              style={styles.iosChatInner}
+              onPress={() => {
+                if (kbHeight > 0 || Keyboard.isVisible()) Keyboard.dismiss();
+              }}
+            >
+              {danmakuOn && comments.length > 0 ? (
+                <PocketCommentFeed
+                  comments={comments}
+                  onCommentPress={pocket.onCommentPress}
+                  hideEnter={hideEnter}
+                  fontSize={danmakuFontSize}
+                  opacity={1}
+                  bottom={0}
+                  inlineDeck
+                />
+              ) : (
+                <View style={styles.emptyChat}>
+                  <MaterialCommunityIcons
+                    name="comment-processing-outline"
+                    size={24}
+                    color="rgba(255,255,255,0.42)"
+                  />
+                  <Text style={styles.emptyChatText}>{t('暂无弹幕')}</Text>
+                </View>
+              )}
+            </Pressable>
+          </LiquidGlassView>
+        ) : (
+          <Pressable
+            style={styles.chatArea}
+            onPress={() => {
+              if (kbHeight > 0 || Keyboard.isVisible()) Keyboard.dismiss();
+            }}
+          >
+            {danmakuOn && comments.length > 0 ? (
+              <PocketCommentFeed
+                comments={comments}
+                onCommentPress={pocket.onCommentPress}
+                hideEnter={hideEnter}
+                fontSize={danmakuFontSize}
+                opacity={1}
+                bottom={0}
+                inlineDeck
               />
-              <Text style={styles.emptyChatText}>{t('暂无弹幕')}</Text>
-            </View>
-          )}
-        </Pressable>
+            ) : (
+              <View style={styles.emptyChat}>
+                <MaterialCommunityIcons
+                  name="comment-processing-outline"
+                  size={24}
+                  color="rgba(255,255,255,0.32)"
+                />
+                <Text style={styles.emptyChatText}>{t('暂无弹幕')}</Text>
+              </View>
+            )}
+          </Pressable>
+        )
       ) : (
         <View style={styles.vodPad}>
           {!isLive ? (
             <TouchableOpacity
-              style={styles.scrubBtn}
               onPress={() => setSeekTarget(Math.max(0, position - 10))}
-              activeOpacity={0.8}
+              activeOpacity={0.82}
             >
-              <MaterialCommunityIcons name="rewind-10" size={26} color="#fff" />
+              {isIos ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={26}
+                  style={styles.iosScrubBtn}
+                >
+                  <MaterialCommunityIcons name="rewind-10" size={26} color={adaptiveFg} />
+                </LiquidGlassView>
+              ) : (
+                <View style={styles.scrubBtn}>
+                  <MaterialCommunityIcons name="rewind-10" size={26} color="#fff" />
+                </View>
+              )}
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity
-            style={styles.bigPlayBtn}
             onPress={togglePlay}
             activeOpacity={0.85}
             accessibilityLabel={playing ? t('暂停') : t('播放')}
           >
-            <MaterialCommunityIcons
-              name={playing ? 'pause' : 'play'}
-              size={34}
-              color="#14151a"
-              style={!playing ? { marginLeft: 4 } : undefined}
-            />
+            {isIos ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={34}
+                style={styles.iosBigPlayBtn}
+              >
+                <MaterialCommunityIcons
+                  name={playing ? 'pause' : 'play'}
+                  size={34}
+                  color={adaptiveFg}
+                  style={!playing ? { marginLeft: 4 } : undefined}
+                />
+              </LiquidGlassView>
+            ) : (
+              <View style={styles.bigPlayBtn}>
+                <MaterialCommunityIcons
+                  name={playing ? 'pause' : 'play'}
+                  size={34}
+                  color="#14151a"
+                  style={!playing ? { marginLeft: 4 } : undefined}
+                />
+              </View>
+            )}
           </TouchableOpacity>
           {!isLive ? (
             <TouchableOpacity
-              style={styles.scrubBtn}
               onPress={() =>
                 setSeekTarget(duration > 0 ? Math.min(duration, position + 10) : position + 10)
               }
-              activeOpacity={0.8}
+              activeOpacity={0.82}
             >
-              <MaterialCommunityIcons name="fast-forward-10" size={26} color="#fff" />
+              {isIos ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={26}
+                  style={styles.iosScrubBtn}
+                >
+                  <MaterialCommunityIcons name="fast-forward-10" size={26} color={adaptiveFg} />
+                </LiquidGlassView>
+              ) : (
+                <View style={styles.scrubBtn}>
+                  <MaterialCommunityIcons name="fast-forward-10" size={26} color="#fff" />
+                </View>
+              )}
             </TouchableOpacity>
           ) : null}
         </View>
       )}
 
-      {barrageInput ? <View style={styles.inputRow}>{barrageInput}</View> : null}
+      {!reserveInputSpace && barrageInput ? <View style={styles.inputRow}>{barrageInput}</View> : null}
     </View>
   );
 }
@@ -327,6 +548,87 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  hostWrap: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  iosHostPill: {
+    height: 36,
+    borderRadius: 18,
+    paddingLeft: 6,
+    paddingRight: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    overflow: 'visible',
+  },
+  iosMetaPill: {
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    overflow: 'visible',
+  },
+  iosMetaText: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  iosAspectPill: {
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    overflow: 'visible',
+  },
+  iosAspectText: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  iosCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosChatGlass: {
+    flex: 1,
+    minHeight: 0,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.14)',
+    overflow: 'hidden',
+  },
+  iosChatInner: {
+    flex: 1,
+    minHeight: 0,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  iosScrubBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosBigPlayBtn: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
   },
   hostCluster: {
     flexShrink: 1,

@@ -158,7 +158,12 @@ export function GlassSurface({
   const useIosLiquidGlass =
     Platform.OS === 'ios' &&
     !asBackground &&
-    (role === 'bar' || role === 'header' || role === 'modal' || role === 'selector');
+    (role === 'bar' ||
+      role === 'header' ||
+      role === 'modal' ||
+      role === 'selector' ||
+      role === 'toast' ||
+      role === 'card');
   const effectiveFrostedOnly =
     frostedOnly || (Platform.OS === 'android' && (insideBlurTarget || !isLiveGlassRole));
   const needsDeferredLiveBlur = Platform.OS === 'android' && !effectiveFrostedOnly;
@@ -260,7 +265,12 @@ export function GlassSurface({
           } as ViewStyle;
         })()
       : { borderRadius: r, borderCurve: 'continuous', overflow: 'visible' };
-    const isGlassInteractive = interactive !== undefined ? interactive : role !== 'modal';
+    const isGlassInteractive =
+      interactive !== undefined
+        ? interactive
+        : role === 'card'
+          ? Boolean(onPress || onLongPress)
+          : role !== 'modal';
     const glassNode = (
       <LiquidGlassView
         variant={variant}

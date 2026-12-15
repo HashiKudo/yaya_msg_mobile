@@ -1,8 +1,10 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NetworkImage } from '../../components/NetworkImage';
 import { GlassSurface } from '../../components/GlassSurface';
+import { LiquidGlassBadge } from '../../components/LiquidGlassBadge';
 import { Button } from '../../components/Button';
 import { FadeInView, ScalePressable } from '../../components/Motion';
 import { SectionTitle } from '../../components/SectionTitle';
@@ -42,15 +44,12 @@ export default React.memo(function PerformancesModule({
         onAction={onPressAll}
       />
       {!gongyanOk && !gongyanError ? null : gongyanError && !gongyanOk ? (
-        <FadeInView delay={0} duration={300}>
-          <GlassSurface
-            radius={20}
-            role="card"
-            frostedOnly
-            style={[
-              styles.liveStateCard,
-              { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-            ]}
+        Platform.OS === 'ios' ? (
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={20}
+            style={[styles.liveStateCard, styles.iosLiquidCard]}
           >
             <MaterialCommunityIcons name="wifi-off" size={20} color={palette.labelTertiary} />
             <Text
@@ -60,25 +59,119 @@ export default React.memo(function PerformancesModule({
               {t('公演直播加载失败')}
             </Text>
             <Button title={t('重试')} variant="tinted" size="sm" onPress={onRetry} />
-          </GlassSurface>
-        </FadeInView>
+          </LiquidGlassView>
+        ) : (
+          <FadeInView delay={0} duration={300}>
+            <GlassSurface
+              radius={20}
+              role="card"
+              frostedOnly
+              style={[
+                styles.liveStateCard,
+                { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+              ]}
+            >
+              <MaterialCommunityIcons name="wifi-off" size={20} color={palette.labelTertiary} />
+              <Text
+                style={[styles.liveStateText, { color: palette.labelSecondary }]}
+                numberOfLines={2}
+              >
+                {t('公演直播加载失败')}
+              </Text>
+              <Button title={t('重试')} variant="tinted" size="sm" onPress={onRetry} />
+            </GlassSurface>
+          </FadeInView>
+        )
       ) : liveRooms.length === 0 ? (
-        <FadeInView delay={0} duration={320}>
-          <GlassSurface
-            radius={20}
-            role="card"
-            frostedOnly
-            style={[
-              styles.liveStateCard,
-              { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-            ]}
+        Platform.OS === 'ios' ? (
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={20}
+            style={[styles.liveStateCard, styles.iosLiquidCard]}
           >
             <MaterialCommunityIcons name="broadcast-off" size={20} color={palette.labelTertiary} />
             <Text style={[styles.liveStateText, { color: palette.labelSecondary }]}>
               {t('此时段暂无公演直播')}
             </Text>
-          </GlassSurface>
-        </FadeInView>
+          </LiquidGlassView>
+        ) : (
+          <FadeInView delay={0} duration={320}>
+            <GlassSurface
+              radius={20}
+              role="card"
+              frostedOnly
+              style={[
+                styles.liveStateCard,
+                { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+              ]}
+            >
+              <MaterialCommunityIcons name="broadcast-off" size={20} color={palette.labelTertiary} />
+              <Text style={[styles.liveStateText, { color: palette.labelSecondary }]}>
+                {t('此时段暂无公演直播')}
+              </Text>
+            </GlassSurface>
+          </FadeInView>
+        )
+      ) : Platform.OS === 'ios' ? (
+        <View style={{ paddingTop: 4 }}>
+          {liveRooms.map((room) => (
+            <Pressable
+              key={room.roomId}
+              onPress={() => onPressRoom(room)}
+              style={{ marginBottom: 12, position: 'relative' }}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={radii.lg}
+                style={styles.iosLiquidRow}
+              >
+                <View style={[styles.liveRowThumb, { backgroundColor: palette.tintSoft }]}>
+                  {gongyanInfo[room.roomId]?.cover ? (
+                    <NetworkImage
+                      source={{ uri: gongyanInfo[room.roomId].cover }}
+                      style={styles.liveRowThumb}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <MaterialCommunityIcons
+                      name="television-classic"
+                      color={palette.tint}
+                      size={22}
+                    />
+                  )}
+                </View>
+                <View style={{ flex: 1, marginLeft: 12, minWidth: 0 }}>
+                  <Text style={[styles.liveRowTitle, { color: palette.label }]} numberOfLines={1}>
+                    {gongyanInfo[room.roomId]?.title ||
+                      room.name ||
+                      t('房间号：{id}', { id: room.roomId })}
+                  </Text>
+                  {room.name ? (
+                    <Text
+                      style={[
+                        styles.liveRowNick,
+                        { color: palette.labelSecondary, marginTop: 4 },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {room.name}
+                    </Text>
+                  ) : null}
+                </View>
+                <MaterialCommunityIcons
+                  name="chevron-right"
+                  color={palette.labelSecondary}
+                  size={18}
+                />
+              </LiquidGlassView>
+              <View pointerEvents="none" style={styles.gongyanLiveBadgeCorner}>
+                <LiquidGlassBadge label={t('直播中')} live size="xs" tone="clear" />
+              </View>
+            </Pressable>
+          ))}
+        </View>
       ) : (
         <FadeInView delay={0} duration={320}>
           {liveRooms.map((room) => (

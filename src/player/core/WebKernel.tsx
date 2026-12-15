@@ -1,4 +1,4 @@
-import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import { StyleSheet } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { getPlayerHtml } from '../../components/media/player';
@@ -28,6 +28,11 @@ export const WebKernel = forwardRef<WebKernelHandle, Props>(function WebKernel(
   ref,
 ) {
   const webRef = useRef<WebView>(null);
+  const videoFillMode = usePlayerStore((s) => s.videoFillMode);
+
+  useEffect(() => {
+    webRef.current?.postMessage(JSON.stringify({ type: 'fit', mode: videoFillMode }));
+  }, [videoFillMode]);
 
   useImperativeHandle(ref, () => ({
     seek: (t: number) => {
@@ -51,10 +56,10 @@ export const WebKernel = forwardRef<WebKernelHandle, Props>(function WebKernel(
         false,
         (source.headers || {}) as any,
         Number(source.volumeBoost) || 1,
-        !!source.coverPortrait,
+        false,
       ),
 
-    [source.url, source.headers, source.coverPortrait, source.volumeBoost],
+    [source.url, source.headers, source.volumeBoost],
   );
 
   return (

@@ -218,6 +218,8 @@ export default function UpdateInstaller({
   const showNotes = !!trimmedNotes && (phase === 'ready' || phase === 'checking');
   const showProgressTrack = phase === 'downloading' || phase === 'installing';
 
+  if (!visible) return null;
+
   return (
     <Modal
       visible={visible}

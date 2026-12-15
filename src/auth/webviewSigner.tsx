@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { isNativeWasmSignerAvailable } from './nativeSigner';
 import wasmBase64 from './wasmBase64';
 import wasmGlueSource from './wasmGlueSource';
 import { wasmBase64MatchesPin } from './wasmHash';
@@ -421,94 +422,92 @@ export function WebViewSigner() {
         opacity: 0.01,
       }}
     >
-      <WebView
-        key={generation}
-        ref={webRef}
-        originWhitelist={['*']}
-        source={html ? { html } : { html: loadingHtml }}
-        javaScriptEnabled
-        domStorageEnabled
-        onLoad={() => dbg('[WebViewSigner] WebView onLoad fired')}
-        onLoadEnd={(e) =>
-          dbg(
-            '[WebViewSigner] WebView onLoadEnd, canGoBack:',
-            e.nativeEvent.canGoBack,
-            'loading:',
-            e.nativeEvent.loading,
-            'url:',
-            e.nativeEvent.url,
-            'title:',
-            e.nativeEvent.title,
-          )
-        }
-        onError={(e) => console.error('[WebViewSigner] WebView onError:', e.nativeEvent)}
-        onRenderProcessGone={() => {
-          console.error('[WebViewSigner] 渲染进程已被系统回收，重建签名容器');
-          resetWebViewSigner('渲染进程已被系统回收');
-        }}
-        onContentProcessDidTerminate={() => {
-          console.error('[WebViewSigner] WKWebView 进程已终止，重建签名容器');
-          resetWebViewSigner('WKWebView 进程已终止');
-        }}
-        onMessage={(event) => {
-          let payload: any;
-          try {
-            payload = JSON.parse(event.nativeEvent.data);
-          } catch {
-            return;
+      {html ? (
+        <WebView
+          key={generation}
+          ref={webRef}
+          originWhitelist={['*']}
+          source={{ html }}
+          javaScriptEnabled
+          domStorageEnabled={false}
+          cacheEnabled={false}
+          incognito
+          fraudulentWebsiteWarningEnabled={false}
+          onLoad={() => dbg('[WebViewSigner] WebView onLoad fired')}
+          onLoadEnd={(e) =>
+            dbg(
+              '[WebViewSigner] WebView onLoadEnd, canGoBack:',
+              e.nativeEvent.canGoBack,
+              'loading:',
+              e.nativeEvent.loading,
+              'url:',
+              e.nativeEvent.url,
+              'title:',
+              e.nativeEvent.title,
+            )
           }
+          onError={(e) => console.error('[WebViewSigner] WebView onError:', e.nativeEvent)}
+          onRenderProcessGone={() => {
+            console.error('[WebViewSigner] 渲染进程已被系统回收，重建签名容器');
+            resetWebViewSigner('渲染进程已被系统回收');
+          }}
+          onContentProcessDidTerminate={() => {
+            console.error('[WebViewSigner] WKWebView 进程已终止，重建签名容器');
+            resetWebViewSigner('WKWebView 进程已终止');
+          }}
+          onMessage={(event) => {
+            let payload: any;
+            try {
+              payload = JSON.parse(event.nativeEvent.data);
+            } catch {
+              return;
+            }
 
-          if (String(payload.instance || '') !== String(instanceId)) return;
-          if (payload.type === 'ready') {
-            signerReady = true;
-            signerError = '';
-            notifyReady(true);
-            dbg('[WebViewSigner] Received ready message');
-            return;
-          }
-          if (payload.type === 'error') {
-            signerReady = false;
-            signerError = payload.error || 'WebView 签名模块异常';
-            console.error('[WebViewSigner] Received error:', signerError);
-            Object.values(pending).forEach((item) => {
+            if (String(payload.instance || '') !== String(instanceId)) return;
+            if (payload.type === 'ready') {
+              signerReady = true;
+              signerError = '';
+              notifyReady(true);
+              dbg('[WebViewSigner] Received ready message');
+              return;
+            }
+            if (payload.type === 'error') {
+              signerReady = false;
+              signerError = payload.error || 'WebView 签名模块异常';
+              console.error('[WebViewSigner] Received error:', signerError);
+              Object.values(pending).forEach((item) => {
+                clearTimeout(item.timer);
+                item.reject(new Error(signerError));
+              });
+              pending = {};
+              notifyReady(false);
+              return;
+            }
+            if (payload.type === 'pa' && payload.id) {
+              const item = pending[payload.id];
+              if (!item) return;
               clearTimeout(item.timer);
-              item.reject(new Error(signerError));
-            });
-            pending = {};
-            notifyReady(false);
-            return;
-          }
-          if (payload.type === 'pa' && payload.id) {
-            const item = pending[payload.id];
-            if (!item) return;
-            clearTimeout(item.timer);
-            delete pending[payload.id];
-            if (payload.error) item.reject(new Error(payload.error));
-            else item.resolve(payload.value || null);
-          }
-        }}
-      />
+              delete pending[payload.id];
+              if (payload.error) item.reject(new Error(payload.error));
+              else item.resolve(payload.value || null);
+            }
+          }}
+        />
+      ) : null}
     </View>
   );
 }
 
 export function WebViewSignerHost() {
+  const [mounted, setMounted] = useState(() => !isNativeWasmSignerAvailable());
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
-    registerSignerHost(() => setGeneration((value) => value + 1));
+    registerSignerHost(() => {
+      setMounted(true);
+      setGeneration((value) => value + 1);
+    });
     return () => registerSignerHost(null);
   }, []);
+  if (!mounted) return null;
   return <WebViewSigner key={generation} />;
 }
-
-const loadingHtml = `<!doctype html>
-<html>
-<head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body><script>
-window.onerror = function(message) {
-  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', error: String(message) }));
-};
-var module = (typeof module !== 'undefined') ? module : {};
-module.require = function() { return undefined; };
-</script></body>
-</html>`;

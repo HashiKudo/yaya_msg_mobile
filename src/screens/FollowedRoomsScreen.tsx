@@ -14,13 +14,14 @@ import {
   DeviceEventEmitter,
   InteractionManager,
   Keyboard,
-  type LayoutChangeEvent,
   Platform,
+  PlatformColor,
   Pressable,
   useWindowDimensions,
 } from 'react-native';
 import Reanimated, {
   Easing,
+  FadeInRight,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -32,8 +33,12 @@ import { showDialog } from '../components/AppDialog';
 import { PerfFlatList } from '../components/PerfFlatList';
 import { Chat } from '@kesha-antonov/react-native-chat';
 import { setLiveImmersiveMode } from '../native/LivePlayer';
-import { NativeSheetDetent } from '../native/NativeSheetDetent';
+import { generateVideoThumbnail, getCachedVideoThumbnail } from '../native/VideoSnapshot';
+import { IosLiquidSheet, SheetBoundsProvider } from '../components/IosLiquidSheet';
+import { IosGlassActionMenu, type GlassActionItem } from '../components/IosGlassActionMenu';
+import { MemberDbFilterSheet } from '../components/MemberDbFilterSheet';
 import { LiveAnnouncementSheet } from '../components/LiveAnnouncementSheet';
+import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import {
   deleteRoomMessage,
   observeRoomMessages,
@@ -145,7 +150,13 @@ import { StackNavigationProp } from '@react-navigation/stack';
 import { RootStackParamList } from '../navigation/types';
 import { useSystemInsets } from '../hooks/useSafeAreaInsets';
 import { getComposerBottomInset } from '../utils/safeAreaLayout';
-import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import {
+  computeDuoStageInsets,
+  computeSheetOcclusionTop,
+  useDuoLayout,
+  useTabletopLayout,
+} from '../hooks/useDuoLayout';
+import { LiveEndedCard } from '../components/LiveEndedCard';
 import {
   removeVerticalBackEntry,
   removeVerticalModeEntry,
@@ -221,6 +232,7 @@ import ZoomImageModal from '../components/ZoomImageModal';
 import { VoiceMessageBar } from '../components/VoiceMessageBar';
 import { RoomGateCard } from '../components/RoomGateCard';
 import { RoomDateJumpModal } from '../components/RoomDateJumpModal';
+import { RoomFilterSheet } from '../components/RoomFilterSheet';
 import { enqueueDownload } from '../services/downloads';
 import { memberSearchText, isRoomMember, resolveOfficialTeamLogo } from '../utils/members';
 import {
@@ -306,7 +318,7 @@ const ToolbarShell = (USE_FROSTED_TOOLBAR ? View : BlurView) as unknown as React
   React.ComponentProps<typeof BlurView>
 >;
 import { useBlurTarget } from '../components/BlurTarget';
-import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
+import { GlassSegmented } from '../components/GlassSegmented';
 import { setPipPlaying } from '../utils/pip';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
 
@@ -1107,6 +1119,32 @@ function VideoCoverCard({
   const resolvedDur = media.duration || '';
   const [coverError, setCoverError] = useState(false);
   const hasCover = !!media.cover && !coverError;
+  const videoUrl = media.url || '';
+  const shouldExtract = !hasCover && !!videoUrl;
+  const [extractedThumb, setExtractedThumb] = useState<string>(() =>
+    shouldExtract ? getCachedVideoThumbnail(videoUrl) : '',
+  );
+  const [thumbErr, setThumbErr] = useState(false);
+
+  useEffect(() => {
+    setThumbErr(false);
+    if (!shouldExtract) {
+      setExtractedThumb('');
+      return;
+    }
+    const hit = getCachedVideoThumbnail(videoUrl);
+    if (hit) {
+      setExtractedThumb(hit);
+      return;
+    }
+    let alive = true;
+    void generateVideoThumbnail(videoUrl).then((uri) => {
+      if (alive && uri) setExtractedThumb(uri);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [shouldExtract, videoUrl]);
 
   return (
     <TouchableOpacity
@@ -1124,6 +1162,13 @@ function VideoCoverCard({
           thumbnail={700}
           fallback={false}
           onError={() => setCoverError(true)}
+        />
+      ) : extractedThumb && !thumbErr ? (
+        <Image
+          source={{ uri: extractedThumb }}
+          style={styles.videoCoverImg as any}
+          resizeMode="cover"
+          onError={() => setThumbErr(true)}
         />
       ) : (
         <View
@@ -2048,6 +2093,7 @@ const RoomChatListPane = React.memo(function RoomChatListPane({
   pendingCount,
   onJumpOut,
   jumpBottomOffset = 24,
+  jumpRightOffset,
   emptyOverlay,
   palette,
   t,
@@ -2065,6 +2111,7 @@ const RoomChatListPane = React.memo(function RoomChatListPane({
   pendingCount: number;
   onJumpOut: () => void;
   jumpBottomOffset?: number;
+  jumpRightOffset?: number;
   emptyOverlay?: React.ReactNode;
   palette: Palette;
   t: (k: string, p?: any) => string;
@@ -2096,7 +2143,11 @@ const RoomChatListPane = React.memo(function RoomChatListPane({
             onPress={onJumpOut}
             pressedScale={0.93}
             hitSlop={{ top: 10, bottom: 10, left: 12, right: 12 }}
-            style={[styles.roomJumpPos, { bottom: jumpBottomOffset }]}
+            style={[
+              styles.roomJumpPos,
+              { bottom: jumpBottomOffset },
+              jumpRightOffset !== undefined ? { right: jumpRightOffset } : null,
+            ]}
           >
             <LiquidGlassView
               variant="regular"
@@ -2236,20 +2287,18 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
         >
           <GlassSurface
             role="bar"
-            radius={22}
+            radius={25}
             frostedOnly={Platform.OS !== 'ios'}
             tintColor={
               Platform.OS === 'ios'
-                ? resolvedTheme === 'dark'
-                  ? 'rgba(20,22,30,0.68)'
-                  : 'rgba(255,255,255,0.68)'
+                ? undefined
                 : resolvedTheme === 'dark'
                   ? 'rgba(24,24,30,0.84)'
                   : 'rgba(244,245,251,0.88)'
             }
             style={{
-              width: 44,
-              height: 44,
+              width: 50,
+              height: 50,
               alignItems: 'center',
               justifyContent: 'center',
               borderColor:
@@ -2257,7 +2306,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
               borderWidth: Platform.OS === 'ios' ? 0 : StyleSheet.hairlineWidth,
             }}
           >
-            <MaterialCommunityIcons name="gift-outline" size={21} color={palette.tint} />
+            <MaterialCommunityIcons name="gift-outline" size={23} color={palette.tint} />
           </GlassSurface>
         </ScalePressable>
         <GlassSurface
@@ -2266,9 +2315,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
           frostedOnly={Platform.OS !== 'ios'}
           tintColor={
             Platform.OS === 'ios'
-              ? resolvedTheme === 'dark'
-                ? 'rgba(20,22,30,0.68)'
-                : 'rgba(255,255,255,0.72)'
+              ? undefined
               : resolvedTheme === 'dark'
                 ? 'rgba(24,24,30,0.84)'
                 : 'rgba(244,245,251,0.88)'
@@ -2387,6 +2434,22 @@ export default function FollowedRoomsScreen() {
   const roomToolsPortalId = useId();
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const duo = useDuoLayout();
+  const tabletop = useTabletopLayout();
+  const sheetBottomPad = Math.max(10, insets.bottom);
+  const sheetOccTop = computeSheetOcclusionTop(
+    duo,
+    Math.max(10, duo.contentSafeInsets.left),
+    Math.max(10, duo.contentSafeInsets.right),
+  );
+  const occlusionMaxH =
+    sheetOccTop > 0 ? Math.max(200, duo.height - sheetOccTop - sheetBottomPad) : undefined;
+  const tabletopMaxH = tabletop.isTabletop
+    ? Math.max(200, tabletop.bottomHeight - sheetBottomPad - 10)
+    : undefined;
+  const tabletopSheetMaxH =
+    tabletopMaxH && occlusionMaxH
+      ? Math.min(tabletopMaxH, occlusionMaxH)
+      : (tabletopMaxH ?? occlusionMaxH);
   const dockVisible = useBottomDockVisible();
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const duoTopBarInsets = duo.topBarInsets;
@@ -2658,6 +2721,7 @@ export default function FollowedRoomsScreen() {
   const [dbTeam, setDbTeam] = useState<string>('ALL');
   const [dbQuery, setDbQuery] = useState('');
   const [dbUnfollowedOnly, setDbUnfollowedOnly] = useState(false);
+  const [dbFilterSheetOpen, setDbFilterSheetOpen] = useState(false);
   const [dbSyncing, setDbSyncing] = useState(false);
   const dbSyncingRef = useRef(false);
   const roomTimeCacheRef = useRef<Record<string, RoomLastTimeEntry>>({});
@@ -3712,6 +3776,7 @@ export default function FollowedRoomsScreen() {
         ? roomBarrage.items.map((item) => ({
             id: item.id,
             time: 0,
+            sentAt: item.time,
             nick: item.nick || '',
             text: item.text || '',
             kind: item.kind,
@@ -3789,13 +3854,6 @@ export default function FollowedRoomsScreen() {
   const [rankStatus, setRankStatus] = useState('');
 
   const [rankLoading, setRankLoading] = useState(false);
-  const [userCardSheetHeight, setUserCardSheetHeight] = useState(320);
-  const handleUserCardSheetLayout = useCallback((e: LayoutChangeEvent) => {
-    const h = Math.ceil(e.nativeEvent.layout.height);
-    if (h >= 180) {
-      setUserCardSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(560, h) : prev));
-    }
-  }, []);
 
   const [userCard, setUserCard] = useState<null | {
     id: string;
@@ -3845,12 +3903,9 @@ export default function FollowedRoomsScreen() {
 
   const isRoomVerticalBar = duo.railPlacement !== 'bottom';
   useEffect(() => {
-    const hideForRoom =
-      Platform.OS === 'ios' && isRoomVerticalBar
-        ? false
-        : !isSplitPane && !!selectedRoom && !roomClosing;
+    const hideForRoom = !isSplitPane && !!selectedRoom && !roomClosing;
     setTabBarHidden(hideForRoom || !!roomPlayer);
-  }, [isRoomVerticalBar, isSplitPane, roomPlayer, selectedRoom, roomClosing, setTabBarHidden]);
+  }, [isSplitPane, roomPlayer, selectedRoom, roomClosing, setTabBarHidden]);
 
   useEffect(() => {
     return () => {
@@ -3921,6 +3976,8 @@ export default function FollowedRoomsScreen() {
   searchOpenRef.current = searchOpen;
   const memberBrowseOpenRef = useRef(memberBrowseOpen);
   memberBrowseOpenRef.current = memberBrowseOpen;
+  const dbFilterSheetOpenRef = useRef(dbFilterSheetOpen);
+  dbFilterSheetOpenRef.current = dbFilterSheetOpen;
 
   useFocusedBackHandler(() => {
     if (Keyboard.isVisible()) {
@@ -3939,7 +3996,7 @@ export default function FollowedRoomsScreen() {
       setRoomPlayerFullscreen(false);
       setLiveImmersiveMode(false);
       resetDefaultOrientation();
-      setTabBarHidden(!!selectedRoomRef.current && !roomClosingRef.current);
+      setTabBarHidden(!isSplitPane && !!selectedRoomRef.current && !roomClosingRef.current);
       return true;
     }
     if (roomPlayerRef.current) {
@@ -3947,7 +4004,7 @@ export default function FollowedRoomsScreen() {
       setRoomPlayerFullscreen(false);
       setLiveImmersiveMode(false);
       resetDefaultOrientation();
-      setTabBarHidden(!!selectedRoomRef.current && !roomClosingRef.current);
+      setTabBarHidden(!isSplitPane && !!selectedRoomRef.current && !roomClosingRef.current);
       return true;
     }
     if (roomSearchOpenRef.current) {
@@ -3965,9 +4022,14 @@ export default function FollowedRoomsScreen() {
       }
       return true;
     }
+    if (dbFilterSheetOpenRef.current) {
+      setDbFilterSheetOpen(false);
+      return true;
+    }
     if (searchOpenRef.current || memberBrowseOpenRef.current) {
       setSearchOpen(false);
       setMemberBrowseOpen(false);
+      setDbFilterSheetOpen(false);
       setSearchQuery('');
       setDbQuery('');
       return true;
@@ -3986,10 +4048,8 @@ export default function FollowedRoomsScreen() {
     setRoomPlayerFullscreen(false);
     setLiveImmersiveMode(false);
     resetDefaultOrientation();
-    setTabBarHidden(
-      Platform.OS === 'ios' && isRoomVerticalBar ? false : !isSplitPane && !!selectedRoom,
-    );
-  }, [isRoomVerticalBar, isSplitPane, selectedRoom, setTabBarHidden]);
+    setTabBarHidden(!isSplitPane && !!selectedRoom);
+  }, [isSplitPane, selectedRoom, setTabBarHidden]);
 
   const openRoomGiftPanel = useCallback(async () => {
     const liveId = String(roomPlayer?.liveId || '');
@@ -4123,12 +4183,13 @@ export default function FollowedRoomsScreen() {
           unitPrice: Number(giftSel.money || giftSel.cost || giftSel.price || 0),
           acceptUserId: giftTarget.memberId,
         });
-        setGiftStatus(
-          t('已送出 {num} 个 {giftName}', {
-            num,
-            giftName: String(giftSel.giftName || giftSel.name || ''),
-          }),
-        );
+        const sentMsg = t('已送出 {num} 个 {giftName}', {
+          num,
+          giftName: String(giftSel.giftName || giftSel.name || ''),
+        });
+        setGiftStatus(sentMsg);
+        showToast(sentMsg);
+        setGiftVisible(false);
         if (out.balance != null) setGiftBalance(String(out.balance));
       } catch (err) {
         setGiftStatus(t('送礼失败：{error}', { error: errorMessage(err) }));
@@ -4172,14 +4233,17 @@ export default function FollowedRoomsScreen() {
         }
       }
       if (!sent) throw lastErr || new Error(t('送礼失败'));
-      setGiftStatus(t('已送出 {num} 个 {giftName}', { num, giftName: giftNameText }));
+      const sentMsg = t('已送出 {num} 个 {giftName}', { num, giftName: giftNameText });
+      setGiftStatus(sentMsg);
+      showToast(sentMsg);
+      setGiftVisible(false);
       const money = await pocketApi.getUserMoney().catch(() => null);
       if (money?.content?.moneyTotal !== undefined)
         setGiftBalance(String(money.content.moneyTotal));
     } catch (err) {
       setGiftStatus(t('送礼失败：{error}', { error: errorMessage(err) }));
     }
-  }, [roomPlayer, selectedRoom, giftSel, giftNum, giftMode, giftTarget, t]);
+  }, [roomPlayer, selectedRoom, giftSel, giftNum, giftMode, giftTarget, showToast, t]);
 
   const loadRoomEssences = useCallback(async (channelId: string) => {
     if (!channelId || roomGateRef.current) {
@@ -7327,6 +7391,42 @@ export default function FollowedRoomsScreen() {
   const roomFilterLabel =
     roomFilter === 'pinned' ? t('置顶') : roomFilter === 'live' ? t('在播') : t('全部');
 
+  const [roomsGlassPulse, setRoomsGlassPulse] = useState(false);
+  const roomsGlassSig = `${isSplitPane ? 1 : 0}|${duo.isUnfolded ? 1 : 0}|${duo.isLandscape ? 1 : 0}`;
+  const prevRoomsGlassSigRef = useRef(roomsGlassSig);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    if (prevRoomsGlassSigRef.current === roomsGlassSig) return;
+    const prevUnfolded = prevRoomsGlassSigRef.current.split('|')[1];
+    const nextUnfolded = roomsGlassSig.split('|')[1];
+    const postureChanged = prevUnfolded !== nextUnfolded;
+    prevRoomsGlassSigRef.current = roomsGlassSig;
+    if (!isSplitPane && selectedRoom) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    const triggerPulse = (setRaf: (id: number) => void) => {
+      setRoomsGlassPulse(true);
+      setRaf(
+        requestAnimationFrame(() => {
+          setRoomsGlassPulse(false);
+        }),
+      );
+    };
+    const timer1 = setTimeout(() => triggerPulse((id) => { raf1 = id; }), 360);
+    const timer2 = postureChanged
+      ? setTimeout(() => triggerPulse((id) => { raf2 = id; }), 680)
+      : null;
+    return () => {
+      clearTimeout(timer1);
+      if (timer2) clearTimeout(timer2);
+      if (raf1) cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [roomsGlassSig, isSplitPane, selectedRoom]);
+
+  const roomsGlassVariant: 'regular' | 'clear' = roomsGlassPulse ? 'clear' : 'regular';
+
   const roomsHeaderLeft = useMemo(() => {
     if (Platform.OS === 'ios') {
       return (
@@ -7338,6 +7438,7 @@ export default function FollowedRoomsScreen() {
         >
           <GlassSurface
             role="bar"
+            variant={roomsGlassVariant}
             radius={FLOATING_BAR_HEIGHT / 2}
             style={{
               height: FLOATING_BAR_HEIGHT,
@@ -7404,6 +7505,7 @@ export default function FollowedRoomsScreen() {
     roomClosing,
     roomFilter,
     roomFilterLabel,
+    roomsGlassVariant,
     selectedRoom,
     t,
   ]);
@@ -7534,6 +7636,30 @@ export default function FollowedRoomsScreen() {
     if (effectiveDbTeam !== dbTeam) setDbTeam(effectiveDbTeam);
   }, [dbTeam, effectiveDbTeam]);
 
+  const dbActiveFilterCount =
+    (dbScope !== 'in' ? 1 : 0) +
+    (dbUnfollowedOnly ? 1 : 0) +
+    (effectiveDbGroup !== 'ALL' ? 1 : 0) +
+    (effectiveDbTeam !== 'ALL' ? 1 : 0);
+
+  const dbActiveFilterSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (dbScope === 'all') parts.push(t('全部'));
+    if (dbUnfollowedOnly) parts.push(t('仅未关注'));
+    if (effectiveDbGroup !== 'ALL') parts.push(effectiveDbGroup);
+    if (effectiveDbTeam !== 'ALL') parts.push(effectiveDbTeam);
+    return parts.join(' · ');
+  }, [dbScope, dbUnfollowedOnly, effectiveDbGroup, effectiveDbTeam, t]);
+
+  const resetDbFilters = useCallback(() => {
+    startTransition(() => {
+      setDbScope('in');
+      setDbUnfollowedOnly(false);
+      setDbGroup('ALL');
+      setDbTeam('ALL');
+    });
+  }, []);
+
   const dbGroupOptions = useMemo(
     () => [
       { key: 'ALL', label: `${t('全部')} ${dbScopeTotal}` },
@@ -7626,10 +7752,31 @@ export default function FollowedRoomsScreen() {
   const selectedRoomKey = isSplitPane
     ? String(selectedRoom?.id || selectedRoom?.userId || '')
     : '';
+  const sidebarHasRoomBg =
+    isSplitPane &&
+    !!selectedRoom &&
+    !roomPlayerFullscreen &&
+    (showFanMessages ? Boolean(customBgUri) : Boolean(bgBase || bgOverlay));
 
   const roomsExtraData = useMemo(
-    () => ({ showRoomListTime, roomTimeCacheVer, followedIds, followBusy, selectedRoomKey }),
-    [showRoomListTime, roomTimeCacheVer, followedIds, followBusy, selectedRoomKey],
+    () => ({
+      showRoomListTime,
+      roomTimeCacheVer,
+      followedIds,
+      followBusy,
+      selectedRoomKey,
+      sidebarHasRoomBg,
+      roomsGlassVariant,
+    }),
+    [
+      showRoomListTime,
+      roomTimeCacheVer,
+      followedIds,
+      followBusy,
+      selectedRoomKey,
+      sidebarHasRoomBg,
+      roomsGlassVariant,
+    ],
   );
 
   const roomBaseMessages = useMemo(() => {
@@ -7750,6 +7897,13 @@ export default function FollowedRoomsScreen() {
     searchPausedByUserRef.current = false;
     setRoomDateFilter(next);
     setDateJumpOpen(false);
+  }, []);
+
+  const handleOpenCalendarFromFilterSheet = useCallback(() => {
+    setRoomFilterOpen(false);
+    setTimeout(() => {
+      setDateJumpOpen(true);
+    }, 180);
   }, []);
 
   const activeFilterSummary = useMemo(() => {
@@ -7922,10 +8076,13 @@ export default function FollowedRoomsScreen() {
     (url: string) => {
       if (!url) return;
       const idx = essenceGalleryUrls.indexOf(url);
-      if (idx >= 0) {
-        setImagePreview({ url, images: essenceGalleryUrls, index: idx });
+      const next =
+        idx >= 0 ? { url, images: essenceGalleryUrls, index: idx } : { url, images: [url], index: 0 };
+      if (Platform.OS === 'ios') {
+        setEssenceSheetOpen(false);
+        setTimeout(() => setImagePreview(next), 260);
       } else {
-        setImagePreview({ url, images: [url], index: 0 });
+        setImagePreview(next);
       }
     },
     [essenceGalleryUrls],
@@ -8156,6 +8313,9 @@ export default function FollowedRoomsScreen() {
     !roomPlayer;
   const isInlineRoomBar =
     Platform.OS === 'ios' && !roomToolsToVerticalBar && duo.isUnfolded && !duo.isLandscape;
+  const roomTopBarPadTop = isInlineRoomBar
+    ? Math.max(24, duoTopBarInsets.top + 12)
+    : duoTopBarInsets.top + 8;
   const roomComposerBottomInset =
     isSplitPane && duo.railPlacement === 'bottom'
       ? 8
@@ -8165,10 +8325,9 @@ export default function FollowedRoomsScreen() {
   const roomComposerFloatHeight =
     Platform.OS === 'ios' && !roomPlayer ? 66 + (roomKeyboardHeight > 0 ? 8 : roomComposerBottomInset) : 14;
   const roomHeaderClearance =
-    duoTopBarInsets.top +
-    8 +
+    roomTopBarPadTop +
     FLOATING_BAR_HEIGHT +
-    12 +
+    (isInlineRoomBar ? 26 : 12) +
     (Platform.OS === 'ios'
       ? roomSearchOpen || (!roomToolsToVerticalBar && !isInlineRoomBar)
         ? 52
@@ -8176,7 +8335,7 @@ export default function FollowedRoomsScreen() {
       : !roomToolsToVerticalBar || roomSearchOpen
         ? 54
         : 0) +
-    (roomFilterOpen ? 68 : 0) +
+    (Platform.OS !== 'ios' && roomFilterOpen ? 76 : 0) +
     ((roomSearchOpen && debouncedRoomSearch) || hasActiveRoomFilters ? 34 : 0);
 
   const handleRoomScrollToIndexFailed = useCallback(
@@ -8208,6 +8367,7 @@ export default function FollowedRoomsScreen() {
       },
 
       scrollEventThrottle: 80,
+      showsVerticalScrollIndicator: false,
       onEndReachedThreshold: 0.9,
       onScroll: handleRoomListScroll,
 
@@ -8921,6 +9081,8 @@ export default function FollowedRoomsScreen() {
           activeMember={activeMember}
           isPinned={isPinned}
           isSelected={isSelected}
+          glassSidebar={sidebarHasRoomBg}
+          glassVariant={roomsGlassVariant}
           name={name}
           teamLogo={teamLogo}
           teamLabel={teamLabel}
@@ -8956,7 +9118,9 @@ export default function FollowedRoomsScreen() {
       onMicMap,
       palette,
       pinned,
+      roomsGlassVariant,
       selectedRoomKey,
+      sidebarHasRoomBg,
       showRoomListTime,
       t,
       voiceRooms,
@@ -9046,17 +9210,17 @@ export default function FollowedRoomsScreen() {
     });
   }, [navigation, roomMode]);
 
-  const openRoomToolsFromBar = useCallback(() => {
-    setRoomToolsSheetOpen(true);
+  const toggleRoomFilterFromBar = useCallback(() => {
+    setRoomFilterOpen((v) => !v);
   }, []);
 
   const hasEssences = roomEssences.length > 0;
   const essenceLabel = t('精华消息');
   const searchLabel = roomSearchOpen ? t('关闭搜索') : t('搜索');
+  const filterLabel = t('消息类型筛选');
   const fanToggleLabel = showFanMessages ? t('全部消息') : t('仅看成员');
   const albumLabel = t('房间相册');
   const onMicLabel = t('上麦中');
-  const roomToolsLabel = t('房间工具');
 
   useLayoutEffect(() => {
     // Full-text "大房间 | 小房间" now lives in the room top-right bar on all iOS modes
@@ -9074,6 +9238,12 @@ export default function FollowedRoomsScreen() {
           active={roomSearchOpen}
           accessibilityLabel={searchLabel}
           onPress={toggleRoomSearchFromBar}
+        />
+        <FloatingHeaderAction
+          icon="filter-variant"
+          active={roomFilterOpen || hasActiveRoomFilters}
+          accessibilityLabel={filterLabel}
+          onPress={toggleRoomFilterFromBar}
         />
         <FloatingHeaderAction
           icon={showFanMessages ? 'account-group' : 'account'}
@@ -9094,12 +9264,6 @@ export default function FollowedRoomsScreen() {
             onPress={playRoomRadioFromBar}
           />
         ) : null}
-        <FloatingHeaderAction
-          icon="dots-horizontal"
-          active={roomFilterOpen || hasActiveRoomFilters}
-          accessibilityLabel={roomToolsLabel}
-          onPress={openRoomToolsFromBar}
-        />
       </>,
     );
     return () => {
@@ -9113,6 +9277,8 @@ export default function FollowedRoomsScreen() {
     roomSearchOpen,
     searchLabel,
     toggleRoomSearchFromBar,
+    filterLabel,
+    toggleRoomFilterFromBar,
     showFanMessages,
     fanToggleLabel,
     toggleShowFanFromBar,
@@ -9123,8 +9289,6 @@ export default function FollowedRoomsScreen() {
     playRoomRadioFromBar,
     roomFilterOpen,
     hasActiveRoomFilters,
-    roomToolsLabel,
-    openRoomToolsFromBar,
   ]);
 
   const roomsListContentStyle = useMemo(
@@ -9154,74 +9318,101 @@ export default function FollowedRoomsScreen() {
       const hasRoom = hasCatalogRoomChannel(member);
       const { teamLogo } = resolveRoomMemberTeamLogo(member);
 
-      return (
-        <View style={styles.memberGridItem}>
-          <TouchableOpacity
-            style={styles.memberHitCard}
-            onPress={() => {
-              if (hasRoom) {
-                void openRoom(member);
-              } else {
-                showToast(t('该成员暂无房间，可先点击右侧关注'));
-              }
-            }}
-            activeOpacity={0.88}
+      const rowInner = (
+        <>
+          <View
+            style={[
+              styles.memberHitAvatar,
+              { backgroundColor: palette.tintSoft, borderColor: palette.hairline },
+            ]}
           >
-            <View
-              style={[
-                styles.memberHitAvatar,
-                { backgroundColor: palette.tintSoft, borderColor: palette.hairline },
-              ]}
-            >
-              {member.avatar ? (
-                <NetworkImage
-                  source={{ uri: member.avatar }}
-                  style={styles.memberHitAvatarImg}
-                  thumbnail={180}
-                />
-              ) : (
-                <Text style={[styles.memberHitAvatarText, { color: palette.tint }]}>
-                  {avatarInitial(name)}
-                </Text>
-              )}
-            </View>
-            <View style={styles.memberHitMeta}>
-              <View style={styles.memberHitNameRow}>
-                <Text style={[styles.memberHitName, { color: palette.label }]} numberOfLines={1}>
-                  {name}
-                </Text>
-                {teamLogo ? <TeamLogoImage uri={teamLogo} size={13} /> : null}
-                {!inGroup ? (
-                  <View
-                    style={[
-                      styles.memberStatusBadge,
-                      { backgroundColor: palette.fill2, borderColor: palette.hairline },
-                    ]}
-                  >
-                    <Text style={[styles.memberStatusBadgeText, { color: palette.labelTertiary }]}>
-                      {t('已离团')}
-                    </Text>
-                  </View>
-                ) : !hasRoom ? (
-                  <View
-                    style={[
-                      styles.memberStatusBadge,
-                      { backgroundColor: palette.fill2, borderColor: palette.hairline },
-                    ]}
-                  >
-                    <Text style={[styles.memberStatusBadgeText, { color: palette.labelTertiary }]}>
-                      {t('暂无房间')}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text
-                style={[styles.memberHitTeam, { color: palette.labelSecondary }]}
-                numberOfLines={1}
-              >
-                {metaText}
+            {member.avatar ? (
+              <NetworkImage
+                source={{ uri: member.avatar }}
+                style={styles.memberHitAvatarImg}
+                thumbnail={180}
+              />
+            ) : (
+              <Text style={[styles.memberHitAvatarText, { color: palette.tint }]}>
+                {avatarInitial(name)}
               </Text>
+            )}
+          </View>
+          <View style={styles.memberHitMeta}>
+            <View style={styles.memberHitNameRow}>
+              <Text style={[styles.memberHitName, { color: palette.label }]} numberOfLines={1}>
+                {name}
+              </Text>
+              {teamLogo ? <TeamLogoImage uri={teamLogo} size={13} /> : null}
+              {!inGroup ? (
+                <View
+                  style={[
+                    styles.memberStatusBadge,
+                    { backgroundColor: palette.fill2, borderColor: palette.hairline },
+                  ]}
+                >
+                  <Text style={[styles.memberStatusBadgeText, { color: palette.labelTertiary }]}>
+                    {t('已离团')}
+                  </Text>
+                </View>
+              ) : !hasRoom ? (
+                <View
+                  style={[
+                    styles.memberStatusBadge,
+                    { backgroundColor: palette.fill2, borderColor: palette.hairline },
+                  ]}
+                >
+                  <Text style={[styles.memberStatusBadgeText, { color: palette.labelTertiary }]}>
+                    {t('暂无房间')}
+                  </Text>
+                </View>
+              ) : null}
             </View>
+            <Text
+              style={[styles.memberHitTeam, { color: palette.labelSecondary }]}
+              numberOfLines={1}
+            >
+              {metaText}
+            </Text>
+          </View>
+          {Platform.OS === 'ios' ? (
+            <TouchableOpacity
+              disabled={busy}
+              onPress={() => {
+                if (isFollowing) {
+                  handleListFollowPress(member, fid, true);
+                } else {
+                  void toggleFollow(member);
+                }
+              }}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              activeOpacity={0.85}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={16}
+                tintColor={isFollowing ? undefined : palette.tint}
+                style={[styles.memberHitBtn, styles.memberHitBtnIos]}
+              >
+                {busy ? (
+                  <ActivityIndicator
+                    color={isFollowing ? palette.tint : palette.onTint}
+                    size="small"
+                  />
+                ) : (
+                  <Text
+                    style={[
+                      styles.memberHitBtnText,
+                      { color: isFollowing ? palette.label : palette.onTint },
+                    ]}
+                  >
+                    {isFollowing ? t('已关注') : t('关注')}
+                  </Text>
+                )}
+              </LiquidGlassView>
+            </TouchableOpacity>
+          ) : (
             <TouchableOpacity
               style={[
                 styles.memberHitBtn,
@@ -9254,6 +9445,50 @@ export default function FollowedRoomsScreen() {
                 </Text>
               )}
             </TouchableOpacity>
+          )}
+        </>
+      );
+
+      if (Platform.OS === 'ios') {
+        return (
+          <View style={[styles.memberGridItem, styles.memberGridItemIos]}>
+            <TouchableOpacity
+              onPress={() => {
+                if (hasRoom) {
+                  void openRoom(member);
+                } else {
+                  showToast(t('该成员暂无房间，可先点击右侧关注'));
+                }
+              }}
+              activeOpacity={0.88}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={18}
+                style={[styles.memberHitCard, styles.memberHitCardIos]}
+              >
+                {rowInner}
+              </LiquidGlassView>
+            </TouchableOpacity>
+          </View>
+        );
+      }
+
+      return (
+        <View style={styles.memberGridItem}>
+          <TouchableOpacity
+            style={styles.memberHitCard}
+            onPress={() => {
+              if (hasRoom) {
+                void openRoom(member);
+              } else {
+                showToast(t('该成员暂无房间，可先点击右侧关注'));
+              }
+            }}
+            activeOpacity={0.88}
+          >
+            {rowInner}
           </TouchableOpacity>
         </View>
       );
@@ -9272,9 +9507,26 @@ export default function FollowedRoomsScreen() {
         return (
           <View style={[styles.memberHitsHeader, { paddingHorizontal: 18 }]}>
             <Text style={[styles.memberHitsTitle, { color: palette.label }]}>{item.title}</Text>
-            <Text style={[styles.memberHitsCount, { color: palette.labelTertiary }]}>
-              {t('{count} 位', { count: item.count })}
-            </Text>
+            {Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive={false}
+                borderRadius={11}
+                style={styles.memberHitsCountBadgeIos}
+              >
+                <Text style={[styles.memberHitsCount, { color: palette.label }]}>
+                  {t('{count} 位', { count: item.count })}
+                </Text>
+              </LiquidGlassView>
+            ) : (
+              <View
+                style={[styles.memberHitsCountBadgeAndroid, { backgroundColor: palette.fill2 }]}
+              >
+                <Text style={[styles.memberHitsCount, { color: palette.labelSecondary }]}>
+                  {t('{count} 位', { count: item.count })}
+                </Text>
+              </View>
+            )}
           </View>
         );
       }
@@ -9284,7 +9536,7 @@ export default function FollowedRoomsScreen() {
       if (item.kind === 'catalog') {
         return (
           <View style={{ paddingHorizontal: 14 }}>
-            {item.showDivider ? (
+            {Platform.OS !== 'ios' && item.showDivider ? (
               <View style={[styles.memberHitSeparator, { backgroundColor: palette.hairline }]} />
             ) : null}
             {renderCatalogMemberItem(item.member)}
@@ -9319,7 +9571,10 @@ export default function FollowedRoomsScreen() {
   const quickSearchKeyExtractor = useCallback((row: QuickSearchRow) => row.key, []);
 
   const renderMemberItemSeparator = useCallback(
-    () => <View style={[styles.memberHitSeparator, { backgroundColor: palette.hairline }]} />,
+    () =>
+      Platform.OS === 'ios' ? null : (
+        <View style={[styles.memberHitSeparator, { backgroundColor: palette.hairline }]} />
+      ),
     [palette.hairline],
   );
 
@@ -9433,26 +9688,147 @@ export default function FollowedRoomsScreen() {
             <MaterialCommunityIcons name="microphone" size={18} color={palette.tint} />
           </ScalePressable>
         ) : null}
-        <ScalePressable
-          style={styles.chatToolCircle}
-          onPress={() => setRoomToolsSheetOpen(true)}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          pressedScale={0.9}
-          accessibilityRole="button"
-          accessibilityLabel={t('房间工具')}
-        >
-          <MaterialCommunityIcons name="dots-horizontal" size={18} color={palette.label} />
-        </ScalePressable>
       </GlassSurface>
     );
+    const iosPortraitSideToolPill = (
+      <GlassSurface
+        role="bar"
+        radius={22}
+        style={{
+          height: 44,
+          flexDirection: 'row',
+          alignItems: 'center',
+          paddingHorizontal: 5,
+          gap: 4,
+        }}
+      >
+        <ScalePressable
+          style={[
+            styles.iosPortraitToolCircle,
+            roomSearchOpen && { backgroundColor: iosToolActiveBg },
+          ]}
+          onPress={toggleRoomSearchFromBar}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          pressedScale={0.9}
+          accessibilityRole="button"
+          accessibilityLabel={searchLabel}
+        >
+          <MaterialCommunityIcons
+            name={roomSearchOpen ? 'close' : 'magnify'}
+            size={20}
+            color={roomSearchOpen ? palette.tint : palette.label}
+          />
+        </ScalePressable>
+        <ScalePressable
+          style={[
+            styles.iosPortraitToolCircle,
+            (roomFilterOpen || hasActiveRoomFilters) && { backgroundColor: iosToolActiveBg },
+          ]}
+          onPress={() => setRoomFilterOpen((v) => !v)}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          pressedScale={0.9}
+          accessibilityRole="button"
+          accessibilityLabel={t('消息类型筛选')}
+        >
+          <MaterialCommunityIcons
+            name="filter-variant"
+            size={20}
+            color={roomFilterOpen || hasActiveRoomFilters ? palette.tint : palette.label}
+          />
+        </ScalePressable>
+        <ScalePressable
+          style={[
+            styles.iosPortraitToolCircle,
+            showFanMessages && { backgroundColor: iosToolActiveBg },
+          ]}
+          onPress={() => openRoom(selectedRoom, roomMode, !showFanMessages, 'internal')}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          pressedScale={0.9}
+          accessibilityRole="button"
+          accessibilityLabel={fanToggleLabel}
+        >
+          <MaterialCommunityIcons
+            name={showFanMessages ? 'account-group' : 'account'}
+            size={20}
+            color={showFanMessages ? palette.tint : palette.label}
+          />
+        </ScalePressable>
+        <ScalePressable
+          style={styles.iosPortraitToolCircle}
+          onPress={openRoomAlbumFromBar}
+          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          pressedScale={0.9}
+          accessibilityRole="button"
+          accessibilityLabel={albumLabel}
+        >
+          <MaterialCommunityIcons name="image-multiple-outline" size={20} color={palette.label} />
+        </ScalePressable>
+        {hasActiveRoomOnMic ? (
+          <ScalePressable
+            style={[styles.iosPortraitToolCircle, { backgroundColor: iosToolActiveBg }]}
+            onPress={() => {
+              void playRoomRadioInline();
+            }}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            pressedScale={0.9}
+            accessibilityRole="button"
+            accessibilityLabel={onMicLabel}
+          >
+            <MaterialCommunityIcons name="microphone" size={20} color={palette.tint} />
+          </ScalePressable>
+        ) : null}
+      </GlassSurface>
+    );
+    // Align the iOS floating room composer cleanly with the safe area, hardware camera edge,
+    // and top/vertical controls in every Duo posture:
+    // - Outer screen with trailing vertical bar (portrait & landscape-right): match roomTopBar left
+    //   and reserve duoStageInsets.right so the send button never collides with the vertical bar or camera.
+    // - Outer screen with leading vertical bar (landscape-left): align the left gift button flush with
+    //   the vertical toolbar's left edge (verticalBar.x) while matching roomTopBar's right safe edge.
+    const topLeftEdge =
+      (Platform.OS === 'ios' && !isSplitPane ? duoStageInsets.left : 0) +
+      (isSplitPane
+        ? 12
+        : Math.max(0, duoTopBarInsets.left - duoStageInsets.left) > 0
+          ? Math.max(0, duoTopBarInsets.left - duoStageInsets.left) + 8
+          : 12);
+    const topRightEdge =
+      (Platform.OS === 'ios' ? duoStageInsets.right : 0) +
+      (Math.max(0, duoTopBarInsets.right - duoStageInsets.right) > 0
+        ? Math.max(0, duoTopBarInsets.right - duoStageInsets.right) + 8
+        : duo.railPlacement === 'right'
+          ? 4
+          : 12);
+    const isDualRoomLive = Boolean(dual && roomPlayer && !roomPlayerFullscreen);
+    const isDualRoomLiveIos = Platform.OS === 'ios' && isDualRoomLive;
+    const inAdaptiveSplitHost = Platform.OS === 'ios' && duo.isUnfolded && duo.isLandscape;
+    const dualLivePaneLeft = Math.round(duo.width * 0.54);
+    // Keep dual-pane sheets strictly left of the right vertical status bar & Dynamic Island
+    // so an active Live Activity pill can never cover the sheet's close button.
+    const dualLiveSheetBounds = isDualRoomLiveIos
+      ? { left: dualLivePaneLeft + 10, right: Math.max(10, duoStageInsets.right) }
+      : null;
+    const isOuterCompactRoom = Platform.OS === 'ios' && duo.isCompact && !isSplitPane && !roomPlayer;
+    const composerLeftInset = isInlineRoomBar
+      ? duoStageInsets.left + 12
+      : isSplitPane
+        ? 12
+        : isOuterCompactRoom && duo.railPlacement === 'left' && duo.verticalBar.x > 0
+          ? Math.round(duo.verticalBar.x)
+          : topLeftEdge;
+    const composerRightInset = isInlineRoomBar
+      ? duoStageInsets.right + 12
+      : isSplitPane
+        ? duoStageInsets.right + (duo.railPlacement === 'right' ? 4 : 12)
+        : topRightEdge;
     return (
       <Reanimated.View
         pointerEvents="auto"
         style={[
-          isSplitPane ? styles.container : StyleSheet.absoluteFill,
+          inAdaptiveSplitHost ? styles.container : StyleSheet.absoluteFill,
           styles.roomRoot,
           { backgroundColor: roomSolidBg },
-          isSplitPane ? null : roomEnterStyle,
+          inAdaptiveSplitHost ? null : roomEnterStyle,
         ]}
       >
         {showFanMessages && !roomPlayerFullscreen ? (
@@ -9517,7 +9893,7 @@ export default function FollowedRoomsScreen() {
             styles.container,
             {
               paddingBottom:
-                roomPlayer && !dual
+                roomPlayer
                   ? 0
                   : roomKeyboardHeight > 0
                     ? roomKeyboardHeight
@@ -9528,179 +9904,234 @@ export default function FollowedRoomsScreen() {
           ]}
         >
           <View style={{ flex: 1, flexDirection: dual ? 'row-reverse' : 'column' }}>
-            {roomPlayer ? (
-              <View
-                style={
-                  dual && !roomPlayerFullscreen
-                    ? styles.roomPlayerPaneDual
-                    : [styles.roomPlayerPage, { backgroundColor: '#000' }]
-                }
-              >
-                <LiveAnnouncementSheet
-                  visible={Boolean(
-                    roomPlayer.isLive && roomAnnouncement && !playerCleanScreen && roomAnnounceOpen,
-                  )}
-                  announcement={roomAnnouncement || ''}
-                  onClose={() => setRoomAnnounceOpen(false)}
-                  topOffset={duoTopBarInsets.top + FLOATING_BAR_HEIGHT + 14}
-                  leftOffset={Math.max(12, duoStageInsets.left + 12)}
-                  rightOffset={Math.max(12, duoStageInsets.right + 12)}
-                />
-                <PlayerScreen
-                  source={{
-                    kind: roomPlayer.isLive ? 'live' : 'vod',
-                    url: roomPlayer.url,
-                    urls: roomPlayer.urls,
-                    liveId: roomPlayer.liveId,
-                    needsNativeExo: roomPlayer.needsVlc,
-
-                    audioOnly: roomPlayer.type === 'audio',
-                    coverPortrait: roomPlayer.type !== 'audio',
-                    headers: {
-                      'User-Agent': USER_AGENT,
-                      Referer: 'https://h5.48.cn/',
-                      Origin: 'https://h5.48.cn',
-                    },
-                  }}
-                  meta={{ title: roomPlayer.title, cover: roomPlayer.cover }}
-                  pocket={
-                    roomPlayer.type !== 'audio'
-                      ? {
-                          name:
-                            roomBarrage.liveInfo.hostName ||
-                            roomPlayer.title ||
-                            selectedRoom?.ownerName ||
-                            '',
-                          avatar: normalizeUrl(roomBarrage.liveInfo.hostAvatar || ''),
-                          liveId: roomPlayer.liveId,
-                          audience: roomBarrage.liveInfo.audience,
-                          rankAvatars: roomBarrage.liveInfo.rankAvatars,
-                          announcement:
-                            roomPlayer.isLive && roomAnnouncement && !playerCleanScreen
-                              ? roomAnnouncement
-                              : undefined,
-                          onAnnouncementPress: () => setRoomAnnounceOpen((v) => !v),
-                          comments: roomPlayer.isLive
-                            ? roomBarrage.items
-                                .slice()
-                                .reverse()
-                                .map((item) => ({
-                                  id: item.id,
-                                  text: item.text,
-                                  nick: item.nick,
-                                  level: item.level,
-                                  kind: item.kind,
-                                  userId: item.userId,
-                                  avatar: item.avatar,
-                                }))
-                            : [],
-                          replayComments: roomPlayer.isLive ? undefined : roomReplayDanmaku,
-                          onRankPress: openRoomRankPanel,
-                          onHostPress: () => {
-                            const hostName =
-                              roomBarrage.liveInfo.hostName ||
-                              roomPlayer.title ||
-                              selectedRoom?.ownerName ||
-                              '';
-                            const hostAvatar = normalizeUrl(
-                              roomBarrage.liveInfo.hostAvatar || selectedRoom?.avatar || '',
-                            );
-                            const hostId = String(
-                              roomBarrage.liveInfo.hostId ||
-                                selectedRoom?.userId ||
-                                selectedRoom?.id ||
-                                '',
-                            ).trim();
-                            const matched = members.find((m) =>
-                              [m.id, m.userId].some((v) => String(v ?? '').trim() === hostId),
-                            );
-                            openSenderProfile({
-                              id: hostId,
-                              name: hostName,
-                              avatar: hostAvatar,
-                              member: matched || selectedRoom,
-                              userIds: [
-                                roomBarrage.liveInfo.hostId || '',
-                                String(selectedRoom?.userId || ''),
-                                String(selectedRoom?.id || ''),
-                              ].filter(Boolean),
-                            });
-                          },
-                          onCommentPress: (item) =>
-                            openSenderProfile({
-                              id: String(item.userId || ''),
-                              name: item.nick || '',
-                              avatar: item.avatar || '',
-                              missingIdMessage: roomPlayer.isLive
-                                ? undefined
-                                : t('录播弹幕未提供用户 ID，无法加载完整资料'),
-                            }),
+            {roomPlayer
+              ? (() => {
+                  const isRoomLiveMedia = Boolean(
+                    roomPlayer.isLive || roomPlayer.liveId || roomPlayer.type === 'live',
+                  );
+                  return (
+                    <SheetBoundsProvider value={dualLiveSheetBounds}>
+                      <Reanimated.View
+                        entering={
+                          isDualRoomLiveIos
+                            ? FadeInRight.delay(50).duration(260).easing(Easing.out(Easing.cubic))
+                            : undefined
                         }
-                      : undefined
-                  }
-                  onVideoSize={(w, h) => {
-                    if (w > 0 && h > 0) roomVideoAspectRef.current = { w, h };
-                  }}
-                  danmaku={
-                    roomPlayer.isLive
-                      ? { type: 'poll', liveId: roomBarrageLiveId }
-                      : { type: 'lrc', lrcUrl: '' }
-                  }
-                  features={{
-                    rate: !roomPlayer.isLive,
-                    danmaku: true,
-                    kernelSwitch: true,
-                    resume: !roomPlayer.isLive,
-                  }}
-                  chromeHidden={inRoomSystemPip}
-                  extraActions={[
-                    ...(roomPlayer.isLive
-                      ? [
-                          {
-                            key: 'gift',
-                            icon: 'gift',
-                            label: t('礼物'),
-                            onPress: () => openRoomGiftPanel(),
-                          },
-                        ]
-                      : []),
-                    { key: 'rank', icon: 'trophy', label: t('贡献榜'), onPress: openRoomRankPanel },
-                    {
-                      key: 'danmaku',
-                      icon: 'cog',
-                      label: t('弹幕设置'),
-                      onPress: () => setShowRoomDanmakuSettings(true),
-                    },
-                    {
-                      key: 'danmakuList',
-                      icon: 'format-list-bulleted',
-                      label: t('弹幕列表'),
-                      active: showRoomDanmakuList,
-                      onPress: () => setShowRoomDanmakuList((v) => !v),
-                    },
-
-                    ...(dual
-                      ? []
-                      : [
-                          {
-                            key: 'pip',
-                            icon: 'picture-in-picture-bottom-right-outline',
-                            label: t('小窗'),
-                            onPress: handleRoomMiniPlayer,
-                          },
-                        ]),
-                  ]}
-                  barrageInput={
-                    roomPlayer.isLive ? (
-                      <LiveBarrageBoard
-                        source={roomBarrage}
-                        liveId={roomBarrageLiveId}
-                        module="live"
-                        inputOnly
-                        variant="pocket"
+                        style={
+                          dual && !roomPlayerFullscreen
+                            ? styles.roomPlayerPaneDual
+                            : [styles.roomPlayerPage, { backgroundColor: '#000' }]
+                        }
+                      >
+                      <LiveAnnouncementSheet
+                        visible={Boolean(
+                          isRoomLiveMedia &&
+                            roomPlayer.isLive &&
+                            roomAnnouncement &&
+                            !playerCleanScreen &&
+                            roomAnnounceOpen,
+                        )}
+                        announcement={roomAnnouncement || ''}
+                        onClose={() => setRoomAnnounceOpen(false)}
+                        topOffset={duoTopBarInsets.top + FLOATING_BAR_HEIGHT + 14}
+                        leftOffset={Math.max(12, duoStageInsets.left + 12)}
+                        rightOffset={Math.max(12, duoStageInsets.right + 12)}
                       />
-                    ) : undefined
-                  }
+                      <PlayerScreen
+                        source={{
+                          kind: roomPlayer.isLive ? 'live' : 'vod',
+                          url: roomPlayer.url,
+                          urls: roomPlayer.urls,
+                          liveId: isRoomLiveMedia ? roomPlayer.liveId : undefined,
+                          needsNativeExo: roomPlayer.needsVlc,
+
+                          audioOnly: roomPlayer.type === 'audio',
+                          coverPortrait: isRoomLiveMedia && roomPlayer.type !== 'audio',
+                          headers: {
+                            'User-Agent': USER_AGENT,
+                            Referer: 'https://h5.48.cn/',
+                            Origin: 'https://h5.48.cn',
+                          },
+                        }}
+                        meta={(() => {
+                          const roomLabel = String(
+                            headerTitle || selectedRoom?.ownerName || '',
+                          ).trim();
+                          const rawTitle = String(roomPlayer.title || '').trim();
+                          const isGenericTitle =
+                            !rawTitle ||
+                            rawTitle === t('视频') ||
+                            rawTitle === '视频' ||
+                            rawTitle === t('房间视频');
+                          const resolvedTitle = !roomLabel
+                            ? rawTitle || t('视频')
+                            : isGenericTitle
+                              ? `${roomLabel} · ${t('视频')}`
+                              : rawTitle.includes(roomLabel)
+                                ? rawTitle
+                                : `${roomLabel} · ${rawTitle}`;
+                          return {
+                            title: resolvedTitle,
+                            downloadName: resolvedTitle,
+                            cover: roomPlayer.cover,
+                          };
+                        })()}
+                        pocket={
+                          isRoomLiveMedia && roomPlayer.type !== 'audio'
+                            ? {
+                                name:
+                                  roomBarrage.liveInfo.hostName ||
+                                  roomPlayer.title ||
+                                  selectedRoom?.ownerName ||
+                                  '',
+                                avatar: normalizeUrl(roomBarrage.liveInfo.hostAvatar || ''),
+                                liveId: roomPlayer.liveId,
+                                audience: roomBarrage.liveInfo.audience,
+                                rankAvatars: roomBarrage.liveInfo.rankAvatars,
+                                announcement:
+                                  roomPlayer.isLive && roomAnnouncement && !playerCleanScreen
+                                    ? roomAnnouncement
+                                    : undefined,
+                                onAnnouncementPress: () => setRoomAnnounceOpen((v) => !v),
+                                comments: roomPlayer.isLive
+                                  ? roomBarrage.items
+                                      .slice()
+                                      .reverse()
+                                      .map((item) => ({
+                                        id: item.id,
+                                        text: item.text,
+                                        nick: item.nick,
+                                        level: item.level,
+                                        kind: item.kind,
+                                        userId: item.userId,
+                                        avatar: item.avatar,
+                                      }))
+                                  : [],
+                                replayComments: roomPlayer.isLive ? undefined : roomReplayDanmaku,
+                                onRankPress: roomPlayer.liveId ? openRoomRankPanel : undefined,
+                                onHostPress: () => {
+                                  const hostName =
+                                    roomBarrage.liveInfo.hostName ||
+                                    roomPlayer.title ||
+                                    selectedRoom?.ownerName ||
+                                    '';
+                                  const hostAvatar = normalizeUrl(
+                                    roomBarrage.liveInfo.hostAvatar || selectedRoom?.avatar || '',
+                                  );
+                                  const hostId = String(
+                                    roomBarrage.liveInfo.hostId ||
+                                      selectedRoom?.userId ||
+                                      selectedRoom?.id ||
+                                      '',
+                                  ).trim();
+                                  const matched = members.find((m) =>
+                                    [m.id, m.userId].some((v) => String(v ?? '').trim() === hostId),
+                                  );
+                                  openSenderProfile({
+                                    id: hostId,
+                                    name: hostName,
+                                    avatar: hostAvatar,
+                                    member: matched || selectedRoom,
+                                    userIds: [
+                                      roomBarrage.liveInfo.hostId || '',
+                                      String(selectedRoom?.userId || ''),
+                                      String(selectedRoom?.id || ''),
+                                    ].filter(Boolean),
+                                  });
+                                },
+                                onCommentPress: (item) =>
+                                  openSenderProfile({
+                                    id: String(item.userId || ''),
+                                    name: item.nick || '',
+                                    avatar: item.avatar || '',
+                                    missingIdMessage: roomPlayer.isLive
+                                      ? undefined
+                                      : t('录播弹幕未提供用户 ID，无法加载完整资料'),
+                                  }),
+                              }
+                            : undefined
+                        }
+                        onVideoSize={(w, h) => {
+                          if (w > 0 && h > 0) roomVideoAspectRef.current = { w, h };
+                        }}
+                        danmaku={
+                          isRoomLiveMedia
+                            ? roomPlayer.isLive
+                              ? { type: 'poll', liveId: roomBarrageLiveId }
+                              : { type: 'lrc', lrcUrl: '' }
+                            : undefined
+                        }
+                        features={{
+                          rate: !roomPlayer.isLive,
+                          danmaku: isRoomLiveMedia,
+                          kernelSwitch: true,
+                          resume: !roomPlayer.isLive,
+                        }}
+                        chromeHidden={inRoomSystemPip}
+                        dualPane={dual}
+                        paneExpanded={roomPlayerFullscreen}
+                        onTogglePaneFullscreen={() => setRoomPlayerFullscreen((v) => !v)}
+                        extraActions={[
+                          ...(isRoomLiveMedia && roomPlayer.isLive
+                            ? [
+                                {
+                                  key: 'gift',
+                                  icon: 'gift',
+                                  label: t('礼物'),
+                                  onPress: () => openRoomGiftPanel(),
+                                },
+                              ]
+                            : []),
+                          ...(isRoomLiveMedia && roomPlayer.liveId
+                            ? [
+                                {
+                                  key: 'rank',
+                                  icon: 'trophy',
+                                  label: t('贡献榜'),
+                                  onPress: openRoomRankPanel,
+                                },
+                              ]
+                            : []),
+                          ...(isRoomLiveMedia
+                            ? [
+                                {
+                                  key: 'danmaku',
+                                  icon: 'cog',
+                                  label: t('弹幕设置'),
+                                  onPress: () => setShowRoomDanmakuSettings(true),
+                                },
+                                {
+                                  key: 'danmakuList',
+                                  icon: 'format-list-bulleted',
+                                  label: t('弹幕列表'),
+                                  active: showRoomDanmakuList,
+                                  onPress: () => setShowRoomDanmakuList((v) => !v),
+                                },
+                              ]
+                            : []),
+
+                          ...(dual
+                            ? []
+                            : [
+                                {
+                                  key: 'pip',
+                                  icon: 'picture-in-picture-bottom-right-outline',
+                                  label: t('小窗'),
+                                  onPress: handleRoomMiniPlayer,
+                                },
+                              ]),
+                        ]}
+                        barrageInput={
+                          isRoomLiveMedia && roomPlayer.isLive ? (
+                            <LiveBarrageBoard
+                              source={roomBarrage}
+                              liveId={roomBarrageLiveId}
+                              module="live"
+                              inputOnly
+                              variant="pocket"
+                            />
+                          ) : undefined
+                        }
                   onClose={closeRoomPlayer}
                   liveTransitionKey={roomBarrage.streamRevision}
                   onRetry={
@@ -9778,56 +10209,24 @@ export default function FollowedRoomsScreen() {
                 </PlayerScreen>
 
                 {roomLiveEnded && !playerCleanScreen && !inRoomSystemPip ? (
-                  <View style={styles.roomLiveEndedOverlay} pointerEvents="auto">
-                    <View style={styles.roomLiveEndedCard}>
-                      <MaterialCommunityIcons name="broadcast-off" size={34} color="#FFFFFF" />
-                      <Text style={styles.roomLiveEndedTitle}>{t('直播已结束')}</Text>
-                      <Text style={styles.roomLiveEndedSub} numberOfLines={2}>
-                        {roomLiveSummary?.title || roomPlayer.title}
-                      </Text>
-                      {roomLiveSummary ? (
-                        <View style={styles.roomLiveEndedSummary}>
-                          <Text style={styles.roomLiveEndedMeta} numberOfLines={1}>
-                            {[
-                              roomLiveSummary.member,
-                              roomLiveSummary.startTime,
-                              roomLiveSummary.duration,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                          {roomLiveSummary.top.length ? (
-                            <View style={styles.roomLiveEndedTop}>
-                              <Text style={styles.roomLiveEndedTopTitle}>{t('贡献榜')}</Text>
-                              {roomLiveSummary.top.map((row, index) => (
-                                <Text
-                                  key={`${row.name}-${index}`}
-                                  style={styles.roomLiveEndedTopRow}
-                                >
-                                  {index + 1}. {row.name} {row.value}
-                                </Text>
-                              ))}
-                            </View>
-                          ) : null}
-                        </View>
-                      ) : null}
-                      <TouchableOpacity
-                        onPress={closeRoomPlayer}
-                        activeOpacity={0.85}
-                        style={[styles.roomLiveEndedBtn, { backgroundColor: palette.tint }]}
-                      >
-                        <Text style={styles.roomLiveEndedBtnText}>{t('返回')}</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+                  <LiveEndedCard
+                    title={t('直播已结束')}
+                    subtitle={roomLiveSummary?.title || roomPlayer.title}
+                    summary={roomLiveSummary}
+                    onBack={closeRoomPlayer}
+                    dualPane={isDualRoomLive}
+                  />
                 ) : null}
                 <DanmakuSettingsSheet
                   staticFeed
                   visible={showRoomDanmakuSettings}
                   onClose={() => setShowRoomDanmakuSettings(false)}
                 />
-              </View>
-            ) : null}
+              </Reanimated.View>
+                    </SheetBoundsProvider>
+                  );
+                })()
+              : null}
 
             {rankVisible ? (
               <Modal
@@ -9842,7 +10241,7 @@ export default function FollowedRoomsScreen() {
                 <View
                   style={[
                     styles.roomModalShade,
-                    Platform.OS === 'ios' && { backgroundColor: 'rgba(0,0,0,0.28)' },
+                    { backgroundColor: 'transparent' },
                   ]}
                 >
                   <Pressable
@@ -9850,6 +10249,15 @@ export default function FollowedRoomsScreen() {
                     onPress={() => setRankVisible(false)}
                   />
                   {(() => {
+                    const iosSheetInk = (
+                      Platform.OS === 'ios' ? PlatformColor('label') : palette.label
+                    ) as unknown as string;
+                    const medalColor = (rankNum: number): string => {
+                      if (rankNum === 1) return '#F5A623';
+                      if (rankNum === 2) return '#8FA3BF';
+                      if (rankNum === 3) return '#D98245';
+                      return Platform.OS === 'ios' ? iosSheetInk : palette.tint;
+                    };
                     const rankContent = (
                       <>
                         <View style={styles.roomRankHandleWrap}>
@@ -9858,7 +10266,7 @@ export default function FollowedRoomsScreen() {
                           />
                         </View>
                         <View style={styles.roomRankHeader}>
-                          <Text style={[styles.roomRankTitle, { color: palette.label }]}>
+                          <Text style={[styles.roomRankTitle, { color: iosSheetInk }]}>
                             {t('贡献榜')}
                           </Text>
                           <ScalePressable
@@ -9879,7 +10287,7 @@ export default function FollowedRoomsScreen() {
                               >
                                 <MaterialCommunityIcons
                                   name="close"
-                                  color={palette.label}
+                                  color={iosSheetInk}
                                   size={18}
                                 />
                               </LiquidGlassView>
@@ -9896,27 +10304,145 @@ export default function FollowedRoomsScreen() {
                             )}
                           </ScalePressable>
                         </View>
-                        <Text style={[styles.roomRankStatus, { color: palette.labelSecondary }]}>
+                        <Text
+                          style={[
+                            styles.roomRankStatus,
+                            {
+                              color: Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary,
+                              opacity: Platform.OS === 'ios' ? 0.84 : 1,
+                              fontWeight: Platform.OS === 'ios' ? '600' : '400',
+                            },
+                          ]}
+                        >
                           {rankStatus}
                         </Text>
                         {rankLoading ? (
                           <View style={styles.roomRankLoading}>
                             <ActivityIndicator color={palette.tint} />
-                            <Text style={[styles.roomRankStatus, { color: palette.labelSecondary }]}>
+                            <Text
+                              style={[
+                                styles.roomRankStatus,
+                                {
+                                  color: Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary,
+                                  opacity: Platform.OS === 'ios' ? 0.84 : 1,
+                                },
+                              ]}
+                            >
                               {t('加载中…')}
                             </Text>
                           </View>
                         ) : (
-                          <ScrollView style={styles.roomRankList} showsVerticalScrollIndicator={false}>
+                          <ScrollView
+                            style={[
+                              styles.roomRankList,
+                              Platform.OS === 'ios' && styles.iosSheetScrollBleed,
+                              tabletopSheetMaxH
+                                ? { maxHeight: Math.max(120, tabletopSheetMaxH - 104) }
+                                : null,
+                            ]}
+                            contentContainerStyle={
+                              Platform.OS === 'ios' ? styles.iosSheetScrollContent : undefined
+                            }
+                            showsVerticalScrollIndicator={false}
+                          >
                             {(() => {
                               const maxValue = rankRows.reduce(
                                 (max, r) => Math.max(max, Number(r.value) || 0),
                                 0,
                               );
                               return rankRows.map((row, index) => {
+                                const rankNum = Number(row.rank) || index + 1;
+                                const isTop3 = rankNum <= 3;
+                                const noColor = medalColor(rankNum);
                                 const valNum = Number(row.value) || 0;
                                 const progress =
                                   maxValue > 0 ? Math.max(0, Math.min(1, valNum / maxValue)) : 0;
+                                if (Platform.OS === 'ios') {
+                                  return (
+                                    <LiquidGlassView
+                                      key={`${String(row.userId || row.id || 'u')}-${index}`}
+                                      variant="regular"
+                                      interactive={false}
+                                      borderRadius={16}
+                                      style={[
+                                        styles.roomRankRow,
+                                        {
+                                          borderBottomWidth: 0,
+                                          paddingHorizontal: 12,
+                                          paddingVertical: 10,
+                                          marginBottom: 8,
+                                          overflow: 'visible',
+                                        },
+                                      ]}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.roomRankNo,
+                                          {
+                                            color: noColor,
+                                            fontSize: isTop3 ? 17 : 14,
+                                            fontWeight: isTop3 ? '900' : '700',
+                                            opacity: isTop3 ? 1 : 0.78,
+                                          },
+                                        ]}
+                                      >
+                                        {rankNum}
+                                      </Text>
+                                      {row.avatar ? (
+                                        <NetworkImage
+                                          source={{ uri: row.avatar }}
+                                          style={[
+                                            styles.roomRankAvatar,
+                                            { backgroundColor: 'rgba(255,255,255,0.16)' },
+                                          ]}
+                                          thumbnail={180}
+                                        />
+                                      ) : (
+                                        <View
+                                          style={[
+                                            styles.roomRankAvatar,
+                                            { backgroundColor: 'rgba(255,255,255,0.16)' },
+                                          ]}
+                                        />
+                                      )}
+                                      <View style={styles.roomRankInfo}>
+                                        <Text
+                                          style={[styles.roomRankName, { color: iosSheetInk }]}
+                                          numberOfLines={1}
+                                        >
+                                          {row.name}
+                                        </Text>
+                                        <View
+                                          style={[
+                                            styles.roomRankProgressTrack,
+                                            { backgroundColor: 'rgba(128,128,136,0.28)' },
+                                          ]}
+                                        >
+                                          <View
+                                            style={[
+                                              styles.roomRankProgressFill,
+                                              {
+                                                width: `${progress * 100}%`,
+                                                backgroundColor: isTop3 ? noColor : palette.tint,
+                                              },
+                                            ]}
+                                          />
+                                        </View>
+                                      </View>
+                                      <Text
+                                        style={[
+                                          styles.roomRankValue,
+                                          { color: iosSheetInk, opacity: 0.84, fontWeight: '600' },
+                                        ]}
+                                        numberOfLines={1}
+                                      >
+                                        {row.value
+                                          ? t('贡献 {value}', { value: row.value })
+                                          : t('贡献用户')}
+                                      </Text>
+                                    </LiquidGlassView>
+                                  );
+                                }
                                 return (
                                   <View
                                     key={`${String(row.userId || row.id || 'u')}-${index}`}
@@ -9925,8 +10451,17 @@ export default function FollowedRoomsScreen() {
                                       { borderBottomColor: palette.hairline },
                                     ]}
                                   >
-                                    <Text style={[styles.roomRankNo, { color: palette.tint }]}>
-                                      {row.rank || index + 1}
+                                    <Text
+                                      style={[
+                                        styles.roomRankNo,
+                                        {
+                                          color: noColor,
+                                          fontSize: isTop3 ? 16 : 14,
+                                          fontWeight: isTop3 ? '900' : '700',
+                                        },
+                                      ]}
+                                    >
+                                      {rankNum}
                                     </Text>
                                     {row.avatar ? (
                                       <NetworkImage
@@ -9993,21 +10528,19 @@ export default function FollowedRoomsScreen() {
                         <LiquidGlassView
                           variant="regular"
                           borderRadius={28}
-                          tintColor={
-                            resolvedTheme === 'dark' || !!roomPlayer
-                              ? 'rgba(18,20,28,0.46)'
-                              : 'rgba(255,255,255,0.42)'
-                          }
                           style={[
                             styles.roomRankPanel,
                             {
                               borderRadius: 28,
                               borderCurve: 'continuous',
                               overflow: 'hidden',
-                              marginLeft: Math.max(10, duoStageInsets.left),
+                              marginLeft: isDualRoomLiveIos
+                                ? dualLivePaneLeft + 10
+                                : Math.max(10, duoStageInsets.left),
                               marginRight: Math.max(10, duoStageInsets.right),
                               marginBottom: Math.max(10, insets.bottom),
                               paddingBottom: 14,
+                              ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
                             },
                           ]}
                         >
@@ -10047,7 +10580,7 @@ export default function FollowedRoomsScreen() {
                 <View
                   style={[
                     styles.roomModalShade,
-                    Platform.OS === 'ios' && { backgroundColor: 'rgba(0,0,0,0.28)' },
+                    { backgroundColor: 'transparent' },
                   ]}
                 >
                   <Pressable
@@ -10055,6 +10588,10 @@ export default function FollowedRoomsScreen() {
                     onPress={() => setGiftVisible(false)}
                   />
                   {(() => {
+                    const iosSheetInk = (
+                      Platform.OS === 'ios' ? PlatformColor('label') : palette.label
+                    ) as unknown as string;
+                    const iosPriceTint = Platform.OS === 'ios' ? '#FF7EA0' : palette.tint;
                     const giftContent = (
                       <>
                         <View style={styles.roomRankHandleWrap}>
@@ -10063,9 +10600,19 @@ export default function FollowedRoomsScreen() {
                           />
                         </View>
                         <View style={styles.rgHeader}>
-                          <Text style={[styles.rgTitle, { color: palette.label }]}>
-                            {giftMode === 'room' ? t('房间送礼') : t('直播送礼')}
-                          </Text>
+                          <View style={styles.rgHeaderLeft}>
+                            <Text style={[styles.rgTitle, { color: iosSheetInk }]}>
+                              {giftMode === 'room' ? t('房间送礼') : t('直播送礼')}
+                            </Text>
+                            {giftBalance ? (
+                              <Text
+                                style={[styles.rgBalanceText, { color: palette.tint }]}
+                                numberOfLines={1}
+                              >
+                                {t('{count} 鸡腿', { count: giftBalance })}
+                              </Text>
+                            ) : null}
+                          </View>
                           <ScalePressable
                             onPress={() => setGiftVisible(false)}
                             pressedScale={0.92}
@@ -10086,7 +10633,7 @@ export default function FollowedRoomsScreen() {
                               >
                                 <MaterialCommunityIcons
                                   name="close"
-                                  color={palette.label}
+                                  color={iosSheetInk}
                                   size={18}
                                 />
                               </LiquidGlassView>
@@ -10103,19 +10650,37 @@ export default function FollowedRoomsScreen() {
                             )}
                           </ScalePressable>
                         </View>
-                        <Text
-                          style={[styles.rgStatus, { color: palette.labelSecondary }]}
-                          numberOfLines={1}
+                        {(giftMode === 'room' && giftTarget?.memberName) ||
+                        (giftStatus && !giftList.length) ? (
+                          <Text
+                            style={[
+                              styles.rgStatus,
+                              {
+                                color: Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary,
+                                opacity: Platform.OS === 'ios' ? 0.84 : 1,
+                                fontWeight: Platform.OS === 'ios' ? '600' : '400',
+                              },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {giftMode === 'room' && giftTarget?.memberName
+                              ? t('收礼：{name}', { name: giftTarget.memberName })
+                              : giftStatus}
+                          </Text>
+                        ) : null}
+                        <ScrollView
+                          style={[
+                            styles.rgGrid,
+                            Platform.OS === 'ios' && styles.iosSheetScrollBleed,
+                            tabletopSheetMaxH
+                              ? { maxHeight: Math.max(120, tabletopSheetMaxH - 180) }
+                              : null,
+                          ]}
+                          contentContainerStyle={
+                            Platform.OS === 'ios' ? styles.iosSheetScrollContent : undefined
+                          }
+                          showsVerticalScrollIndicator={false}
                         >
-                          {giftMode === 'room' && giftTarget?.memberName
-                            ? `${t('收礼：{name}', { name: giftTarget.memberName })} · `
-                            : ''}
-                          {giftBalance
-                            ? `${t('余额：{balance} 鸡腿', { balance: giftBalance })} · `
-                            : ''}
-                          {giftStatus}
-                        </Text>
-                        <ScrollView style={styles.rgGrid} showsVerticalScrollIndicator={false}>
                           <View style={styles.rgGridInner}>
                             {giftList.map((g, index) => {
                               const gid = String(g.giftId || g.id || '');
@@ -10125,6 +10690,92 @@ export default function FollowedRoomsScreen() {
                               const active =
                                 !!giftSel && String(giftSel.giftId || giftSel.id || '') === gid;
                               const img = rgiftImage(g);
+                              if (Platform.OS === 'ios') {
+                                return (
+                                  <TouchableOpacity
+                                    key={`${gid}:${pocket ? 1 : 0}:${index}`}
+                                    style={{ width: '31%' }}
+                                    onPress={() => {
+                                      setGiftSel(g);
+                                      setGiftNum(1);
+                                    }}
+                                    activeOpacity={0.85}
+                                  >
+                                    <LiquidGlassView
+                                      variant="regular"
+                                      interactive
+                                      borderRadius={16}
+                                      tintColor={active ? palette.tint : undefined}
+                                      style={[
+                                        styles.rgCell,
+                                        {
+                                          width: '100%',
+                                          borderWidth: 0,
+                                          backgroundColor: 'transparent',
+                                          overflow: 'visible',
+                                        },
+                                      ]}
+                                    >
+                                      {img ? (
+                                        <NetworkImage
+                                          source={{ uri: img }}
+                                          style={styles.rgCellImg}
+                                          thumbnail={96}
+                                        />
+                                      ) : (
+                                        <View
+                                          style={[
+                                            styles.rgCellImg,
+                                            {
+                                              backgroundColor: 'rgba(255,255,255,0.14)',
+                                              alignItems: 'center',
+                                              justifyContent: 'center',
+                                            },
+                                          ]}
+                                        >
+                                          <MaterialCommunityIcons
+                                            name="gift-outline"
+                                            size={18}
+                                            color={active ? palette.onTint : iosSheetInk}
+                                          />
+                                        </View>
+                                      )}
+                                      <Text
+                                        style={[
+                                          styles.rgCellName,
+                                          { color: active ? palette.onTint : iosSheetInk },
+                                        ]}
+                                        numberOfLines={1}
+                                      >
+                                        {String(g.giftName || g.name || t('礼物 {n}', { n: index + 1 }))}
+                                        {pocket ? t('（背包）') : ''}
+                                      </Text>
+                                      {pocket ? (
+                                        <Text
+                                          style={[
+                                            styles.rgCellCost,
+                                            {
+                                              color: active ? palette.onTint : iosSheetInk,
+                                              opacity: active ? 0.92 : 0.78,
+                                            },
+                                          ]}
+                                        >
+                                          ×{stock}
+                                        </Text>
+                                      ) : (
+                                        <Text
+                                          style={[
+                                            styles.rgCellCost,
+                                            { color: active ? palette.onTint : iosPriceTint },
+                                          ]}
+                                        >
+                                          {t('{count} 鸡腿', { count: cost })}
+                                        </Text>
+                                      )}
+                                    </LiquidGlassView>
+                                  </TouchableOpacity>
+                                );
+                              }
                               return (
                                 <TouchableOpacity
                                   key={`${gid}:${pocket ? 1 : 0}:${index}`}
@@ -10189,48 +10840,130 @@ export default function FollowedRoomsScreen() {
                           </View>
                         </ScrollView>
                         <View style={styles.rgFooter}>
-                          <TextInput
-                            style={[
-                              styles.rgNum,
-                              {
-                                color: palette.label,
-                                borderColor: palette.hairline,
-                                backgroundColor: palette.fill2,
-                              },
-                            ]}
-                            keyboardType="numeric"
-                            value={giftNum ? String(giftNum) : ''}
-                            onChangeText={(s) => {
-                              const digits = String(s).replace(/\D/g, '').slice(0, 3);
-                              setGiftNum(digits ? Math.min(999, Number(digits)) : 0);
-                            }}
-                          />
-                          <TouchableOpacity
-                            style={[
-                              styles.rgSendBtn,
-                              { backgroundColor: giftSel ? palette.tint : palette.fill3 },
-                            ]}
-                            onPress={sendRoomGift}
-                            activeOpacity={0.85}
-                          >
-                            <Text
-                              style={[
-                                styles.rgSendText,
-                                { color: giftSel ? palette.onTint : palette.labelTertiary },
-                              ]}
+                          {Platform.OS === 'ios' ? (
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive={false}
+                              borderRadius={16}
+                              style={{
+                                width: 68,
+                                height: 44,
+                                justifyContent: 'center',
+                                overflow: 'visible',
+                              }}
                             >
-                              {giftSel
-                                ? t('送出 · {count}', {
-                                    count:
-                                      Number(giftSel.isPocketGift) === 1
-                                        ? Number(giftNum) || 1
-                                        : (Number(
-                                            giftSel.money ?? giftSel.cost ?? giftSel.price ?? 0,
-                                          ) || 0) * (Number(giftNum) || 1),
-                                  })
-                                : t('选择礼物')}
-                            </Text>
-                          </TouchableOpacity>
+                              <TextInput
+                                style={[
+                                  styles.rgNum,
+                                  {
+                                    width: '100%',
+                                    color: iosSheetInk,
+                                    borderWidth: 0,
+                                    backgroundColor: 'transparent',
+                                    paddingHorizontal: 0,
+                                    textAlign: 'center',
+                                    fontWeight: '700',
+                                    fontSize: 16,
+                                  },
+                                ]}
+                                keyboardType="numeric"
+                                textAlign="center"
+                                value={giftNum ? String(giftNum) : ''}
+                                onChangeText={(s) => {
+                                  const digits = String(s).replace(/\D/g, '').slice(0, 3);
+                                  setGiftNum(digits ? Math.min(999, Number(digits)) : 0);
+                                }}
+                              />
+                            </LiquidGlassView>
+                          ) : (
+                            <TextInput
+                              style={[
+                                styles.rgNum,
+                                {
+                                  color: palette.label,
+                                  borderColor: palette.hairline,
+                                  backgroundColor: palette.fill2,
+                                },
+                              ]}
+                              keyboardType="numeric"
+                              value={giftNum ? String(giftNum) : ''}
+                              onChangeText={(s) => {
+                                const digits = String(s).replace(/\D/g, '').slice(0, 3);
+                                setGiftNum(digits ? Math.min(999, Number(digits)) : 0);
+                              }}
+                            />
+                          )}
+                          {Platform.OS === 'ios' ? (
+                            <TouchableOpacity
+                              style={{ flex: 1 }}
+                              onPress={sendRoomGift}
+                              activeOpacity={0.85}
+                            >
+                              <LiquidGlassView
+                                variant="regular"
+                                interactive={Boolean(giftSel)}
+                                borderRadius={22}
+                                tintColor={giftSel ? palette.tint : undefined}
+                                style={[
+                                  styles.rgSendBtn,
+                                  {
+                                    width: '100%',
+                                    borderRadius: 22,
+                                    backgroundColor: 'transparent',
+                                    overflow: 'visible',
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.rgSendText,
+                                    {
+                                      color: giftSel ? palette.onTint : iosSheetInk,
+                                      opacity: giftSel ? 1 : 0.78,
+                                    },
+                                  ]}
+                                >
+                                  {giftSel
+                                    ? t('送出 · {count}', {
+                                        count:
+                                          Number(giftSel.isPocketGift) === 1
+                                            ? Number(giftNum) || 1
+                                            : (Number(
+                                                giftSel.money ?? giftSel.cost ?? giftSel.price ?? 0,
+                                              ) || 0) * (Number(giftNum) || 1),
+                                      })
+                                    : t('选择礼物')}
+                                </Text>
+                              </LiquidGlassView>
+                            </TouchableOpacity>
+                          ) : (
+                            <TouchableOpacity
+                              style={[
+                                styles.rgSendBtn,
+                                { backgroundColor: giftSel ? palette.tint : palette.fill3 },
+                              ]}
+                              onPress={sendRoomGift}
+                              activeOpacity={0.85}
+                            >
+                              <Text
+                                style={[
+                                  styles.rgSendText,
+                                  { color: giftSel ? palette.onTint : palette.labelTertiary },
+                                ]}
+                              >
+                                {giftSel
+                                  ? t('送出 · {count}', {
+                                      count:
+                                        Number(giftSel.isPocketGift) === 1
+                                          ? Number(giftNum) || 1
+                                          : (Number(
+                                              giftSel.money ?? giftSel.cost ?? giftSel.price ?? 0,
+                                            ) || 0) * (Number(giftNum) || 1),
+                                    })
+                                  : t('选择礼物')}
+                              </Text>
+                            </TouchableOpacity>
+                          )}
                         </View>
                         <TouchableOpacity
                           style={styles.rgRecharge}
@@ -10240,7 +10973,7 @@ export default function FollowedRoomsScreen() {
                           }}
                           activeOpacity={0.8}
                         >
-                          <Text style={[styles.rgRechargeText, { color: palette.tint }]}>
+                          <Text style={[styles.rgRechargeText, { color: iosPriceTint }]}>
                             {t('余额不足？去充值鸡腿')}
                           </Text>
                         </TouchableOpacity>
@@ -10251,21 +10984,23 @@ export default function FollowedRoomsScreen() {
                         <LiquidGlassView
                           variant="regular"
                           borderRadius={28}
-                          tintColor={
-                            resolvedTheme === 'dark' || !!roomPlayer
-                              ? 'rgba(18,20,28,0.46)'
-                              : 'rgba(255,255,255,0.42)'
-                          }
                           style={[
                             styles.rgPanel,
                             {
                               borderRadius: 28,
                               borderCurve: 'continuous',
                               overflow: 'hidden',
-                              marginLeft: Math.max(10, duoStageInsets.left),
-                              marginRight: Math.max(10, duoStageInsets.right),
+                              marginLeft:
+                                isDualRoomLiveIos && giftMode === 'live'
+                                  ? dualLivePaneLeft + 10
+                                  : Math.max(10, duoStageInsets.left),
+                              marginRight:
+                                isDualRoomLiveIos && giftMode === 'room'
+                                  ? Math.max(10, duo.width - dualLivePaneLeft + 10)
+                                  : Math.max(10, duoStageInsets.right),
                               marginBottom: Math.max(10, insets.bottom),
                               paddingBottom: 14,
+                              ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
                             },
                           ]}
                         >
@@ -10345,289 +11080,253 @@ export default function FollowedRoomsScreen() {
 
             {userCard ? (
               Platform.OS === 'ios' ? (
-                <Modal
-                  visible
-                  transparent={false}
-                  presentationStyle="formSheet"
-                  allowSwipeDismissal
-                  animationType="slide"
-                  supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-                  onRequestClose={() => setUserCard(null)}
-                >
-                  <View style={styles.iosUserCardRoot}>
-                    <NativeSheetDetent
-                      detentHeight={userCardSheetHeight}
-                      theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
-                      grabberVisible
-                    />
-                    <ScrollView
-                      bounces={false}
-                      showsVerticalScrollIndicator={false}
-                      contentContainerStyle={styles.iosUserCardScroll}
+                (() => {
+                  const isDarkCard = resolvedTheme === 'dark';
+                  const cardNoticeBg = isDarkCard
+                    ? 'rgba(255,255,255,0.10)'
+                    : 'rgba(15,23,42,0.06)';
+                  return (
+                    <IosLiquidSheet
+                      visible
+                      onClose={() => setUserCard(null)}
+                      paneBounds={dualLiveSheetBounds}
                     >
-                      <View
-                        onLayout={handleUserCardSheetLayout}
-                        style={[
-                          styles.iosUserCardInner,
-                          { paddingBottom: Math.max(22, insets.bottom + 14) },
-                        ]}
-                      >
-                        <View style={styles.userCardHead}>
-                          {(() => {
-                            const cardAvatar = userCard?.detail?.avatar || userCard?.avatar || '';
-                            const cardName =
-                              userCard?.detail?.name || userCard?.name || t('未知用户');
-                            return (
-                              <>
-                                {cardAvatar ? (
-                                  <View>
-                                    <NetworkImage
-                                      source={{ uri: cardAvatar }}
-                                      style={[
-                                        styles.userCardAvatar,
-                                        { backgroundColor: palette.fill2 },
-                                      ]}
-                                      thumbnail={180}
-                                    />
-                                    {userCard?.frameUrl ? (
-                                      <NetworkImage
-                                        source={{ uri: normalizeUrl(userCard.frameUrl) }}
-                                        style={{
-                                          position: 'absolute',
-                                          width: USER_CARD_AVATAR_SIZE * 1.42,
-                                          height: USER_CARD_AVATAR_SIZE * 1.42,
-                                          left:
-                                            (USER_CARD_AVATAR_SIZE - USER_CARD_AVATAR_SIZE * 1.42) /
-                                            2,
-                                          top:
-                                            (USER_CARD_AVATAR_SIZE - USER_CARD_AVATAR_SIZE * 1.42) /
-                                            2,
-                                        }}
-                                        resizeMode="contain"
-                                        fallback={false}
-                                      />
-                                    ) : null}
-                                  </View>
-                                ) : (
-                                  <View
+                      <View style={styles.userCardHead}>
+                        {(() => {
+                          const cardAvatar = userCard?.detail?.avatar || userCard?.avatar || '';
+                          const cardName =
+                            userCard?.detail?.name || userCard?.name || t('未知用户');
+                          return (
+                            <>
+                              {cardAvatar ? (
+                                <View>
+                                  <NetworkImage
+                                    source={{ uri: cardAvatar }}
                                     style={[
                                       styles.userCardAvatar,
-                                      {
-                                        backgroundColor: palette.fill2,
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                      },
+                                      { backgroundColor: palette.fill2 },
                                     ]}
-                                  >
-                                    <MaterialCommunityIcons
-                                      name="account"
-                                      size={30}
-                                      color={palette.labelTertiary}
+                                    thumbnail={180}
+                                  />
+                                  {userCard?.frameUrl ? (
+                                    <NetworkImage
+                                      source={{ uri: normalizeUrl(userCard.frameUrl) }}
+                                      style={{
+                                        position: 'absolute',
+                                        width: USER_CARD_AVATAR_SIZE * 1.42,
+                                        height: USER_CARD_AVATAR_SIZE * 1.42,
+                                        left:
+                                          (USER_CARD_AVATAR_SIZE - USER_CARD_AVATAR_SIZE * 1.42) /
+                                          2,
+                                        top:
+                                          (USER_CARD_AVATAR_SIZE - USER_CARD_AVATAR_SIZE * 1.42) /
+                                          2,
+                                      }}
+                                      resizeMode="contain"
+                                      fallback={false}
                                     />
-                                  </View>
-                                )}
-                                <View style={styles.userCardTitleWrap}>
-                                  <Text
-                                    style={[styles.userCardName, { color: palette.label }]}
-                                    numberOfLines={1}
-                                  >
-                                    {cardName}
-                                  </Text>
-                                  <Text
-                                    style={[styles.userCardMeta, { color: palette.labelSecondary }]}
-                                    numberOfLines={1}
-                                  >
-                                    {userCard?.id && /^\d+$/.test(userCard.id)
-                                      ? `${t('用户 ID')}：${userCard.id}`
-                                      : ''}
-                                    {userCard?.detail?.level
-                                      ? ` · ${t('等级 {level}', { level: userCard.detail.level })}`
-                                      : ''}
-                                  </Text>
-                                  {userCard?.isMember ||
-                                  userCard?.detail?.team ||
-                                  userCard?.detail?.period ? (
-                                    <Text
-                                      style={[styles.userCardMeta, { color: palette.tint }]}
-                                      numberOfLines={1}
-                                    >
-                                      {[
-                                        userCard?.isMember ? t('成员') : '',
-                                        userCard?.detail?.team || '',
-                                        userCard?.detail?.period || '',
-                                      ]
-                                        .filter(Boolean)
-                                        .join(' · ')}
-                                    </Text>
                                   ) : null}
                                 </View>
-                              </>
-                            );
-                          })()}
-                          <Pressable
-                            onPress={() => setUserCard(null)}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('关闭')}
-                          >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={18}
-                              style={styles.iosUserCardCloseBtn}
-                            >
-                              <MaterialCommunityIcons
-                                name="close"
-                                size={18}
-                                color={palette.label}
-                              />
-                            </LiquidGlassView>
-                          </Pressable>
-                        </View>
-                        {userCard?.loading ? (
-                          <View style={styles.userCardStatus}>
-                            <ActivityIndicator color={palette.tint} />
-                            <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
-                              {t('正在加载用户资料…')}
-                            </Text>
-                          </View>
-                        ) : null}
-                        {userCard?.error ? (
-                          <View
-                            style={[
-                              styles.userCardNotice,
-                              {
-                                backgroundColor:
-                                  resolvedTheme === 'dark'
-                                    ? 'rgba(255,255,255,0.09)'
-                                    : 'rgba(255,255,255,0.42)',
-                              },
-                            ]}
-                          >
-                            <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
-                              {userCard.error}
-                            </Text>
-                          </View>
-                        ) : null}
-                        {userCard?.detail?.signature ? (
-                          <View
-                            style={[
-                              styles.userCardNotice,
-                              {
-                                backgroundColor:
-                                  resolvedTheme === 'dark'
-                                    ? 'rgba(255,255,255,0.09)'
-                                    : 'rgba(255,255,255,0.42)',
-                              },
-                            ]}
-                          >
-                            <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
-                              {userCard.detail.signature}
-                            </Text>
-                          </View>
-                        ) : null}
-                        <View style={styles.iosUserCardStackedActions}>
-                          <Pressable
-                            disabled={!userCard || userCard.followBusy}
-                            onPress={() => userCard && void toggleFollowUser(userCard)}
-                          >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={23}
-                              tintColor={userCard?.following ? undefined : palette.tint}
-                              style={styles.iosUserCardStackedBtn}
-                            >
-                              <MaterialCommunityIcons
-                                name={userCard?.following ? 'account-check' : 'account-plus'}
-                                size={17}
-                                color={userCard?.following ? palette.label : palette.onTint}
-                              />
-                              <Text
-                                style={[
-                                  styles.iosUserCardStackedBtnText,
-                                  {
-                                    color: userCard?.following ? palette.label : palette.onTint,
-                                  },
-                                ]}
-                              >
-                                {userCard?.mutual
-                                  ? t('互相关注')
-                                  : userCard?.following
-                                    ? t('已关注')
-                                    : t('关注')}
-                              </Text>
-                            </LiquidGlassView>
-                          </Pressable>
-
-                          <Pressable
-                            disabled={!userCard}
-                            onPress={() => userCard && openUserPrivateMessage(userCard)}
-                          >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={23}
-                              style={styles.iosUserCardStackedBtn}
-                            >
-                              <MaterialCommunityIcons
-                                name="message-text-outline"
-                                size={17}
-                                color={palette.tint}
-                              />
-                              <Text
-                                style={[
-                                  styles.iosUserCardStackedBtnText,
-                                  { color: palette.tint },
-                                ]}
-                              >
-                                {t('私信')}
-                              </Text>
-                            </LiquidGlassView>
-                          </Pressable>
-
-                          {userCard?.isMember && userCard.memberDbId ? (
-                            <Pressable
-                              onPress={() => {
-                                const mid = userCard.memberDbId;
-                                if (usePlayerStore.getState().fullscreen) {
-                                  usePlayerStore.getState().setFullscreen(false);
-                                }
-                                setUserCard(null);
-                                navigation.navigate('ProfileScreen', {
-                                  memberId: mid,
-                                  nonce: Date.now(),
-                                });
-                              }}
-                            >
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={23}
-                                style={styles.iosUserCardStackedBtn}
-                              >
-                                <MaterialCommunityIcons
-                                  name="card-account-details-outline"
-                                  size={17}
-                                  color={palette.label}
-                                />
-                                <Text
+                              ) : (
+                                <View
                                   style={[
-                                    styles.iosUserCardStackedBtnText,
-                                    { color: palette.label },
+                                    styles.userCardAvatar,
+                                    {
+                                      backgroundColor: palette.fill2,
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                    },
                                   ]}
+                                >
+                                  <MaterialCommunityIcons
+                                    name="account"
+                                    size={30}
+                                    color={palette.labelTertiary}
+                                  />
+                                </View>
+                              )}
+                              <View style={styles.userCardTitleWrap}>
+                                <Text
+                                  style={[styles.userCardName, { color: palette.label }]}
                                   numberOfLines={1}
                                 >
-                                  {t('成员档案')}
+                                  {cardName}
                                 </Text>
-                              </LiquidGlassView>
-                            </Pressable>
-                          ) : null}
-                        </View>
+                                <Text
+                                  style={[styles.userCardMeta, { color: palette.labelSecondary }]}
+                                  numberOfLines={1}
+                                >
+                                  {userCard?.id && /^\d+$/.test(userCard.id)
+                                    ? `${t('用户 ID')}：${userCard.id}`
+                                    : ''}
+                                  {userCard?.detail?.level
+                                    ? ` · ${t('等级 {level}', { level: userCard.detail.level })}`
+                                    : ''}
+                                </Text>
+                                {userCard?.isMember ||
+                                userCard?.detail?.team ||
+                                userCard?.detail?.period ? (
+                                  <Text
+                                    style={[styles.userCardMeta, { color: palette.tint }]}
+                                    numberOfLines={1}
+                                  >
+                                    {[
+                                      userCard?.isMember ? t('成员') : '',
+                                      userCard?.detail?.team || '',
+                                      userCard?.detail?.period || '',
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </Text>
+                                ) : null}
+                              </View>
+                            </>
+                          );
+                        })()}
+                        <ScalePressable
+                          onPress={() => setUserCard(null)}
+                          pressedScale={0.92}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          accessibilityRole="button"
+                          accessibilityLabel={t('关闭')}
+                        >
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={18}
+                            style={styles.iosUserCardCloseBtn}
+                          >
+                            <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+                          </LiquidGlassView>
+                        </ScalePressable>
                       </View>
-                    </ScrollView>
-                  </View>
-                </Modal>
+                      {userCard?.loading ? (
+                        <View style={styles.userCardStatus}>
+                          <ActivityIndicator color={palette.tint} />
+                          <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
+                            {t('正在加载用户资料…')}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {userCard?.error ? (
+                        <View style={[styles.userCardNotice, { backgroundColor: cardNoticeBg }]}>
+                          <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
+                            {userCard.error}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {userCard?.detail?.signature ? (
+                        <View style={[styles.userCardNotice, { backgroundColor: cardNoticeBg }]}>
+                          <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
+                            {userCard.detail.signature}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <View style={styles.iosUserCardStackedActions}>
+                        <ScalePressable
+                          disabled={!userCard || userCard.followBusy}
+                          onPress={() => userCard && void toggleFollowUser(userCard)}
+                          pressedScale={0.97}
+                        >
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={23}
+                            tintColor={!userCard?.following ? palette.tint : undefined}
+                            style={styles.iosUserCardStackedBtn}
+                          >
+                            <MaterialCommunityIcons
+                              name={userCard?.following ? 'account-check' : 'account-plus'}
+                              size={17}
+                              color={userCard?.following ? palette.label : palette.onTint}
+                            />
+                            <Text
+                              style={[
+                                styles.iosUserCardStackedBtnText,
+                                {
+                                  color: userCard?.following ? palette.label : palette.onTint,
+                                },
+                              ]}
+                            >
+                              {userCard?.mutual
+                                ? t('互相关注')
+                                : userCard?.following
+                                  ? t('已关注')
+                                  : t('关注')}
+                            </Text>
+                          </LiquidGlassView>
+                        </ScalePressable>
+
+                        <ScalePressable
+                          disabled={!userCard}
+                          onPress={() => userCard && openUserPrivateMessage(userCard)}
+                          pressedScale={0.97}
+                        >
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={23}
+                            tintColor={palette.tint}
+                            style={styles.iosUserCardStackedBtn}
+                          >
+                            <MaterialCommunityIcons
+                              name="message-text-outline"
+                              size={17}
+                              color={palette.onTint}
+                            />
+                            <Text
+                              style={[
+                                styles.iosUserCardStackedBtnText,
+                                { color: palette.onTint },
+                              ]}
+                            >
+                              {t('私信')}
+                            </Text>
+                          </LiquidGlassView>
+                        </ScalePressable>
+
+                        {userCard?.isMember && userCard.memberDbId ? (
+                          <ScalePressable
+                            pressedScale={0.97}
+                            onPress={() => {
+                              const mid = userCard.memberDbId;
+                              if (usePlayerStore.getState().fullscreen) {
+                                usePlayerStore.getState().setFullscreen(false);
+                              }
+                              setUserCard(null);
+                              navigation.navigate('ProfileScreen', {
+                                memberId: mid,
+                                nonce: Date.now(),
+                              });
+                            }}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={23}
+                              style={styles.iosUserCardStackedBtn}
+                            >
+                              <MaterialCommunityIcons
+                                name="card-account-details-outline"
+                                size={17}
+                                color={palette.label}
+                              />
+                              <Text
+                                style={[
+                                  styles.iosUserCardStackedBtnText,
+                                  { color: palette.label },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {t('成员档案')}
+                              </Text>
+                            </LiquidGlassView>
+                          </ScalePressable>
+                        ) : null}
+                      </View>
+                    </IosLiquidSheet>
+                  );
+                })()
               ) : (
                 <Modal
                   visible
@@ -11083,71 +11782,89 @@ export default function FollowedRoomsScreen() {
             ) : null}
 
             {essenceSheetOpen ? (
-              <Modal
-                visible
-                transparent
-                animationType="fade"
-                statusBarTranslucent
-                navigationBarTranslucent
-                onRequestClose={() => setEssenceSheetOpen(false)}
-              >
-                <Pressable
-                  style={styles.essenceBackdrop}
-                  onPress={() => setEssenceSheetOpen(false)}
-                />
-                <View
-                  style={[
-                    styles.essenceSheet,
-                    {
-                      backgroundColor: palette.surfaceElevated,
-                      paddingBottom: Math.max(18, insets.bottom + 12),
-                    },
-                  ]}
+              Platform.OS === 'ios' ? (
+                <IosLiquidSheet
+                  visible
+                  onClose={() => setEssenceSheetOpen(false)}
+                  scrollable={false}
+                  maxWidth={560}
+                  maxHeightRatio={0.78}
+                  contentStyle={styles.essenceSheetContentIos}
                 >
-                  <View style={styles.essenceHandle} />
-                  <View style={styles.essenceHead}>
-                    <MaterialCommunityIcons name="star" size={15} color={palette.tint} />
-                    <Text style={[styles.essenceHeadText, { color: palette.label }]}>
-                      {t('精华消息')}
-                      {roomEssences.length ? ` · ${roomEssences.length}` : ''}
-                    </Text>
-                    <TouchableOpacity onPress={() => setEssenceSheetOpen(false)} hitSlop={10}>
-                      <MaterialCommunityIcons
-                        name="close"
-                        size={20}
-                        color={palette.labelTertiary}
-                      />
-                    </TouchableOpacity>
+                  <View style={styles.essenceHeadIos}>
+                    <View style={styles.essenceTitleRow}>
+                      <MaterialCommunityIcons name="star" size={20} color={palette.tint} />
+                      <Text
+                        style={[styles.essenceHeadTextIos, { color: palette.label }]}
+                        numberOfLines={1}
+                      >
+                        {t('精华消息')}
+                      </Text>
+                      {roomEssences.length > 0 ? (
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive={false}
+                          borderRadius={13}
+                          style={styles.essenceCountBadgeIos}
+                        >
+                          <Text style={[styles.essenceCountBadgeText, { color: palette.tint }]}>
+                            {roomEssences.length}
+                          </Text>
+                        </LiquidGlassView>
+                      ) : null}
+                    </View>
+                    <ScalePressable
+                      onPress={() => setEssenceSheetOpen(false)}
+                      pressedScale={0.92}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('关闭')}
+                    >
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={18}
+                        style={styles.essenceCloseGlass}
+                      >
+                        <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+                      </LiquidGlassView>
+                    </ScalePressable>
                   </View>
                   {roomEssences.length === 0 ? (
-                    <Text style={[styles.essenceEmpty, { color: palette.labelTertiary }]}>
+                    <Text style={[styles.essenceEmpty, { color: palette.labelSecondary }]}>
                       {essenceLoading ? t('加载中…') : t('暂无精华消息')}
                     </Text>
                   ) : (
                     <ScrollView
-                      style={styles.essenceList}
+                      style={{
+                        maxHeight: Math.max(180, Math.round(duo.height * 0.78 - 128)),
+                      }}
+                      contentContainerStyle={styles.essenceListContentIos}
                       keyboardShouldPersistTaps="handled"
                       nestedScrollEnabled
+                      showsVerticalScrollIndicator={false}
                     >
                       {roomEssences.map((m, i) => {
                         const name = String(senderProfile(m, selectedRoom as Member)?.name || '');
                         const text = String(messageText(m) || '').trim();
-
                         const em = roomMedia(m);
                         if (!text && !em) return null;
                         return (
-                          <View
+                          <LiquidGlassView
                             key={String(m?.msgIdClient || m?.msgId || i)}
-                            style={styles.essenceRow}
+                            variant="regular"
+                            interactive={false}
+                            borderRadius={16}
+                            style={styles.essenceRowIos}
                           >
                             <Text
-                              style={[styles.essenceName, { color: palette.tint }]}
+                              style={[styles.essenceNameIos, { color: palette.tint }]}
                               numberOfLines={1}
                             >
                               {name}
                             </Text>
                             {text ? (
-                              <Text style={[styles.essenceText, { color: palette.label }]}>
+                              <Text style={[styles.essenceTextIos, { color: palette.label }]}>
                                 {text}
                               </Text>
                             ) : null}
@@ -11165,13 +11882,103 @@ export default function FollowedRoomsScreen() {
                                 />
                               </TouchableOpacity>
                             ) : null}
-                          </View>
+                          </LiquidGlassView>
                         );
                       })}
                     </ScrollView>
                   )}
-                </View>
-              </Modal>
+                </IosLiquidSheet>
+              ) : (
+                <Modal
+                  visible
+                  transparent
+                  animationType="fade"
+                  statusBarTranslucent
+                  navigationBarTranslucent
+                  onRequestClose={() => setEssenceSheetOpen(false)}
+                >
+                  <Pressable
+                    style={styles.essenceBackdrop}
+                    onPress={() => setEssenceSheetOpen(false)}
+                  />
+                  <View
+                    style={[
+                      styles.essenceSheet,
+                      {
+                        backgroundColor: palette.surfaceElevated,
+                        paddingBottom: Math.max(18, insets.bottom + 12),
+                      },
+                    ]}
+                  >
+                    <View style={styles.essenceHandle} />
+                    <View style={styles.essenceHead}>
+                      <MaterialCommunityIcons name="star" size={18} color={palette.tint} />
+                      <Text style={[styles.essenceHeadText, { color: palette.label }]}>
+                        {t('精华消息')}
+                        {roomEssences.length ? ` · ${roomEssences.length}` : ''}
+                      </Text>
+                      <TouchableOpacity onPress={() => setEssenceSheetOpen(false)} hitSlop={10}>
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={20}
+                          color={palette.labelTertiary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                    {roomEssences.length === 0 ? (
+                      <Text style={[styles.essenceEmpty, { color: palette.labelTertiary }]}>
+                        {essenceLoading ? t('加载中…') : t('暂无精华消息')}
+                      </Text>
+                    ) : (
+                      <ScrollView
+                        style={styles.essenceList}
+                        keyboardShouldPersistTaps="handled"
+                        nestedScrollEnabled
+                      >
+                        {roomEssences.map((m, i) => {
+                          const name = String(senderProfile(m, selectedRoom as Member)?.name || '');
+                          const text = String(messageText(m) || '').trim();
+
+                          const em = roomMedia(m);
+                          if (!text && !em) return null;
+                          return (
+                            <View
+                              key={String(m?.msgIdClient || m?.msgId || i)}
+                              style={styles.essenceRow}
+                            >
+                              <Text
+                                style={[styles.essenceName, { color: palette.tint }]}
+                                numberOfLines={1}
+                              >
+                                {name}
+                              </Text>
+                              {text ? (
+                                <Text style={[styles.essenceText, { color: palette.label }]}>
+                                  {text}
+                                </Text>
+                              ) : null}
+                              {em?.type === 'image' && em.url ? (
+                                <TouchableOpacity
+                                  onPress={() => openEssenceImagePreview(em.url)}
+                                  activeOpacity={0.9}
+                                  style={styles.essenceImageWrap}
+                                >
+                                  <NetworkImage
+                                    source={{ uri: em.url }}
+                                    style={styles.essenceImage}
+                                    resizeMode="cover"
+                                    thumbnail={700}
+                                  />
+                                </TouchableOpacity>
+                              ) : null}
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                    )}
+                  </View>
+                </Modal>
+              )
             ) : null}
 
             <View
@@ -11182,7 +11989,8 @@ export default function FollowedRoomsScreen() {
                 minWidth: 0,
                 flexDirection: 'column',
                 paddingLeft: isSplitPane ? 0 : duoStageInsets.left,
-                paddingRight: duoStageInsets.right,
+                paddingRight: isDualRoomLiveIos ? 0 : duoStageInsets.right,
+                paddingBottom: isDualRoomLive && roomKeyboardHeight > 0 ? roomKeyboardHeight : 0,
               }}
             >
               <View
@@ -11190,8 +11998,8 @@ export default function FollowedRoomsScreen() {
                 style={{
                   position: 'absolute',
                   top: 0,
-                  left: isSplitPane ? 0 : duoStageInsets.left,
-                  right: duoStageInsets.right,
+                  left: Platform.OS === 'ios' ? 0 : isSplitPane ? 0 : duoStageInsets.left,
+                  right: Platform.OS === 'ios' ? 0 : duoStageInsets.right,
                   zIndex: 24,
                 }}
               >
@@ -11200,18 +12008,23 @@ export default function FollowedRoomsScreen() {
                   style={[
                     styles.roomTopBar,
                     {
-                      paddingTop: duoTopBarInsets.top + 8,
-                      paddingLeft: isSplitPane
+                      paddingTop: roomTopBarPadTop,
+                      paddingLeft: isDualRoomLiveIos
+                        ? (isSplitPane ? 0 : duoStageInsets.left) + 12
+                        : (Platform.OS === 'ios' && !isSplitPane ? duoStageInsets.left : 0) +
+                          (isSplitPane
+                            ? 12
+                            : Math.max(0, duoTopBarInsets.left - duoStageInsets.left) > 0
+                              ? Math.max(0, duoTopBarInsets.left - duoStageInsets.left) + 8
+                              : 12),
+                      paddingRight: isDualRoomLiveIos
                         ? 12
-                        : Math.max(0, duoTopBarInsets.left - duoStageInsets.left) > 0
-                          ? Math.max(0, duoTopBarInsets.left - duoStageInsets.left) + 8
-                          : 12,
-                      paddingRight:
-                        Math.max(0, duoTopBarInsets.right - duoStageInsets.right) > 0
-                          ? Math.max(0, duoTopBarInsets.right - duoStageInsets.right) + 8
-                          : duo.railPlacement === 'right'
-                            ? 4
-                            : 12,
+                        : (Platform.OS === 'ios' ? duoStageInsets.right : 0) +
+                          (Math.max(0, duoTopBarInsets.right - duoStageInsets.right) > 0
+                            ? Math.max(0, duoTopBarInsets.right - duoStageInsets.right) + 8
+                            : duo.railPlacement === 'right'
+                              ? 4
+                              : 12),
                     },
                   ]}
                 >
@@ -11228,11 +12041,6 @@ export default function FollowedRoomsScreen() {
                           <GlassSurface
                             role="bar"
                             radius={20}
-                            tintColor={
-                              resolvedTheme === 'dark'
-                                ? 'rgba(20,22,30,0.52)'
-                                : 'rgba(255,255,255,0.56)'
-                            }
                             style={styles.iosRoomBackCircle}
                           >
                             <MaterialCommunityIcons
@@ -11247,11 +12055,6 @@ export default function FollowedRoomsScreen() {
                         role="bar"
                         radius={20}
                         interactive={false}
-                        tintColor={
-                          resolvedTheme === 'dark'
-                            ? 'rgba(20,22,30,0.52)'
-                            : 'rgba(255,255,255,0.56)'
-                        }
                         style={styles.iosRoomTitlePill}
                       >
                         <Text
@@ -11271,11 +12074,6 @@ export default function FollowedRoomsScreen() {
                         <GlassSurface
                           role="bar"
                           radius={20}
-                          tintColor={
-                            resolvedTheme === 'dark'
-                              ? 'rgba(20,22,30,0.52)'
-                              : 'rgba(255,255,255,0.56)'
-                          }
                           style={styles.iosRoomBackCircle}
                         >
                           <MaterialCommunityIcons
@@ -11414,33 +12212,22 @@ export default function FollowedRoomsScreen() {
 
                   {Platform.OS === 'ios' ? (
                     <View style={styles.iosRoomRightCluster}>
-                      <View
-                        style={[
-                          styles.iosRoomModeBackdrop,
-                          {
-                            backgroundColor:
-                              resolvedTheme === 'dark'
-                                ? 'rgba(16,18,26,0.58)'
-                                : 'rgba(255,255,255,0.58)',
-                          },
-                        ]}
-                      >
-                        <GlassSegmented
-                          options={roomModeOptions}
-                          value={roomMode}
-                          onChange={handleRoomModeChange}
-                          height={40}
-                          labelFontSize={13}
-                          style={{ width: isInlineRoomBar ? 148 : 138 }}
-                        />
-                      </View>
-                      {isInlineRoomBar ? iosInlineToolPill : null}
+                      <GlassSegmented
+                        options={roomModeOptions}
+                        value={roomMode}
+                        onChange={handleRoomModeChange}
+                        height={40}
+                        labelFontSize={13}
+                        style={{ width: isInlineRoomBar ? 148 : 138 }}
+                      />
                     </View>
                   ) : null}
                 </View>
 
                 {(Platform.OS === 'ios'
-                  ? roomSearchOpen || (!roomToolsToVerticalBar && !isInlineRoomBar)
+                  ? roomSearchOpen ||
+                    (!roomToolsToVerticalBar && !isInlineRoomBar) ||
+                    (isInlineRoomBar && !roomPlayer && !roomClosing)
                   : !roomToolsToVerticalBar || roomSearchOpen) ? (
                   Platform.OS === 'ios' ? (
                     <View
@@ -11449,8 +12236,14 @@ export default function FollowedRoomsScreen() {
                         flexDirection: 'row',
                         alignItems: 'center',
                         justifyContent: roomSearchOpen ? 'space-between' : 'flex-end',
-                        gap: 8,
-                        paddingHorizontal: 12,
+                        gap: 10,
+                        paddingTop: isInlineRoomBar ? 14 : 2,
+                        paddingLeft: (isSplitPane ? 0 : duoStageInsets.left) + 12,
+                        paddingRight: isDualRoomLiveIos
+                          ? 12
+                          : isInlineRoomBar
+                            ? composerRightInset
+                            : duoStageInsets.right + (duo.railPlacement === 'right' ? 6 : 12),
                         paddingBottom: 6,
                       }}
                     >
@@ -11460,6 +12253,7 @@ export default function FollowedRoomsScreen() {
                           radius={22}
                           style={{
                             flex: 1,
+                            minWidth: 0,
                             height: 44,
                             flexDirection: 'row',
                             alignItems: 'center',
@@ -11470,7 +12264,11 @@ export default function FollowedRoomsScreen() {
                           <MaterialCommunityIcons
                             name="magnify"
                             size={18}
-                            color={palette.labelTertiary}
+                            color={
+                              resolvedTheme === 'dark'
+                                ? 'rgba(255,255,255,0.72)'
+                                : 'rgba(15,23,42,0.64)'
+                            }
                           />
                           <TextInput
                             ref={roomSearchInputRef}
@@ -11484,7 +12282,11 @@ export default function FollowedRoomsScreen() {
                               alignSelf: 'center',
                             }}
                             placeholder={t('搜索聊天记录...')}
-                            placeholderTextColor={palette.labelTertiary}
+                            placeholderTextColor={
+                              resolvedTheme === 'dark'
+                                ? 'rgba(255,255,255,0.68)'
+                                : 'rgba(15,23,42,0.58)'
+                            }
                             value={roomSearchQuery}
                             onChangeText={setRoomSearchQuery}
                             autoFocus
@@ -11519,9 +12321,25 @@ export default function FollowedRoomsScreen() {
                               />
                             </TouchableOpacity>
                           ) : null}
+                          <TouchableOpacity
+                            onPress={toggleRoomSearchFromBar}
+                            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                            activeOpacity={0.75}
+                            style={styles.chatSearchCancelBtn}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('关闭搜索')}
+                          >
+                            <Text style={[styles.chatSearchCancelText, { color: palette.tint }]}>
+                              {t('取消')}
+                            </Text>
+                          </TouchableOpacity>
                         </GlassSurface>
                       ) : null}
-                      {!roomToolsToVerticalBar && !isInlineRoomBar ? iosInlineToolPill : null}
+                      {isInlineRoomBar && !roomPlayer && !roomClosing
+                        ? iosPortraitSideToolPill
+                        : !roomToolsToVerticalBar && !isInlineRoomBar
+                          ? iosInlineToolPill
+                          : null}
                     </View>
                   ) : (
                     <View style={{ zIndex: 10 }}>
@@ -11737,7 +12555,7 @@ export default function FollowedRoomsScreen() {
                   )
                 ) : null}
 
-                {roomFilterOpen ? (
+                {roomFilterOpen && Platform.OS !== 'ios' ? (
                   <View style={styles.roomTypeFilterWrap}>
                     <ScrollView
                       horizontal
@@ -11883,152 +12701,89 @@ export default function FollowedRoomsScreen() {
                 ) : null}
 
                 {(roomSearchOpen && debouncedRoomSearch) || hasActiveRoomFilters ? (
-                  <View
-                    style={{
-                      alignSelf: 'center',
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 8,
-                      marginBottom: 6,
-                      paddingHorizontal: 12,
-                      paddingVertical: 5,
-                      borderRadius: 16,
-                      borderCurve: 'continuous',
-                      backgroundColor:
-                        resolvedTheme === 'dark' ? 'rgba(28,28,34,0.84)' : 'rgba(255,255,255,0.88)',
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: palette.hairline,
-                      maxWidth: '92%',
-                    }}
-                  >
-                    <ScalePressable
-                      disabled={searchScanState.scanning || !canScanEarlier}
-                      onPress={() => {
-                        if (!searchScanState.scanning && canScanEarlier) {
-                          void loadMoreRoomMessages();
-                        }
-                      }}
-                      pressedScale={0.97}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 6,
-                        flexShrink: 1,
-                      }}
-                    >
-                      {searchScanState.scanning ? (
-                        <ActivityIndicator size="small" color={palette.tint} />
-                      ) : (
-                        <MaterialCommunityIcons
-                          name={canScanEarlier ? 'history' : 'check-circle-outline'}
-                          size={13}
-                          color={canScanEarlier ? palette.tint : palette.labelSecondary}
-                        />
-                      )}
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          fontSize: 11,
-                          fontFamily: fontFamily.system,
-                          fontWeight: '600',
-                          color: canScanEarlier ? palette.label : palette.labelSecondary,
-                          flexShrink: 1,
-                        }}
-                      >
-                        {activeFilterSummary ? `${activeFilterSummary} · ` : ''}
-                        {searchScanState.scanning
-                          ? t('正在深搜历史 · 已查 {scanned} 条 · 命中 {hits} 条', {
-                              scanned: Math.max(roomMessages.length, searchScanState.scannedCount),
-                              hits: filteredRoomMessages.length,
-                            })
-                          : !canScanEarlier && hasMoreMessages && beyondDateFloor
-                            ? t('已搜完该时段 · 命中 {hits} 条', {
-                                hits: filteredRoomMessages.length,
-                              })
-                            : searchScanState.pausedByUser && canScanEarlier
-                              ? t('已暂停 · 已查 {scanned} 条 · 命中 {hits} 条 · 继续搜更早', {
+                  (() => {
+                    const summaryPillInner = (
+                      <>
+                        <ScalePressable
+                          disabled={searchScanState.scanning || !canScanEarlier}
+                          onPress={() => {
+                            if (!searchScanState.scanning && canScanEarlier) {
+                              void loadMoreRoomMessages();
+                            }
+                          }}
+                          pressedScale={0.97}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 6,
+                            flexShrink: 1,
+                          }}
+                        >
+                          {searchScanState.scanning ? (
+                            <ActivityIndicator size="small" color={palette.tint} />
+                          ) : (
+                            <MaterialCommunityIcons
+                              name={canScanEarlier ? 'history' : 'check-circle-outline'}
+                              size={14}
+                              color={canScanEarlier ? palette.tint : palette.labelSecondary}
+                            />
+                          )}
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              fontSize: 12,
+                              fontFamily: fontFamily.system,
+                              fontWeight: '600',
+                              color: canScanEarlier ? palette.label : palette.labelSecondary,
+                              flexShrink: 1,
+                            }}
+                          >
+                            {activeFilterSummary ? `${activeFilterSummary} · ` : ''}
+                            {searchScanState.scanning
+                              ? t('正在深搜历史 · 已查 {scanned} 条 · 命中 {hits} 条', {
                                   scanned: Math.max(
                                     roomMessages.length,
                                     searchScanState.scannedCount,
                                   ),
                                   hits: filteredRoomMessages.length,
                                 })
-                              : canScanEarlier
-                                ? t('已查 {scanned} 条 · 命中 {hits} 条 · 继续搜更早', {
-                                    scanned: roomMessages.length,
+                              : !canScanEarlier && hasMoreMessages && beyondDateFloor
+                                ? t('已搜完该时段 · 命中 {hits} 条', {
                                     hits: filteredRoomMessages.length,
                                   })
-                                : t('已搜全部 {scanned} 条消息 · 命中 {hits} 条', {
-                                    scanned: roomMessages.length,
-                                    hits: filteredRoomMessages.length,
-                                  })}
-                      </Text>
-                    </ScalePressable>
-                    {searchScanState.scanning ? (
-                      <ScalePressable
-                        pressedScale={0.92}
-                        hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
-                        onPress={() => {
-                          searchPausedByUserRef.current = true;
-                          searchScanSeqRef.current += 1;
-                          setSearchScanState((prev) => ({
-                            ...prev,
-                            scanning: false,
-                            pausedAtLimit: false,
-                            pausedByUser: true,
-                          }));
-                        }}
-                        style={{
-                          paddingHorizontal: 8,
-                          paddingVertical: 2,
-                          borderRadius: 10,
-                          borderCurve: 'continuous',
-                          backgroundColor: palette.tintSoft,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontFamily: fontFamily.system,
-                            fontWeight: '700',
-                            color: palette.tint,
-                          }}
-                        >
-                          {t('暂停')}
-                        </Text>
-                      </ScalePressable>
-                    ) : (
-                      <>
-                        {isSpecificDateActive && filteredRoomMessages.length > 0 ? (
-                          <ScalePressable
-                            pressedScale={0.92}
-                            hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
-                            onPress={handleJumpToDateContext}
-                            style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 2,
-                              borderRadius: 10,
-                              borderCurve: 'continuous',
-                              backgroundColor: palette.tint,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                fontSize: 11,
-                                fontFamily: fontFamily.system,
-                                fontWeight: '700',
-                                color: palette.onTint,
-                              }}
-                            >
-                              {t('看上下文')}
-                            </Text>
-                          </ScalePressable>
-                        ) : null}
-                        {hasActiveRoomFilters && !roomFilterOpen ? (
+                                : searchScanState.pausedByUser && canScanEarlier
+                                  ? t('已暂停 · 已查 {scanned} 条 · 命中 {hits} 条 · 继续搜更早', {
+                                      scanned: Math.max(
+                                        roomMessages.length,
+                                        searchScanState.scannedCount,
+                                      ),
+                                      hits: filteredRoomMessages.length,
+                                    })
+                                  : canScanEarlier
+                                    ? t('已查 {scanned} 条 · 命中 {hits} 条 · 继续搜更早', {
+                                        scanned: roomMessages.length,
+                                        hits: filteredRoomMessages.length,
+                                      })
+                                    : t('已搜全部 {scanned} 条消息 · 命中 {hits} 条', {
+                                        scanned: roomMessages.length,
+                                        hits: filteredRoomMessages.length,
+                                      })}
+                          </Text>
+                        </ScalePressable>
+                        {searchScanState.scanning ? (
                           <ScalePressable
                             pressedScale={0.92}
                             hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
-                            onPress={resetRoomFilters}
+                            onPress={() => {
+                              searchPausedByUserRef.current = true;
+                              searchScanSeqRef.current += 1;
+                              setSearchScanState((prev) => ({
+                                ...prev,
+                                scanning: false,
+                                pausedAtLimit: false,
+                                pausedByUser: true,
+                              }));
+                            }}
                             style={{
                               paddingHorizontal: 8,
                               paddingVertical: 2,
@@ -12045,13 +12800,120 @@ export default function FollowedRoomsScreen() {
                                 color: palette.tint,
                               }}
                             >
-                              {t('重置')}
+                              {t('暂停')}
                             </Text>
                           </ScalePressable>
-                        ) : null}
+                        ) : (
+                          <>
+                            {isSpecificDateActive && filteredRoomMessages.length > 0 ? (
+                              <ScalePressable
+                                pressedScale={0.92}
+                                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                                onPress={handleJumpToDateContext}
+                                style={{
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 2,
+                                  borderRadius: 10,
+                                  borderCurve: 'continuous',
+                                  backgroundColor: palette.tint,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontFamily: fontFamily.system,
+                                    fontWeight: '700',
+                                    color: palette.onTint,
+                                  }}
+                                >
+                                  {t('看上下文')}
+                                </Text>
+                              </ScalePressable>
+                            ) : null}
+                            {hasActiveRoomFilters && (!roomFilterOpen || Platform.OS === 'ios') ? (
+                              <ScalePressable
+                                pressedScale={0.92}
+                                hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
+                                onPress={resetRoomFilters}
+                                style={{
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 2,
+                                  borderRadius: 10,
+                                  borderCurve: 'continuous',
+                                  backgroundColor: palette.tintSoft,
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 11,
+                                    fontFamily: fontFamily.system,
+                                    fontWeight: '700',
+                                    color: palette.tint,
+                                  }}
+                                >
+                                  {t('重置')}
+                                </Text>
+                              </ScalePressable>
+                            ) : null}
+                          </>
+                        )}
                       </>
-                    )}
-                  </View>
+                    );
+                    if (Platform.OS === 'ios') {
+                      return (
+                        <View
+                          pointerEvents="box-none"
+                          style={{
+                            paddingLeft: topLeftEdge,
+                            paddingRight: topRightEdge,
+                            paddingTop: 0,
+                            paddingBottom: 6,
+                            alignItems: 'center',
+                          }}
+                        >
+                          <GlassSurface
+                            role="bar"
+                            radius={18}
+                            interactive={false}
+                            style={{
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 8,
+                              paddingHorizontal: 13,
+                              paddingVertical: 7,
+                              maxWidth: '100%',
+                            }}
+                          >
+                            {summaryPillInner}
+                          </GlassSurface>
+                        </View>
+                      );
+                    }
+                    return (
+                      <View
+                        style={{
+                          alignSelf: 'center',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 8,
+                          marginBottom: 6,
+                          paddingHorizontal: 12,
+                          paddingVertical: 5,
+                          borderRadius: 16,
+                          borderCurve: 'continuous',
+                          backgroundColor:
+                            resolvedTheme === 'dark'
+                              ? 'rgba(28,28,34,0.84)'
+                              : 'rgba(255,255,255,0.88)',
+                          borderWidth: StyleSheet.hairlineWidth,
+                          borderColor: palette.hairline,
+                          maxWidth: '92%',
+                        }}
+                      >
+                        {summaryPillInner}
+                      </View>
+                    );
+                  })()
                 ) : null}
               </View>
 
@@ -12067,6 +12929,15 @@ export default function FollowedRoomsScreen() {
                 onJumpOut={roomJumpOut}
                 jumpBottomOffset={
                   Platform.OS === 'ios' && !roomPlayer ? roomComposerFloatHeight + 8 : 24
+                }
+                jumpRightOffset={
+                  Platform.OS === 'ios'
+                    ? Math.max(
+                        0,
+                        (isDualRoomLiveIos ? 12 : composerRightInset) -
+                          (isDualRoomLiveIos ? 0 : duoStageInsets.right),
+                      )
+                    : 12
                 }
                 emptyOverlay={
                   !loading &&
@@ -12152,7 +13023,7 @@ export default function FollowedRoomsScreen() {
                 t={t}
               />
 
-              {roomPlayer?.isLive && roomPlayer.liveId ? (
+              {roomPlayer?.isLive && roomPlayer.liveId && !dual ? (
                 <LiveBarrageBoard
                   source={roomBarrage}
                   liveId={roomBarrageLiveId}
@@ -12163,40 +13034,43 @@ export default function FollowedRoomsScreen() {
                 />
               ) : null}
 
-              {roomGate && !loading ? (
-                <RoomGateCard
-                  gate={roomGate}
-                  answer={roomGateAnswer}
-                  onChangeAnswer={(v) => {
-                    setRoomGateAnswer(v);
-                    if (roomGateError) setRoomGateError('');
-                  }}
-                  submitting={roomGateSubmitting}
-                  error={roomGateError}
-                  onSubmitAnswer={() => void handleSubmitRoomGateAnswer()}
-                  onRetry={() => void openRoom(selectedRoom, 'small', showFanMessages, 'internal')}
-                  onBackToBig={() => handleRoomModeChange('big')}
-                  scrollable={false}
-                  bottomPadding={
-                    Platform.OS === 'ios' && !roomPlayer ? roomComposerFloatHeight + 6 : 6
-                  }
-                />
-              ) : null}
-
               <View
                 pointerEvents="box-none"
                 style={
                   Platform.OS === 'ios' && !roomPlayer
                     ? {
                         position: 'absolute',
-                        left: isSplitPane ? 0 : duoStageInsets.left,
-                        right: duoStageInsets.right,
+                        left: 0,
+                        right: 0,
                         bottom: 0,
                         zIndex: 25,
                       }
                     : undefined
                 }
               >
+                {roomGate && !loading ? (
+                  <RoomGateCard
+                    gate={roomGate}
+                    answer={roomGateAnswer}
+                    onChangeAnswer={(v) => {
+                      setRoomGateAnswer(v);
+                      if (roomGateError) setRoomGateError('');
+                    }}
+                    submitting={roomGateSubmitting}
+                    error={roomGateError}
+                    onSubmitAnswer={() => void handleSubmitRoomGateAnswer()}
+                    onRetry={() => void openRoom(selectedRoom, 'small', showFanMessages, 'internal')}
+                    onBackToBig={() => handleRoomModeChange('big')}
+                    scrollable={false}
+                    paddingLeft={
+                      isDualRoomLiveIos ? 12 : Platform.OS === 'ios' ? composerLeftInset : 12
+                    }
+                    paddingRight={
+                      isDualRoomLiveIos ? 12 : Platform.OS === 'ios' ? composerRightInset : 12
+                    }
+                    bottomPadding={Platform.OS === 'ios' && !roomPlayer ? 10 : 8}
+                  />
+                ) : null}
                 <RoomComposerBar
                   resetKey={`${String(selectedRoom.id || '')}:${essenceChannelId}:${composerResetSeq}`}
                   inputRef={roomChatInputRef}
@@ -12212,8 +13086,12 @@ export default function FollowedRoomsScreen() {
                   memberId={activeRoomRef.current.memberId}
                   roomKeyboardHeight={roomKeyboardHeight}
                   bottomInset={roomComposerBottomInset}
-                  paddingLeft={duo.railPlacement === 'left' && !isSplitPane ? 0 : 12}
-                  paddingRight={duo.railPlacement === 'right' ? 0 : 12}
+                  paddingLeft={
+                    isDualRoomLiveIos ? 12 : Platform.OS === 'ios' ? composerLeftInset : 12
+                  }
+                  paddingRight={
+                    isDualRoomLiveIos ? 12 : Platform.OS === 'ios' ? composerRightInset : 12
+                  }
                   stickerBottomInset={Math.max(8, roomNavigationInset)}
                   resolvedTheme={resolvedTheme}
                   palette={palette}
@@ -12224,134 +13102,201 @@ export default function FollowedRoomsScreen() {
           </View>
 
           {msgMenu ? (
-            <Modal
-              visible
-              transparent
-              animationType="fade"
-              statusBarTranslucent
-              navigationBarTranslucent
-              onRequestClose={() => setMsgMenu(null)}
-            >
-              <TouchableOpacity
-                style={styles.roomModalShade}
-                activeOpacity={1}
-                onPress={() => setMsgMenu(null)}
+            Platform.OS === 'ios' ? (
+              <IosGlassActionMenu
+                visible
+                title={msgMenu.name || undefined}
+                onClose={() => setMsgMenu(null)}
+                items={[
+                  ...(msgMenu.media
+                    ? [
+                        {
+                          key: 'reply',
+                          icon: 'reply',
+                          label: t('回复'),
+                          onPress: msgMenuReply,
+                        },
+                        {
+                          key: 'download',
+                          icon: 'download-outline',
+                          label: t('下载'),
+                          onPress: () => {
+                            const m = msgMenu.media;
+                            setMsgMenu(null);
+                            if (m) void downloadMedia(m);
+                          },
+                        },
+                      ]
+                    : [
+                        {
+                          key: 'reply',
+                          icon: 'reply',
+                          label: t('回复'),
+                          onPress: msgMenuReply,
+                        },
+                        {
+                          key: 'copy',
+                          icon: 'content-copy',
+                          label: t('复制'),
+                          onPress: msgMenuCopy,
+                        },
+                      ]),
+                  ...(msgMenu.mine
+                    ? [
+                        {
+                          key: 'delete',
+                          icon: 'delete-outline',
+                          label: t('删除'),
+                          danger: true,
+                          onPress: () => {
+                            const it = msgMenu.item;
+                            setMsgMenu(null);
+                            if (it) setTimeout(() => confirmDeleteMessage(it), 240);
+                          },
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ) : (
+              <Modal
+                visible
+                transparent
+                animationType="fade"
+                statusBarTranslucent
+                navigationBarTranslucent
+                onRequestClose={() => setMsgMenu(null)}
               >
-                <TouchableOpacity activeOpacity={1} onPress={() => {}} style={styles.roomMenuWrap}>
-                  <View
-                    style={[
-                      styles.roomMenuPanel,
-                      {
-                        backgroundColor: palette.surfaceElevated,
-                        borderTopWidth: StyleSheet.hairlineWidth,
-                        borderTopColor: palette.hairline,
-                        paddingBottom: Math.max(18, insets.bottom + 12),
-                      },
-                    ]}
+                <TouchableOpacity
+                  style={styles.roomModalShade}
+                  activeOpacity={1}
+                  onPress={() => setMsgMenu(null)}
+                >
+                  <TouchableOpacity
+                    activeOpacity={1}
+                    onPress={() => {}}
+                    style={styles.roomMenuWrap}
                   >
-                    <View style={styles.roomRankHandleWrap}>
-                      <View style={[styles.roomRankHandle, { backgroundColor: palette.fill3 }]} />
-                    </View>
-                    {msgMenu?.name ? (
-                      <Text
-                        style={[styles.roomMenuTitle, { color: palette.labelSecondary }]}
-                        numberOfLines={1}
-                      >
-                        {msgMenu.name}
-                      </Text>
-                    ) : null}
-                    {msgMenu?.media ? (
-                      <>
-                        <TouchableOpacity
-                          style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                          onPress={msgMenuReply}
-                          activeOpacity={0.85}
+                    <View
+                      style={[
+                        styles.roomMenuPanel,
+                        {
+                          backgroundColor: palette.surfaceElevated,
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: palette.hairline,
+                          paddingBottom: Math.max(18, insets.bottom + 12),
+                        },
+                      ]}
+                    >
+                      <View style={styles.roomRankHandleWrap}>
+                        <View style={[styles.roomRankHandle, { backgroundColor: palette.fill3 }]} />
+                      </View>
+                      {msgMenu?.name ? (
+                        <Text
+                          style={[styles.roomMenuTitle, { color: palette.labelSecondary }]}
+                          numberOfLines={1}
                         >
-                          <MaterialCommunityIcons name="reply" size={18} color={palette.label} />
-                          <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
-                            {t('回复')}
-                          </Text>
-                        </TouchableOpacity>
+                          {msgMenu.name}
+                        </Text>
+                      ) : null}
+                      {msgMenu?.media ? (
+                        <>
+                          <TouchableOpacity
+                            style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                            onPress={msgMenuReply}
+                            activeOpacity={0.85}
+                          >
+                            <MaterialCommunityIcons name="reply" size={18} color={palette.label} />
+                            <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
+                              {t('回复')}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                            onPress={() => {
+                              const m = msgMenu?.media;
+                              setMsgMenu(null);
+                              if (m) void downloadMedia(m);
+                            }}
+                            activeOpacity={0.85}
+                          >
+                            <MaterialCommunityIcons
+                              name="download"
+                              size={18}
+                              color={palette.label}
+                            />
+                            <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
+                              {t('下载')}
+                            </Text>
+                          </TouchableOpacity>
+                        </>
+                      ) : (
+                        <>
+                          <TouchableOpacity
+                            style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                            onPress={msgMenuReply}
+                            activeOpacity={0.85}
+                          >
+                            <MaterialCommunityIcons name="reply" size={18} color={palette.label} />
+                            <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
+                              {t('回复')}
+                            </Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                            onPress={msgMenuCopy}
+                            activeOpacity={0.85}
+                          >
+                            <MaterialCommunityIcons
+                              name="content-copy"
+                              size={18}
+                              color={palette.label}
+                            />
+                            <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
+                              {t('复制')}
+                            </Text>
+                          </TouchableOpacity>
+                        </>
+                      )}
+                      {msgMenu?.mine ? (
                         <TouchableOpacity
                           style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
                           onPress={() => {
-                            const m = msgMenu?.media;
+                            const it = msgMenu?.item;
                             setMsgMenu(null);
-                            if (m) void downloadMedia(m);
+                            if (it) confirmDeleteMessage(it);
                           }}
                           activeOpacity={0.85}
                         >
-                          <MaterialCommunityIcons name="download" size={18} color={palette.label} />
-                          <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
-                            {t('下载')}
-                          </Text>
-                        </TouchableOpacity>
-                      </>
-                    ) : (
-                      <>
-                        <TouchableOpacity
-                          style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                          onPress={msgMenuReply}
-                          activeOpacity={0.85}
-                        >
-                          <MaterialCommunityIcons name="reply" size={18} color={palette.label} />
-                          <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
-                            {t('回复')}
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                          onPress={msgMenuCopy}
-                          activeOpacity={0.85}
-                        >
                           <MaterialCommunityIcons
-                            name="content-copy"
+                            name="delete-outline"
                             size={18}
-                            color={palette.label}
+                            color={palette.danger}
                           />
-                          <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
-                            {t('复制')}
+                          <Text style={[styles.roomMenuItemText, { color: palette.danger }]}>
+                            {t('删除')}
                           </Text>
                         </TouchableOpacity>
-                      </>
-                    )}
-                    {msgMenu?.mine ? (
-                      <TouchableOpacity
-                        style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                        onPress={() => {
-                          const it = msgMenu?.item;
-                          setMsgMenu(null);
-                          if (it) confirmDeleteMessage(it);
-                        }}
-                        activeOpacity={0.85}
-                      >
-                        <MaterialCommunityIcons
-                          name="delete-outline"
-                          size={18}
-                          color={palette.danger}
-                        />
-                        <Text style={[styles.roomMenuItemText, { color: palette.danger }]}>
-                          {t('删除')}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
                 </TouchableOpacity>
-              </TouchableOpacity>
-            </Modal>
+              </Modal>
+            )
           ) : null}
         </View>
       </Reanimated.View>
     );
   })();
 
+  const splitSidePad = isSplitPane ? Math.max(0, duoStageInsets.left - 8) : 0;
   const roomsMasterPane = (
     <View
       style={[
         styles.container,
         {
-          paddingLeft: duoStageInsets.left,
-          paddingRight: isSplitPane ? 0 : duoStageInsets.right,
+          paddingLeft: isSplitPane ? splitSidePad : duoStageInsets.left,
+          paddingRight: isSplitPane ? splitSidePad : duoStageInsets.right,
         },
       ]}
       pointerEvents={!isSplitPane && selectedRoom && !roomClosing ? 'none' : 'auto'}
@@ -12360,6 +13305,71 @@ export default function FollowedRoomsScreen() {
       }
       accessibilityElementsHidden={!isSplitPane && !!selectedRoom && !roomClosing}
     >
+      {sidebarHasRoomBg ? (
+        <View pointerEvents="none" style={styles.roomBgLayer}>
+          {showFanMessages && customBgUri ? (
+            <NetworkImage
+              source={{ uri: customBgUri }}
+              resizeMode="cover"
+              blurRadius={Platform.OS === 'ios' ? 20 : 14}
+              style={styles.splitSidebarBgImg}
+              fallback={false}
+              fadeDuration={0}
+            />
+          ) : (
+            <>
+              {bgBase ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.roomBgLayer, { opacity: bgBaseOpacity }]}
+                >
+                  <NetworkImage
+                    key={`sidebar-base-${bgBase.uri}`}
+                    source={bgBase.source}
+                    resizeMode="cover"
+                    blurRadius={Platform.OS === 'ios' ? 20 : 14}
+                    style={styles.splitSidebarBgImg}
+                    fallback={false}
+                    fadeDuration={0}
+                  />
+                </Animated.View>
+              ) : null}
+              {bgOverlay ? (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.roomBgLayer, { opacity: bgOverlayOpacity }]}
+                >
+                  <NetworkImage
+                    key={`sidebar-overlay-${bgOverlay.uri}`}
+                    source={bgOverlay.source}
+                    resizeMode="cover"
+                    blurRadius={Platform.OS === 'ios' ? 20 : 14}
+                    style={styles.splitSidebarBgImg}
+                    fallback={false}
+                    fadeDuration={0}
+                  />
+                </Animated.View>
+              ) : null}
+            </>
+          )}
+          <BlurView
+            pointerEvents="none"
+            intensity={resolvedTheme === 'dark' ? 30 : 22}
+            tint={resolvedTheme === 'dark' ? 'dark' : 'light'}
+            style={StyleSheet.absoluteFill}
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor:
+                  resolvedTheme === 'dark' ? 'rgba(10,12,18,0.16)' : 'rgba(255,255,255,0.08)',
+              },
+            ]}
+          />
+        </View>
+      ) : null}
       <FloatingTabHeader
         frostedOnly={!!selectedRoom && !roomClosing}
         hidden={isSplitPane || (!!selectedRoom && !roomClosing)}
@@ -12373,12 +13383,8 @@ export default function FollowedRoomsScreen() {
           style={{
             position: 'absolute',
             top: duoTopBarInsets.top + 8,
-            left:
-              duoStageInsets.left +
-              (Math.max(0, duoTopBarInsets.left - duoStageInsets.left) > 0
-                ? Math.max(0, duoTopBarInsets.left - duoStageInsets.left) + 8
-                : 12),
-            right: 12,
+            left: splitSidePad + 14,
+            right: splitSidePad + 14,
             zIndex: 24,
             flexDirection: 'row',
             alignItems: 'center',
@@ -12389,6 +13395,7 @@ export default function FollowedRoomsScreen() {
           {roomsHeaderLeft}
           <GlassSurface
             role="bar"
+            variant={roomsGlassVariant}
             radius={FLOATING_BAR_HEIGHT / 2}
             style={{
               height: FLOATING_BAR_HEIGHT,
@@ -12490,129 +13497,198 @@ export default function FollowedRoomsScreen() {
       ) : null}
 
         {roomMenu ? (
-          <Modal
-            visible
-            transparent
-            animationType="fade"
-            statusBarTranslucent
-            navigationBarTranslucent
-            onRequestClose={closeRoomMenu}
-          >
-            <TouchableOpacity
-              style={styles.roomModalShade}
-              activeOpacity={1}
-              onPress={closeRoomMenu}
+          Platform.OS === 'ios' ? (
+            <IosGlassActionMenu
+              visible
+              title={roomMenu.member ? shortName(roomMenu.member, roomMenu.memberId) : undefined}
+              onClose={closeRoomMenu}
+              items={roomMenuActions.map(
+                (act): GlassActionItem => ({
+                  key: act.key,
+                  icon: act.icon,
+                  label: act.label,
+                  danger: act.danger,
+                  onPress: act.onPress,
+                }),
+              )}
+            />
+          ) : (
+            <Modal
+              visible
+              transparent
+              animationType="fade"
+              statusBarTranslucent
+              navigationBarTranslucent
+              onRequestClose={closeRoomMenu}
             >
-              <TouchableOpacity activeOpacity={1} onPress={() => {}} style={styles.roomMenuWrap}>
-                <View
-                  style={[
-                    styles.roomMenuPanel,
-                    {
-                      backgroundColor: palette.surfaceElevated,
-                      borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: palette.hairline,
-                      paddingBottom: Math.max(18, insets.bottom + 12),
-                    },
-                  ]}
-                >
-                  <View style={styles.roomRankHandleWrap}>
-                    <View style={[styles.roomRankHandle, { backgroundColor: palette.fill3 }]} />
-                  </View>
-                  <Text style={[styles.roomMenuTitle, { color: palette.label }]} numberOfLines={1}>
-                    {roomMenu?.member ? shortName(roomMenu.member, roomMenu.memberId) : ''}
-                  </Text>
-                  <ScrollView style={styles.roomMenuList} showsVerticalScrollIndicator={false}>
-                    {roomMenuActions.map((act) => (
-                      <TouchableOpacity
-                        key={act.key}
-                        style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                        onPress={act.onPress}
-                        activeOpacity={0.85}
-                      >
-                        <MaterialCommunityIcons
-                          name={act.icon as any}
-                          size={18}
-                          color={act.danger ? palette.danger : palette.label}
-                        />
-                        <Text
-                          style={[
-                            styles.roomMenuItemText,
-                            { color: act.danger ? palette.danger : palette.label },
-                          ]}
+              <TouchableOpacity
+                style={styles.roomModalShade}
+                activeOpacity={1}
+                onPress={closeRoomMenu}
+              >
+                <TouchableOpacity activeOpacity={1} onPress={() => {}} style={styles.roomMenuWrap}>
+                  <View
+                    style={[
+                      styles.roomMenuPanel,
+                      {
+                        backgroundColor: palette.surfaceElevated,
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: palette.hairline,
+                        paddingBottom: Math.max(18, insets.bottom + 12),
+                      },
+                    ]}
+                  >
+                    <View style={styles.roomRankHandleWrap}>
+                      <View style={[styles.roomRankHandle, { backgroundColor: palette.fill3 }]} />
+                    </View>
+                    <Text style={[styles.roomMenuTitle, { color: palette.label }]} numberOfLines={1}>
+                      {roomMenu?.member ? shortName(roomMenu.member, roomMenu.memberId) : ''}
+                    </Text>
+                    <ScrollView style={styles.roomMenuList} showsVerticalScrollIndicator={false}>
+                      {roomMenuActions.map((act) => (
+                        <TouchableOpacity
+                          key={act.key}
+                          style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                          onPress={act.onPress}
+                          activeOpacity={0.85}
                         >
-                          {act.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </ScrollView>
-                </View>
+                          <MaterialCommunityIcons
+                            name={act.icon as any}
+                            size={18}
+                            color={act.danger ? palette.danger : palette.label}
+                          />
+                          <Text
+                            style={[
+                              styles.roomMenuItemText,
+                              { color: act.danger ? palette.danger : palette.label },
+                            ]}
+                          >
+                            {act.label}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </View>
+                </TouchableOpacity>
               </TouchableOpacity>
-            </TouchableOpacity>
-          </Modal>
+            </Modal>
+          )
         ) : null}
 
         {memberBrowseOpen ? (
           <View style={[styles.dbControlsWrap, { paddingTop: roomsHeaderOffset }]}>
-            <GlassSurface
-              radius={18}
-              role="card"
-              frostedOnly
-              style={[styles.dbControlCard, { borderColor: palette.hairline }]}
-            >
-              <View style={styles.dbTopRow}>
-                <GlassSegmented
-                  key="db-scope-seg"
-                  role="chip"
-                  frostedOnly
-                  options={[
-                    { key: 'in', label: t('在团') },
-                    { key: 'all', label: t('全部') },
-                  ]}
-                  value={dbScope}
-                  onChange={(k) =>
-                    startTransition(() => {
-                      setDbScope(k as MemberCatalogScope);
-                    })
-                  }
-                  height={30}
-                  labelFontSize={12}
-                  style={styles.dbScopeSeg}
-                />
+            <View style={styles.dbCompactRow}>
+              <SearchBar
+                value={dbQuery}
+                onChangeText={setDbQuery}
+                placeholder={t('筛选姓名、拼音或期数…')}
+                autoFocus={false}
+                style={styles.dbSearchBarFlex}
+                onClear={() => Keyboard.dismiss()}
+              />
+              {Platform.OS === 'ios' ? (
                 <ScalePressable
-                  onPress={() => startTransition(() => setDbUnfollowedOnly((v) => !v))}
+                  pressedScale={0.93}
+                  style={styles.dbFilterBtnWrap}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setDbFilterSheetOpen(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('筛选成员')}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={21}
+                    tintColor={dbActiveFilterCount > 0 ? palette.tint : undefined}
+                    style={[styles.dbIconBtn, styles.dbIconBtnIos]}
+                  >
+                    <MaterialCommunityIcons
+                      name="filter-variant"
+                      size={20}
+                      color={dbActiveFilterCount > 0 ? palette.onTint : palette.label}
+                    />
+                  </LiquidGlassView>
+                  {dbActiveFilterCount > 0 ? (
+                    <View pointerEvents="none" style={styles.dbFilterBadgeAnchor}>
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive={false}
+                        borderRadius={10}
+                        style={styles.dbFilterBadgeIos}
+                      >
+                        <Text style={[styles.dbFilterBadgeText, { color: palette.label }]}>
+                          {dbActiveFilterCount}
+                        </Text>
+                      </LiquidGlassView>
+                    </View>
+                  ) : null}
+                </ScalePressable>
+              ) : (
+                <ScalePressable
+                  pressedScale={0.93}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setDbFilterSheetOpen(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('筛选成员')}
                   style={[
-                    styles.dbUnfollowedBtn,
+                    styles.dbIconBtn,
                     {
-                      backgroundColor: dbUnfollowedOnly ? palette.tintSoft : palette.fill2,
-                      borderColor: dbUnfollowedOnly ? palette.tint : palette.hairline,
+                      backgroundColor: dbActiveFilterCount > 0 ? palette.tintSoft : palette.fill2,
+                      borderColor: dbActiveFilterCount > 0 ? palette.tint : palette.hairline,
                     },
                   ]}
                 >
                   <MaterialCommunityIcons
-                    name={dbUnfollowedOnly ? 'check-circle' : 'circle-outline'}
-                    size={13}
-                    color={dbUnfollowedOnly ? palette.tint : palette.labelSecondary}
+                    name="filter-variant"
+                    size={19}
+                    color={dbActiveFilterCount > 0 ? palette.tint : palette.label}
                   />
-                  <Text
-                    style={[
-                      styles.dbUnfollowedBtnText,
-                      { color: dbUnfollowedOnly ? palette.tint : palette.labelSecondary },
-                    ]}
-                  >
-                    {t('仅未关注')}
-                  </Text>
+                  {dbActiveFilterCount > 0 ? (
+                    <View style={[styles.dbFilterBadge, { backgroundColor: palette.tint }]}>
+                      <Text style={[styles.dbFilterBadgeText, { color: palette.onTint }]}>
+                        {dbActiveFilterCount}
+                      </Text>
+                    </View>
+                  ) : null}
                 </ScalePressable>
-                <View style={styles.dbTopSpacer} />
-                <Text style={[styles.dbCountText, { color: palette.labelSecondary }]}>
-                  {t('{count} 位', { count: dbMembers.length })}
-                </Text>
+              )}
+              {Platform.OS === 'ios' ? (
+                <ScalePressable
+                  pressedScale={0.93}
+                  onPress={handleSyncMemberDb}
+                  disabled={dbSyncing}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('同步成员数据库')}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={21}
+                    style={[styles.dbIconBtn, styles.dbIconBtnIos]}
+                  >
+                    {dbSyncing ? (
+                      <ActivityIndicator size="small" color={palette.tint} />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name="database-sync-outline"
+                        size={19}
+                        color={palette.label}
+                      />
+                    )}
+                  </LiquidGlassView>
+                </ScalePressable>
+              ) : (
                 <ScalePressable
                   onPress={handleSyncMemberDb}
                   disabled={dbSyncing}
                   accessibilityRole="button"
                   accessibilityLabel={t('同步成员数据库')}
                   style={[
-                    styles.dbSyncBtn,
+                    styles.dbIconBtn,
                     { backgroundColor: palette.fill2, borderColor: palette.hairline },
                   ]}
                 >
@@ -12621,59 +13697,82 @@ export default function FollowedRoomsScreen() {
                   ) : (
                     <MaterialCommunityIcons
                       name="database-sync-outline"
-                      size={16}
+                      size={18}
                       color={palette.label}
                     />
                   )}
                 </ScalePressable>
+              )}
+            </View>
+
+            <View style={styles.dbSummaryRow}>
+              <View style={styles.dbSummaryLeft}>
+                <Text style={[styles.memberHitsTitle, { color: palette.label }]}>
+                  {t('成员数据库')}
+                </Text>
+                {Platform.OS === 'ios' ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive={false}
+                    borderRadius={11}
+                    style={styles.memberHitsCountBadgeIos}
+                  >
+                    <Text style={[styles.memberHitsCount, { color: palette.label }]}>
+                      {t('{count} 位', { count: dbMembers.length })}
+                    </Text>
+                  </LiquidGlassView>
+                ) : (
+                  <View
+                    style={[styles.memberHitsCountBadgeAndroid, { backgroundColor: palette.fill2 }]}
+                  >
+                    <Text style={[styles.memberHitsCount, { color: palette.labelSecondary }]}>
+                      {t('{count} 位', { count: dbMembers.length })}
+                    </Text>
+                  </View>
+                )}
               </View>
-
-              <SearchBar
-                value={dbQuery}
-                onChangeText={setDbQuery}
-                placeholder={t('筛选姓名、拼音或期数…')}
-                autoFocus={false}
-                style={styles.dbSearchBar}
-                onClear={() => Keyboard.dismiss()}
-              />
-
-              <View style={styles.dbHierarchyRow}>
-                <GlassSegmentedScroll
-                  key={`db-groups-${dbScope}`}
-                  role="chip"
-                  height={34}
-                  labelFontSize={12}
-                  cellPaddingHorizontal={10}
-                  options={dbGroupOptions}
-                  value={effectiveDbGroup}
-                  onChange={(k) =>
-                    startTransition(() => {
-                      setDbGroup(k);
-                      setDbTeam('ALL');
-                    })
-                  }
-                />
-              </View>
-
-              {dbTeamSummaries.length > 1 ? (
-                <View style={styles.dbHierarchyRow}>
-                  <GlassSegmentedScroll
-                    key={`db-teams-${dbScope}-${effectiveDbGroup}`}
-                    role="chip"
-                    height={30}
-                    labelFontSize={12}
-                    cellPaddingHorizontal={9}
-                    options={dbTeamOptions}
-                    value={effectiveDbTeam}
-                    onChange={(k) =>
-                      startTransition(() => {
-                        setDbTeam(k);
-                      })
-                    }
-                  />
+              {dbActiveFilterCount > 0 ? (
+                <View style={styles.dbSummaryRight}>
+                  <Text
+                    style={[styles.dbSummaryActiveText, { color: palette.labelSecondary }]}
+                    numberOfLines={1}
+                  >
+                    {dbActiveFilterSummary}
+                  </Text>
+                  {Platform.OS === 'ios' ? (
+                    <ScalePressable
+                      pressedScale={0.92}
+                      onPress={resetDbFilters}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('重置')}
+                    >
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={13}
+                        style={styles.dbResetIconIos}
+                      >
+                        <MaterialCommunityIcons name="close" size={14} color={palette.label} />
+                      </LiquidGlassView>
+                    </ScalePressable>
+                  ) : (
+                    <ScalePressable
+                      pressedScale={0.92}
+                      onPress={resetDbFilters}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('重置')}
+                      style={[styles.dbResetIconAndroid, { backgroundColor: palette.fill2 }]}
+                    >
+                      <MaterialCommunityIcons
+                        name="close"
+                        size={14}
+                        color={palette.labelSecondary}
+                      />
+                    </ScalePressable>
+                  )}
                 </View>
               ) : null}
-            </GlassSurface>
+            </View>
           </View>
         ) : searchOpen ? (
           <View style={[styles.quickSearchWrap, { paddingTop: roomsHeaderOffset }]}>
@@ -12712,6 +13811,7 @@ export default function FollowedRoomsScreen() {
                 keyExtractor={dbMemberKeyExtractor}
                 contentContainerStyle={styles.memberHitsListContent}
                 ListFooterComponent={ROOMS_LIST_FOOTER}
+                showsVerticalScrollIndicator={false}
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
                 initialNumToRender={14}
@@ -12737,6 +13837,7 @@ export default function FollowedRoomsScreen() {
                 keyExtractor={quickSearchKeyExtractor}
                 contentContainerStyle={styles.listContent}
                 ListFooterComponent={ROOMS_LIST_FOOTER}
+                showsVerticalScrollIndicator={false}
                 keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
                 initialNumToRender={12}
@@ -12753,6 +13854,7 @@ export default function FollowedRoomsScreen() {
               keyExtractor={roomsKeyExtractor}
               contentContainerStyle={roomsListContentStyle}
               ListFooterComponent={ROOMS_LIST_FOOTER}
+              showsVerticalScrollIndicator={false}
               keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
               renderItem={renderRoomsListItem}
@@ -12812,12 +13914,67 @@ export default function FollowedRoomsScreen() {
         enabled={isSplitPane}
         master={roomsMasterPane}
         detail={roomOverlayNode}
+        dividerColor={
+          sidebarHasRoomBg
+            ? resolvedTheme === 'dark'
+              ? 'rgba(255,255,255,0.14)'
+              : 'rgba(255,255,255,0.52)'
+            : undefined
+        }
         emptyDetail={
           <SplitEmptyPane
             icon="account-group-outline"
             title={t('选择左侧房间开始浏览')}
           />
         }
+      />
+      <MemberDbFilterSheet
+        visible={memberBrowseOpen && dbFilterSheetOpen}
+        onClose={() => setDbFilterSheetOpen(false)}
+        scope={dbScope}
+        onChangeScope={(nextScope) =>
+          startTransition(() => {
+            setDbScope(nextScope);
+          })
+        }
+        unfollowedOnly={dbUnfollowedOnly}
+        onToggleUnfollowed={() => startTransition(() => setDbUnfollowedOnly((v) => !v))}
+        groupOptions={dbGroupOptions}
+        selectedGroup={effectiveDbGroup}
+        onSelectGroup={(k) =>
+          startTransition(() => {
+            setDbGroup(k);
+            setDbTeam('ALL');
+          })
+        }
+        teamOptions={dbTeamOptions}
+        selectedTeam={effectiveDbTeam}
+        onSelectTeam={(k) =>
+          startTransition(() => {
+            setDbTeam(k);
+          })
+        }
+        resultCount={dbMembers.length}
+        hasActiveFilters={dbActiveFilterCount > 0}
+        onReset={resetDbFilters}
+      />
+      <RoomFilterSheet
+        visible={Platform.OS === 'ios' && roomFilterOpen && Boolean(selectedRoom) && !roomPlayer}
+        onClose={() => setRoomFilterOpen(false)}
+        typeOptions={roomTypeFilterOptions}
+        selectedTypes={roomMsgTypeFilters}
+        typeCounts={roomTypeCounts}
+        onToggleType={toggleRoomMsgTypeFilter}
+        dateOptions={roomDateFilterOptions}
+        selectedDate={roomDateFilter}
+        onSelectDate={selectRoomDateFilter}
+        availableDates={roomAvailableDates}
+        isSpecificDateActive={isSpecificDateActive}
+        customDateLabel={customDateChipLabel}
+        onOpenCalendar={handleOpenCalendarFromFilterSheet}
+        hasActiveFilters={hasActiveRoomFilters}
+        filteredCount={filteredRoomMessages.length}
+        onReset={resetRoomFilters}
       />
       <RoomDateJumpModal
         visible={dateJumpOpen}
@@ -12843,6 +14000,8 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
   activeMember,
   isPinned,
   isSelected,
+  glassSidebar,
+  glassVariant = 'regular',
   name,
   teamLogo,
   teamLabel,
@@ -12868,6 +14027,8 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
   activeMember: Member | undefined;
   isPinned: boolean;
   isSelected?: boolean;
+  glassSidebar?: boolean;
+  glassVariant?: 'regular' | 'clear';
   name: string;
   teamLogo: string;
   teamLabel: string;
@@ -12889,27 +14050,23 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
   onOpenMenu: (item: FollowedRoom) => void;
   onFollowPress: (member: Member, memberId: string, isFollowing: boolean) => void;
 }) {
-  return (
-    <View style={styles.roomRow}>
-      <View
-        style={[
-          styles.roomRowCard,
-          {
-            backgroundColor: isSelected ? palette.tintSoft : palette.surfaceGlassStrong,
-            borderColor: isSelected
-              ? palette.tint
-              : isPinned
-                ? palette.tintSoft
-                : palette.innerStroke,
-          },
-        ]}
-      >
+  const isDark = palette.name === 'dark';
+  const bigTagBg = isDark ? 'rgba(255,111,145,0.26)' : 'rgba(255,77,125,0.16)';
+  const bigTagText = isDark ? '#FF8FAB' : '#D82E63';
+  const smallTagBg = isDark ? 'rgba(99,164,255,0.24)' : 'rgba(37,99,235,0.14)';
+  const smallTagText = isDark ? '#8EC0FF' : '#2563EB';
+  const bigMsgColor = isDark ? 'rgba(246,247,252,0.92)' : 'rgba(18,22,32,0.88)';
+  const smallMsgColor = isDark ? 'rgba(230,235,246,0.82)' : 'rgba(28,34,48,0.78)';
+  const timeColor = isDark ? 'rgba(220,224,238,0.74)' : 'rgba(38,44,60,0.68)';
+  const followIdleBg = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.06)';
+
+  const cardInner = (
         <TouchableOpacity
           style={styles.roomRowMain}
           onPress={() => activeMember && onOpenRoom(activeMember)}
           onLongPress={() => onOpenMenu(item)}
           delayLongPress={400}
-          activeOpacity={0.88}
+          activeOpacity={0.86}
         >
           <View style={styles.roomCoverWrap}>
             <View
@@ -12948,12 +14105,12 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                 </Text>
                 <TeamLogoImage
                   uri={teamLogo}
-                  size={14}
-                  widthRatio={2.2}
+                  size={11.5}
+                  widthRatio={1.95}
                   fallback={
                     teamLabel ? (
                       <Text
-                        style={[styles.roomTeamFallback, { color: palette.labelTertiary }]}
+                        style={[styles.roomTeamFallback, { color: timeColor }]}
                         numberOfLines={1}
                       >
                         {teamLabel}
@@ -12963,17 +14120,12 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                 />
               </View>
               <View style={styles.roomRightStatus}>
-                {isLiveNow ? (
-                  <View style={[styles.liveBadgeChip, { backgroundColor: palette.tint }]}>
-                    <MaterialCommunityIcons name="broadcast" size={10} color={palette.onTint} />
-                    <Text style={styles.liveBadgeChipText}>{t('直播中')}</Text>
-                  </View>
-                ) : isOnMic ? (
+                {!isLiveNow && isOnMic ? (
                   <View style={[styles.liveBadgeChip, { backgroundColor: palette.tint }]}>
                     <MaterialCommunityIcons name="microphone" size={10} color={palette.onTint} />
                     <Text style={styles.liveBadgeChipText}>{t('上麦中')}</Text>
                   </View>
-                ) : isVoiceRoom ? (
+                ) : !isLiveNow && isVoiceRoom ? (
                   <View style={[styles.liveBadgeChip, { backgroundColor: palette.tint }]}>
                     <MaterialCommunityIcons
                       name="microphone-outline"
@@ -12984,15 +14136,15 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                   </View>
                 ) : null}
                 {isPinned ? (
-                  <View style={[styles.roomPinBadge, { backgroundColor: palette.tintSoft }]}>
-                    <MaterialCommunityIcons name="pin" size={11} color={palette.tint} />
+                  <View style={[styles.roomPinBadge, { backgroundColor: bigTagBg }]}>
+                    <MaterialCommunityIcons name="pin" size={11} color={bigTagText} />
                   </View>
                 ) : null}
                 <TouchableOpacity
                   style={[
                     styles.roomFollowBtn,
                     {
-                      backgroundColor: isFollowing ? palette.tintSoft : palette.fill2,
+                      backgroundColor: isFollowing ? bigTagBg : followIdleBg,
                     },
                   ]}
                   disabled={followIsBusy}
@@ -13011,7 +14163,7 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                     <MaterialCommunityIcons
                       name={isFollowing ? 'heart' : 'heart-outline'}
                       size={13}
-                      color={isFollowing ? palette.tint : palette.labelTertiary}
+                      color={isFollowing ? palette.tint : timeColor}
                     />
                   )}
                 </TouchableOpacity>
@@ -13021,21 +14173,15 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
             {lastText ? (
               <View style={styles.lastRow}>
                 <View style={styles.lastRowLeft}>
-                  <View style={[styles.lastTag, { backgroundColor: palette.tintSoft }]}>
-                    <Text style={[styles.lastTagText, { color: palette.tint }]}>{t('大')}</Text>
+                  <View style={[styles.lastTag, { backgroundColor: bigTagBg }]}>
+                    <Text style={[styles.lastTagText, { color: bigTagText }]}>{t('大')}</Text>
                   </View>
-                  <Text
-                    style={[styles.roomLast, { color: palette.labelSecondary }]}
-                    numberOfLines={1}
-                  >
+                  <Text style={[styles.roomLast, { color: bigMsgColor }]} numberOfLines={1}>
                     {lastText}
                   </Text>
                 </View>
                 {bigTime ? (
-                  <Text
-                    style={[styles.lastMsgTime, { color: palette.labelTertiary }]}
-                    allowFontScaling={false}
-                  >
+                  <Text style={[styles.lastMsgTime, { color: timeColor }]} allowFontScaling={false}>
                     {bigTime}
                   </Text>
                 ) : null}
@@ -13052,13 +14198,11 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                     delayLongPress={400}
                     activeOpacity={0.75}
                   >
-                    <View style={[styles.lastTag, { backgroundColor: palette.fill2 }]}>
-                      <Text style={[styles.lastTagText, { color: palette.labelSecondary }]}>
-                        {t('小')}
-                      </Text>
+                    <View style={[styles.lastTag, { backgroundColor: smallTagBg }]}>
+                      <Text style={[styles.lastTagText, { color: smallTagText }]}>{t('小')}</Text>
                     </View>
                     <Text
-                      style={[styles.roomLastInline, { color: palette.labelTertiary }]}
+                      style={[styles.roomLastInline, { color: smallMsgColor }]}
                       numberOfLines={1}
                     >
                       {sText || t('小房间 {id}', { id: ykid })}
@@ -13066,10 +14210,7 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                   </TouchableOpacity>
                 </View>
                 {smallTime ? (
-                  <Text
-                    style={[styles.lastMsgTime, { color: palette.labelTertiary }]}
-                    allowFontScaling={false}
-                  >
+                  <Text style={[styles.lastMsgTime, { color: timeColor }]} allowFontScaling={false}>
                     {smallTime}
                   </Text>
                 ) : null}
@@ -13077,7 +14218,72 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
             ) : null}
           </View>
         </TouchableOpacity>
-      </View>
+  );
+
+  return (
+    <View style={styles.roomRow}>
+      {Platform.OS === 'ios' ? (
+        <View style={styles.roomRowCardShadow}>
+          <LiquidGlassView
+            variant={glassVariant}
+            interactive={false}
+            borderRadius={20}
+            tintColor={
+              isSelected
+                ? isDark
+                  ? 'rgba(255,111,145,0.22)'
+                  : 'rgba(255,93,143,0.14)'
+                : undefined
+            }
+            style={[
+              styles.roomRowCardGlass,
+              isSelected
+                ? { borderWidth: 1.25, borderColor: palette.tint }
+                : {
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.55)',
+                  },
+            ]}
+          >
+            {cardInner}
+          </LiquidGlassView>
+          {isLiveNow ? (
+            <View pointerEvents="none" style={styles.roomCardLiveBadgeCorner}>
+              <LiquidGlassBadge label={t('直播中')} live size="xs" tone="clear" />
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.roomRowCard,
+            {
+              backgroundColor: glassSidebar
+                ? isSelected
+                  ? isDark
+                    ? 'rgba(255,111,145,0.24)'
+                    : 'rgba(255,255,255,0.78)'
+                  : isDark
+                    ? 'rgba(22,24,34,0.44)'
+                    : 'rgba(255,255,255,0.52)'
+                : isSelected
+                  ? palette.tintSoft
+                  : palette.surfaceGlassStrong,
+              borderColor: isSelected
+                ? palette.tint
+                : glassSidebar
+                  ? isDark
+                    ? 'rgba(255,255,255,0.18)'
+                    : 'rgba(255,255,255,0.72)'
+                  : isPinned
+                    ? palette.tintSoft
+                    : palette.innerStroke,
+            },
+          ]}
+        >
+          {cardInner}
+        </View>
+      )}
     </View>
   );
 });

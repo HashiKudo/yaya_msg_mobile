@@ -18,10 +18,12 @@ import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigat
 import { createStackNavigator, type StackCardInterpolationProps } from '@react-navigation/stack';
 import {
   Animated,
+  Appearance,
   BackHandler,
   DeviceEventEmitter,
   Easing,
   ImageBackground,
+  InteractionManager,
   Keyboard,
   Platform,
   StyleSheet,
@@ -148,27 +150,18 @@ function stackCardInterpolator({ current, next, layouts }: StackCardInterpolatio
           extrapolate: 'clamp',
         })
       : 0;
-    const scaleUnfocused = next
-      ? next.progress.interpolate({
-          inputRange: [0, 1],
-          outputRange: [1, 0.968],
-          extrapolate: 'clamp',
-        })
-      : 1;
     const overlayOpacity = current.progress.interpolate({
       inputRange: [0, 1],
-      outputRange: [0, 0.14],
+      outputRange: [0, 0.1],
       extrapolate: 'clamp',
     });
+    // Pure horizontal parallax (matching UIKit UINavigationController): never scale the
+    // outgoing screen on iOS 26/27, as ancestor scale transforms invalidate live UIGlassEffect
+    // backdrop refraction and cause dark-gray flicker during stack pushes.
     return {
       cardStyle: {
         backgroundColor: 'transparent',
-        borderLeftWidth: StyleSheet.hairlineWidth,
-        borderLeftColor: 'rgba(0,0,0,0.08)',
-        transform: [
-          { translateX: Animated.add(translateXFocused, translateXUnfocused) },
-          { scale: scaleUnfocused },
-        ],
+        transform: [{ translateX: Animated.add(translateXFocused, translateXUnfocused) }],
       },
       overlayStyle: {
         backgroundColor: '#000',
@@ -216,7 +209,7 @@ const STACK_SCREEN_OPTIONS = {
 
 const MAIN_TAB_SCREEN_OPTIONS = {
   headerShown: false,
-  lazy: false,
+  lazy: true,
   animation: 'none' as const,
   sceneStyle: { backgroundColor: 'transparent' },
 } as const;
@@ -399,16 +392,17 @@ function withPageMotion<T extends object>(
 const HomeTabScreen = withPageMotion(HomeScreen, ui.motion.tabDuration, 8, false, true);
 const MediaTabScreen = withPageMotion(MediaScreen, ui.motion.tabDuration, 8, false, true);
 const RoomsTabScreen = withPageMotion(FollowedRoomsScreen, ui.motion.tabDuration, 8, false, true);
-const SettingsTabScreen = withPageMotion(SettingsScreen);
+const SettingsTabScreen = withPageMotion(SettingsScreen, ui.motion.tabDuration, 8, false, true);
 const PrivateMessagesStackScreen = withPageMotion(
   PrivateMessagesScreen,
   ui.motion.stackDuration,
   10,
   true,
+  true,
 );
 const LoginStackScreen = withPageMotion(LoginScreen, ui.motion.stackDuration, 10, true);
 const RechargeStackScreen = withPageMotion(RechargeScreen, ui.motion.stackDuration, 10, true);
-const FlipStackScreen = withPageMotion(FlipScreen, ui.motion.stackDuration, 10, true);
+const FlipStackScreen = withPageMotion(FlipScreen, ui.motion.stackDuration, 10, true, true);
 const ProfileStackScreen = withPageMotion(ProfileScreen, ui.motion.stackDuration, 10, true);
 const PhotosStackScreen = withPageMotion(PhotosScreen, ui.motion.stackDuration, 10, true);
 const RoomRadioStackScreen = withPageMotion(RoomRadioScreen, ui.motion.stackDuration, 10, true);
@@ -428,7 +422,7 @@ const MusicLibraryStackScreen = withPageMotion(
   10,
   true,
 );
-const DownloadStackScreen = withPageMotion(DownloadScreen, ui.motion.stackDuration, 10, true);
+const DownloadStackScreen = withPageMotion(DownloadScreen, ui.motion.stackDuration, 10, true, true);
 const UsagePreferencesStackScreen = withPageMotion(
   UsagePreferencesScreen,
   ui.motion.stackDuration,
@@ -438,7 +432,7 @@ const UsagePreferencesStackScreen = withPageMotion(
 const AboutStackScreen = withPageMotion(AboutScreen, ui.motion.stackDuration, 10, true);
 const DisclaimerStackScreen = withPageMotion(DisclaimerScreen, ui.motion.stackDuration, 10, true);
 const DatabaseStackScreen = withPageMotion(DatabaseScreen, ui.motion.stackDuration, 10, true);
-const MeleeRankStackScreen = withPageMotion(MeleeRankScreen, ui.motion.stackDuration, 10, true);
+const MeleeRankStackScreen = withPageMotion(MeleeRankScreen, ui.motion.stackDuration, 10, true, true);
 const RoomAlbumStackScreen = withPageMotion(RoomAlbumScreen, ui.motion.stackDuration, 10, true);
 const InvoiceStackScreen = withPageMotion(InvoiceScreen, ui.motion.stackDuration, 10, true);
 const TripScheduleStackScreen = withPageMotion(
@@ -701,6 +695,7 @@ export default function AppNavigator() {
   }, [navRef]);
 
   const theme = useResolvedTheme();
+  const themeSetting = useSettingsStore((state) => state.settings.theme);
   const screenBackdrop = useUiStore((state) => state.screenBackdrop);
   const customBgRaw = useSettingsStore(
     (state) => state.settings.customBackgroundFile?.trim() || '',
@@ -739,10 +734,40 @@ export default function AppNavigator() {
 
   useEffect(() => {
     setNativeWindowTheme(theme === 'dark');
-  }, [theme]);
+    if (Platform.OS === 'ios' && typeof Appearance.setColorScheme === 'function') {
+      try {
+        Appearance.setColorScheme(themeSetting === 'system' ? 'unspecified' : themeSetting);
+      } catch {}
+    }
+  }, [theme, themeSetting]);
 
   useEffect(() => {
-    memberBootRef.current = ensureMemberData().catch(() => {});
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let interactionTask: { cancel?: () => void } | null = null;
+    memberBootRef.current = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        timer = null;
+        if (cancelled) {
+          resolve();
+          return;
+        }
+        interactionTask = InteractionManager.runAfterInteractions(() => {
+          if (cancelled) {
+            resolve();
+            return;
+          }
+          ensureMemberData()
+            .catch(() => {})
+            .finally(resolve);
+        });
+      }, 2500);
+    });
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      interactionTask?.cancel?.();
+    };
   }, []);
 
   useEffect(() => {

@@ -9,7 +9,7 @@ import React
 final class MediaProbeModule: NSObject {
   private let queue = DispatchQueue(
     label: "com.yk1z.yayamsg.mediaprobe",
-    qos: .default,
+    qos: .userInitiated,
     attributes: .concurrent
   )
 
@@ -205,12 +205,20 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
     }
   }
 
-  private func activateAudioSession() {
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, mode: .default, options: [])
-      try session.setActive(true)
-    } catch {}
+  private static let audioSessionQueue = DispatchQueue(
+    label: "com.yk1z.yayamsg.voice.audiosession",
+    qos: .userInitiated
+  )
+
+  private func activateAudioSession(_ onReady: @escaping () -> Void) {
+    Self.audioSessionQueue.async {
+      do {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [])
+        try session.setActive(true)
+      } catch {}
+      DispatchQueue.main.async(execute: onReady)
+    }
   }
 
   private func tearDownPlayers() {
@@ -245,10 +253,9 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
   }
 
   private func startPlayback(localUrl: URL, ext: String, originalUrl: String, seekSeconds: Double, rate: Float, seq: Int) {
-    DispatchQueue.main.async { [weak self] in
+    activateAudioSession { [weak self] in
       guard let self, self.playSeq == seq else { return }
       self.tearDownPlayers()
-      self.activateAudioSession()
 
       // Try AVAudioPlayer first (fast, low-latency, supports .aac/.m4a/.mp3/.wav/.amr + enableRate).
       var player: AVAudioPlayer?
@@ -460,9 +467,8 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
   @objc(resume)
   func resume() {
-    DispatchQueue.main.async { [weak self] in
+    activateAudioSession { [weak self] in
       guard let self else { return }
-      self.activateAudioSession()
       if let ap = self.audioPlayer {
         ap.rate = self.currentRate
         ap.play()

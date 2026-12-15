@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -430,7 +431,11 @@ export function VoiceAsrSettingsSection({
     <View>
       <View style={styles.sectionTitleRow}>
         <View style={[styles.sectionIcon, { backgroundColor: palette.tintSoft }]}>
-          <MaterialCommunityIcons name="text-to-speech" size={11} color={palette.tint} />
+          <MaterialCommunityIcons
+            name="text-to-speech"
+            size={Platform.OS === 'ios' ? 16 : 11}
+            color={palette.tint}
+          />
         </View>
         <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('语音转文字')}</Text>
       </View>
@@ -1066,34 +1071,34 @@ const styles = StyleSheet.create({
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 20,
-    marginBottom: 8,
+    gap: Platform.OS === 'ios' ? 9 : 7,
+    marginTop: 22,
+    marginBottom: Platform.OS === 'ios' ? 10 : 8,
     paddingHorizontal: 4,
   },
   sectionIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: 7,
+    width: Platform.OS === 'ios' ? 28 : 20,
+    height: Platform.OS === 'ios' ? 28 : 20,
+    borderRadius: Platform.OS === 'ios' ? 9 : 7,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sectionTitle: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 18 : 13,
     fontFamily: fontFamily.system,
-    fontWeight: '600',
-    letterSpacing: 0.3,
+    fontWeight: Platform.OS === 'ios' ? '800' : '600',
+    letterSpacing: Platform.OS === 'ios' ? -0.2 : 0.3,
   },
   section: { overflow: 'hidden' },
   innerPad: { padding: 16 },
   divider: { height: StyleSheet.hairlineWidth, marginHorizontal: 14 },
   rowLabel: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 15.5 : 13,
     fontFamily: fontFamily.system,
-    lineHeight: 19,
-    marginBottom: 6,
-    fontWeight: '600',
+    lineHeight: Platform.OS === 'ios' ? 21 : 19,
+    marginBottom: Platform.OS === 'ios' ? 8 : 6,
+    fontWeight: Platform.OS === 'ios' ? '700' : '600',
   },
   inlineNote: {
     marginTop: 8,

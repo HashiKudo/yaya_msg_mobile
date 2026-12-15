@@ -1,4 +1,4 @@
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { fontFamily, radii, radiiAlias } from '../../theme';
 
 export const styles = StyleSheet.create({
@@ -28,53 +28,6 @@ export const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     marginTop: 2,
   },
-  liveEndedOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.72)',
-  },
-  liveEndedCard: {
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 28,
-    paddingVertical: 24,
-    borderRadius: radii.lg,
-    borderCurve: 'continuous',
-    backgroundColor: 'rgba(28,28,34,0.92)',
-  },
-  liveEndedTitle: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontFamily: fontFamily.system,
-    fontWeight: '800',
-  },
-  liveEndedSub: { color: 'rgba(255,255,255,0.75)', fontSize: 12, textAlign: 'center' },
-  liveEndedSummary: { width: '100%', marginTop: 2, gap: 6 },
-  liveEndedMeta: { color: 'rgba(255,255,255,0.8)', fontSize: 11, textAlign: 'center' },
-  liveEndedTop: {
-    marginTop: 4,
-    paddingTop: 8,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.16)',
-    gap: 2,
-  },
-  liveEndedTopTitle: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  liveEndedTopRow: { color: 'rgba(255,255,255,0.86)', fontSize: 11 },
-  liveEndedBtn: {
-    marginTop: 6,
-    paddingHorizontal: 28,
-    paddingVertical: 10,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-  },
-  liveEndedBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 
   container: { flex: 1, backgroundColor: 'transparent' },
   headerSeg: { width: 132, alignSelf: 'auto' },
@@ -246,16 +199,6 @@ export const styles = StyleSheet.create({
     textShadowRadius: 2,
   },
 
-  v2Badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  v2BadgeText: { color: '#FFFFFF', fontSize: 12, fontFamily: fontFamily.system, fontWeight: '700' },
-
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -318,11 +261,31 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  giftTitle: { fontSize: 18, fontFamily: fontFamily.system, fontWeight: '800' },
+  giftHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 8,
+  },
+  giftTitle: {
+    fontSize: Platform.OS === 'ios' ? 21 : 18,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+  },
+  giftBalanceText: {
+    fontSize: 16,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
   giftStatus: { fontSize: 12, marginBottom: 10 },
   giftGrid: { maxHeight: 360 },
+  iosSheetScrollBleed: { marginHorizontal: -10 },
+  iosSheetScrollContent: { paddingHorizontal: 10, paddingVertical: 6 },
   giftGridInner: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   giftItem: {
     width: '31%',
@@ -350,6 +313,7 @@ export const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: 1,
     paddingHorizontal: 12,
+    textAlign: 'center',
   },
   sendGiftBtn: {
     flex: 1,
@@ -400,7 +364,42 @@ export const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   dateChipText: { fontSize: 12, fontFamily: fontFamily.system, fontWeight: '700' },
+  dateChipTextIos: {
+    fontSize: 13.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
   dateChipClear: { padding: 2 },
+  dateFilterGroupIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    overflow: 'visible',
+  },
+  filterGlassPill: {
+    height: 36,
+    overflow: 'visible',
+  },
+  filterGlassPillTap: {
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+  },
+  dateChipClearGlass: {
+    width: 36,
+    height: 36,
+    overflow: 'visible',
+  },
+  dateChipClearGlassTap: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   filterResetChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,

@@ -6,12 +6,12 @@ import UIKit
 
 @objc(CalendarExport)
 final class CalendarExportModule: NSObject, EKEventEditViewDelegate {
-  private let eventStore = EKEventStore()
+  private lazy var eventStore = EKEventStore()
   private var pendingResolve: RCTPromiseResolveBlock?
   private var pendingReject: RCTPromiseRejectBlock?
 
   @objc static func requiresMainQueueSetup() -> Bool {
-    return true
+    return false
   }
 
   @objc(insertEvent:startMs:endMs:location:description:allDay:resolver:rejecter:)

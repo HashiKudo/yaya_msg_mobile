@@ -42,8 +42,9 @@ export function getPlayerHtml(
 <script>
 (function() {
   var video = document.getElementById('video');
+  var fillMode = ${JSON.stringify(coverPortrait ? 'cover' : 'contain')};
   function updateVideoFit() {
-    var cover = ${JSON.stringify(coverPortrait)} && video.videoWidth > 0 && video.videoWidth < video.videoHeight && window.innerWidth < window.innerHeight;
+    var cover = fillMode === 'cover';
     video.style.height = cover ? '100%' : 'auto';
     video.style.objectFit = cover ? 'cover' : 'contain';
   }
@@ -159,7 +160,16 @@ export function getPlayerHtml(
       try {
         if (msg.type === 'seek' && typeof msg.time === 'number') video.currentTime = msg.time;
         else if (msg.type === 'rate' && msg.rate > 0) video.playbackRate = msg.rate;
-        else if (msg.type === 'play') video.play();
+        else if (msg.type === 'fit') {
+          fillMode = msg.mode === 'cover' ? 'cover' : 'contain';
+          updateVideoFit();
+        }
+        else if (msg.type === 'play') {
+          if (video.ended || (isFinite(video.duration) && video.duration > 0 && video.currentTime >= video.duration - 0.35)) {
+            video.currentTime = 0;
+          }
+          video.play();
+        }
         else if (msg.type === 'pause') video.pause();
       } catch (e) {}
     }, true);

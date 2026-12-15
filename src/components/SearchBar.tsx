@@ -1,6 +1,7 @@
 import React, { useRef, type ReactNode } from 'react';
 import {
   Keyboard,
+  Platform,
   StyleSheet,
   TextInput,
   type ReturnKeyTypeOptions,
@@ -39,15 +40,27 @@ export function SearchBar({
   const palette = usePalette();
   const { t } = useI18n();
   const inputRef = useRef<TextInput>(null);
+  const placeholderCol =
+    Platform.OS === 'ios'
+      ? palette.name === 'dark'
+        ? 'rgba(255,255,255,0.62)'
+        : 'rgba(15,23,42,0.54)'
+      : palette.labelTertiary;
   return (
-    <GlassSurface radius={20} role="chip" frostedOnly style={[styles.bar, style]}>
-      <MaterialCommunityIcons name="magnify" size={18} color={palette.labelTertiary} />
+    <GlassSurface
+      radius={20}
+      role={Platform.OS === 'ios' ? 'bar' : 'chip'}
+      interactive={false}
+      frostedOnly={Platform.OS !== 'ios'}
+      style={[styles.bar, style]}
+    >
+      <MaterialCommunityIcons name="magnify" size={18} color={placeholderCol} />
       <TextInput
         ref={inputRef}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={palette.labelTertiary}
+        placeholderTextColor={placeholderCol}
         style={[styles.input, { color: palette.label }]}
         autoFocus={autoFocus}
         autoCorrect={autoCorrect}

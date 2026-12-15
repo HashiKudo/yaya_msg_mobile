@@ -6,7 +6,6 @@ import {
   GestureResponderEvent,
   Image,
   Keyboard,
-  type LayoutChangeEvent,
   Linking,
   Modal,
   NativeModules,
@@ -44,7 +43,7 @@ import {
   useBottomDockVisible,
 } from '../../components/DockPortal';
 import { FloatingHeaderAction } from '../../components/FloatingTabHeader';
-import { NativeSheetDetent } from '../../native/NativeSheetDetent';
+import { IosLiquidSheet } from '../../components/IosLiquidSheet';
 import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import {
   DownloadItem,
@@ -90,6 +89,12 @@ interface Props {
 
   inline?: boolean;
 
+  dualPane?: boolean;
+
+  paneExpanded?: boolean;
+
+  onTogglePaneFullscreen?: () => void;
+
   onRetry?: () => void;
 
   barrageInput?: React.ReactNode;
@@ -104,19 +109,33 @@ interface Props {
   getCaptureViewTag?: () => number;
 }
 
-const CONTROLS_HIDE_MS = 3500;
-
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 const TINT = '#ff6f91';
 
-function RankAvatar({ uri, overlap }: { uri: string; overlap: boolean }) {
+function RankAvatar({
+  uri,
+  overlap,
+  compact = false,
+}: {
+  uri: string;
+  overlap: boolean;
+  compact?: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [uri]);
-  const style = [styles.pocketRankAvatar, overlap && { marginLeft: -9 }];
+  const style = [
+    styles.pocketRankAvatar,
+    compact && styles.pocketRankAvatarCompact,
+    overlap && { marginLeft: compact ? -10 : -9 },
+  ];
   return failed || !uri ? (
     <View style={[style, styles.pocketRankAvatarFallback]}>
-      <MaterialCommunityIcons name="account" size={18} color="rgba(255,255,255,0.85)" />
+      <MaterialCommunityIcons
+        name="account"
+        size={compact ? 15 : 18}
+        color="rgba(255,255,255,0.85)"
+      />
     </View>
   ) : (
     <NetworkImage
@@ -202,26 +221,24 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
   fontSize,
   canPress,
   onPress,
+  glassVariant = 'regular',
 }: {
   item: PocketComment;
   fontSize: number;
   canPress: boolean;
   onPress?: (comment: PocketComment) => void;
+  glassVariant?: 'regular' | 'clear';
 }) {
   const commentFontSize = Math.max(10, Math.min(15, fontSize - 3));
   const handlePress = useCallback(() => {
     onPress?.(item);
   }, [onPress, item]);
-  return (
-    <TouchableOpacity
-      disabled={!canPress || (!item.userId && !item.nick)}
-      onPress={handlePress}
-      activeOpacity={0.8}
-      style={[
-        styles.pocketComment,
-        (item.kind === 'member' || item.kind === 'superman') && styles.pocketCommentHighlight,
-      ]}
-    >
+  const isHighlight = item.kind === 'member' || item.kind === 'superman';
+  const iosInk = (
+    Platform.OS === 'ios' ? PlatformColor('label') : '#FFFFFF'
+  ) as unknown as string;
+  const rowInner = (
+    <>
       <CommentAvatar uri={item.avatar} userId={item.userId} />
       {Number(item.level) > 0 && item.kind !== 'gift' && item.kind !== 'enter' ? (
         <View style={styles.pocketCommentLevel}>
@@ -236,6 +253,7 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
         ellipsizeMode="tail"
         style={[
           styles.pocketCommentText,
+          Platform.OS === 'ios' ? [styles.pocketCommentTextIos, { color: iosInk }] : null,
           {
             fontSize: commentFontSize,
             lineHeight: Math.round(commentFontSize * 1.35),
@@ -245,6 +263,39 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
         {item.nick && item.kind !== 'gift' && item.kind !== 'enter' ? `${item.nick}：` : ''}
         {item.text}
       </Text>
+    </>
+  );
+  if (Platform.OS === 'ios') {
+    return (
+      <TouchableOpacity
+        disabled={!canPress || (!item.userId && !item.nick)}
+        onPress={handlePress}
+        activeOpacity={0.85}
+        style={styles.pocketCommentGlassWrap}
+      >
+        <LiquidGlassView
+          variant={glassVariant}
+          interactive={false}
+          borderRadius={18}
+          tintColor={isHighlight ? 'rgba(255,111,145,0.28)' : undefined}
+          style={[styles.pocketComment, styles.pocketCommentGlass]}
+        >
+          {rowInner}
+        </LiquidGlassView>
+      </TouchableOpacity>
+    );
+  }
+  return (
+    <TouchableOpacity
+      disabled={!canPress || (!item.userId && !item.nick)}
+      onPress={handlePress}
+      activeOpacity={0.8}
+      style={[
+        styles.pocketComment,
+        isHighlight && styles.pocketCommentHighlight,
+      ]}
+    >
+      {rowInner}
     </TouchableOpacity>
   );
 });
@@ -286,6 +337,40 @@ export const PocketCommentFeed = React.memo(
       }
       return out;
     }, [comments, hideEnter]);
+
+    const duo = useDuoLayout();
+    const layoutSig = `${duo.isUnfolded ? 'u' : 'c'}|${duo.isLandscape ? 'l' : 'p'}|${Math.round(duo.width)}`;
+    const prevLayoutSigRef = useRef(layoutSig);
+    const [glassPulse, setGlassPulse] = useState(false);
+
+    useEffect(() => {
+      if (Platform.OS !== 'ios') return;
+      if (prevLayoutSigRef.current === layoutSig) return;
+      prevLayoutSigRef.current = layoutSig;
+      // Pulse LiquidGlassView variant ('clear' -> 'regular') after the fold/unfold display
+      // transition settles so UIKit's UIVisualEffectView rebuilds UIGlassEffect on every
+      // existing danmaku row without losing scroll position.
+      let raf1 = 0;
+      let raf2 = 0;
+      const firePulse = (setRaf: (id: number) => void) => {
+        setGlassPulse(true);
+        setRaf(
+          requestAnimationFrame(() => {
+            setGlassPulse(false);
+          }),
+        );
+      };
+      const timer1 = setTimeout(() => firePulse((id) => { raf1 = id; }), 340);
+      const timer2 = setTimeout(() => firePulse((id) => { raf2 = id; }), 680);
+      return () => {
+        clearTimeout(timer1);
+        clearTimeout(timer2);
+        if (raf1) cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+      };
+    }, [layoutSig]);
+
+    const glassVariant: 'regular' | 'clear' = glassPulse ? 'clear' : 'regular';
 
     const listRef = useRef<FlatList<PocketComment>>(null);
     const atBottomRef = useRef(true);
@@ -343,9 +428,10 @@ export const PocketCommentFeed = React.memo(
           fontSize={fontSize}
           canPress={canPress}
           onPress={onCommentPress}
+          glassVariant={glassVariant}
         />
       ),
-      [fontSize, canPress, onCommentPress],
+      [fontSize, canPress, onCommentPress, glassVariant],
     );
 
     const handleScrollToBottom = useCallback(() => {
@@ -360,14 +446,19 @@ export const PocketCommentFeed = React.memo(
       <View
         style={
           inlineDeck
-            ? [styles.pocketCommentsDeck, { opacity }]
-            : [styles.pocketComments, { opacity, bottom, left: leftInset, right: rightInset }]
+            ? Platform.OS === 'ios'
+              ? styles.pocketCommentsDeck
+              : [styles.pocketCommentsDeck, { opacity }]
+            : Platform.OS === 'ios'
+              ? [styles.pocketComments, { bottom, left: leftInset, right: rightInset }]
+              : [styles.pocketComments, { opacity, bottom, left: leftInset, right: rightInset }]
         }
         pointerEvents="box-none"
       >
         <FlatList
           ref={listRef}
           data={visibleNewestFirst}
+          extraData={glassVariant}
           inverted
           keyExtractor={pocketCommentKeyExtractor}
           renderItem={renderItem}
@@ -395,10 +486,13 @@ export const PocketCommentFeed = React.memo(
                 variant="regular"
                 interactive
                 borderRadius={17}
-                tintColor="rgba(16,17,22,0.42)"
                 style={[styles.pocketScrollBottomInner, styles.pocketGlassHost]}
               >
-                <MaterialCommunityIcons name="chevron-down" size={20} color="#FFFFFF" />
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={20}
+                  color={PlatformColor('label') as unknown as string}
+                />
               </LiquidGlassView>
             ) : (
               <MaterialCommunityIcons name="chevron-down" size={20} color="#FFFFFF" />
@@ -427,6 +521,9 @@ export function PlayerChrome({
   extraActions = [],
   onClose,
   inline = false,
+  dualPane = false,
+  paneExpanded = false,
+  onTogglePaneFullscreen,
   onRetry,
   barrageInput,
   tabletopMode = false,
@@ -442,6 +539,7 @@ export function PlayerChrome({
   const controlsVisible = usePlayerStore((s) => s.controlsVisible);
   const cleanScreen = usePlayerStore((s) => s.cleanScreen);
   const fullscreen = usePlayerStore((s) => s.fullscreen);
+  const videoFillMode = usePlayerStore((s) => s.videoFillMode);
   const source = usePlayerStore((s) => s.source);
   const useWebKernel = usePlayerStore((s) => s.useWebKernel);
   const danmakuOn = usePlayerStore((s) => s.danmakuOn);
@@ -463,20 +561,6 @@ export function PlayerChrome({
   const abLoopEnd = usePlayerStore((s) => s.abLoopEnd);
   const [moreVisible, setMoreVisible] = useState(false);
   const [rateSheetVisible, setRateSheetVisible] = useState(false);
-  const [moreSheetHeight, setMoreSheetHeight] = useState(360);
-  const [rateSheetHeight, setRateSheetHeight] = useState(250);
-  const handleMoreSheetLayout = useCallback((e: LayoutChangeEvent) => {
-    const h = Math.ceil(e.nativeEvent.layout.height);
-    if (h >= 180) {
-      setMoreSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(540, h) : prev));
-    }
-  }, []);
-  const handleRateSheetLayout = useCallback((e: LayoutChangeEvent) => {
-    const h = Math.ceil(e.nativeEvent.layout.height);
-    if (h >= 180) {
-      setRateSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(420, h) : prev));
-    }
-  }, []);
   const [danmakuSearchVisible, setDanmakuSearchVisible] = useState(false);
   const [danmakuQuery, setDanmakuQuery] = useState('');
   const [snapshotPreview, setSnapshotPreview] = useState<SnapshotResult | null>(null);
@@ -577,21 +661,19 @@ export function PlayerChrome({
   const kbHeight = useKeyboardHeight(true);
   const kbLift = kbHeight > 0 ? kbHeight + 6 : 0;
 
+  const prevTabletopMoreNonceRef = useRef(tabletopMoreNonce);
   useEffect(() => {
-    if (tabletopMode && tabletopMoreNonce > 0) {
+    const prev = prevTabletopMoreNonceRef.current;
+    prevTabletopMoreNonceRef.current = tabletopMoreNonce;
+    if (tabletopMode && tabletopMoreNonce > prev) {
       setMoreVisible(true);
     }
   }, [tabletopMode, tabletopMoreNonce]);
 
-  const kbVisibleRef = useRef(false);
-
-  const showControlsRef = useRef<(() => void) | null>(null);
   const tapRef = useRef<{ t: number; side: 'l' | 'r' } | null>(null);
   const [seekFlash, setSeekFlash] = useState<number | null>(null);
+  const [pocketTopW, setPocketTopW] = useState(0);
   const seekFlashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const controlsOpacity = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -607,8 +689,6 @@ export function PlayerChrome({
   const progX = useRef(0);
   const dragRatioRef = useRef<number | null>(null);
 
-  const dragLockRef = useRef(false);
-
   const [dragRatio, setDragRatio] = useState<number | null>(null);
 
   const progCtl = useRef<{ down: (x: number) => void; move: (x: number) => void; up: () => void }>({
@@ -622,7 +702,6 @@ export function PlayerChrome({
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: (e: GestureResponderEvent) => {
         try {
-          dragLockRef.current = true;
           progCtl.current.down(e.nativeEvent.pageX);
         } catch (err) {
           logWarn(`[PlayerChrome] prog grant err ${String(err)}`, 'player.chrome');
@@ -637,7 +716,6 @@ export function PlayerChrome({
       },
       onPanResponderRelease: () => {
         try {
-          dragLockRef.current = false;
           progCtl.current.up();
         } catch (err) {
           logWarn(`[PlayerChrome] prog up err ${String(err)}`, 'player.chrome');
@@ -645,7 +723,6 @@ export function PlayerChrome({
       },
       onPanResponderTerminate: () => {
         try {
-          dragLockRef.current = false;
           progCtl.current.up();
         } catch (err) {
           logWarn(`[PlayerChrome] prog terminate err ${String(err)}`, 'player.chrome');
@@ -654,44 +731,23 @@ export function PlayerChrome({
     }),
   ).current;
 
+  // Keep player controls persistently visible unless the user explicitly hides them via
+  // the eye button (clean screen); never auto-hide controls on a timer.
   const showControls = useCallback(() => {
-    usePlayerStore.getState().toggleControls(true);
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => {
-      if (kbVisibleRef.current) {
-        showControls();
-        return;
-      }
-
-      if (dragLockRef.current) {
-        showControls();
-        return;
-      }
-      const s = usePlayerStore.getState();
-      if (s.state === 'playing' && !(pocketRef.current && s.source?.kind === 'live'))
-        s.toggleControls(false);
-    }, CONTROLS_HIDE_MS);
+    const s = usePlayerStore.getState();
+    if (!s.controlsVisible) s.toggleControls(true);
   }, []);
-  showControlsRef.current = showControls;
 
   useEffect(() => {
     if (kbHeight > 0) {
-      kbVisibleRef.current = true;
-      if (hideTimer.current) clearTimeout(hideTimer.current);
       usePlayerStore.getState().toggleControls(true);
-    } else if (kbVisibleRef.current) {
-      kbVisibleRef.current = false;
-      showControlsRef.current?.();
     }
   }, [kbHeight]);
 
   useEffect(() => {
     showControls();
     return () => {
-      if (hideTimer.current) clearTimeout(hideTimer.current);
-
       if (seekFlashTimer.current) clearTimeout(seekFlashTimer.current);
-      if (tapTimer.current) clearTimeout(tapTimer.current);
       if (progRaf.current) cancelAnimationFrame(progRaf.current);
     };
   }, [showControls, source?.url]);
@@ -699,14 +755,10 @@ export function PlayerChrome({
   const onVideoTap = useCallback(
     (side: 'l' | 'r') => {
       const stNow = usePlayerStore.getState();
-      // When controls are hidden, wake them immediately on first tap (zero 320ms delay,
-      // never swallowed by a double-tap seek).
-      if (!stNow.controlsVisible) {
+      // If controls were hidden or in clean screen, wake them immediately on first tap.
+      if (!stNow.controlsVisible || stNow.cleanScreen) {
         tapRef.current = null;
-        if (tapTimer.current) {
-          clearTimeout(tapTimer.current);
-          tapTimer.current = null;
-        }
+        if (stNow.cleanScreen) stNow.setCleanScreen(false);
         showControls();
         return;
       }
@@ -729,31 +781,10 @@ export function PlayerChrome({
           setSeekFlash(delta);
           if (seekFlashTimer.current) clearTimeout(seekFlashTimer.current);
           seekFlashTimer.current = setTimeout(() => setSeekFlash(null), 900);
-          showControls();
         }
         return;
       }
       tapRef.current = { t: now, side };
-      if (tapTimer.current) clearTimeout(tapTimer.current);
-      tapTimer.current = setTimeout(() => {
-        if (tapRef.current && tapRef.current.t === now) {
-          tapRef.current = null;
-          const cur = usePlayerStore.getState();
-          if (
-            cur.controlsVisible &&
-            cur.state === 'playing' &&
-            !(pocketRef.current && cur.source?.kind === 'live')
-          ) {
-            if (hideTimer.current) {
-              clearTimeout(hideTimer.current);
-              hideTimer.current = null;
-            }
-            cur.toggleControls(false);
-          } else {
-            showControls();
-          }
-        }
-      }, 280);
     },
     [showControls],
   );
@@ -801,29 +832,37 @@ export function PlayerChrome({
       const s = usePlayerStore.getState();
       const name = String(s.meta?.downloadName || s.meta?.title || '视频');
       const liveId = pocket?.liveId || s.source?.liveId;
+      const isReplayDownload = Boolean(pocket || liveId);
       const preloadedDanmaku =
-        pocket?.replayComments && pocket.replayComments.length > 0
+        isReplayDownload && pocket?.replayComments && pocket.replayComments.length > 0
           ? pocket.replayComments
           : undefined;
       showToast(t('已开始后台下载，可在「下载管理」查看进度'));
       enqueueDownload({
         url: targetUrl,
-        type: 'replay',
+        type: isReplayDownload ? 'replay' : 'video',
         name,
-        replayMeta: {
-          liveId,
-          title: s.meta?.title,
-          nickname: pocket?.name,
-          avatar: pocket?.avatar,
-          cover: s.meta?.cover,
-          startTime: pocket?.startTime,
-          durationSec: pocket?.durationSec,
-          danmakuUrl: pocket?.danmakuUrl,
-          hostUserId: pocket?.hostUserId,
-        },
+        replayMeta: isReplayDownload
+          ? {
+              liveId,
+              title: s.meta?.title,
+              nickname: pocket?.name,
+              avatar: pocket?.avatar,
+              cover: s.meta?.cover,
+              startTime: pocket?.startTime,
+              durationSec: pocket?.durationSec,
+              danmakuUrl: pocket?.danmakuUrl,
+              hostUserId: pocket?.hostUserId,
+            }
+          : s.meta?.cover || s.meta?.title
+            ? {
+                title: s.meta?.title,
+                cover: s.meta?.cover,
+              }
+            : undefined,
         danmakuItems: preloadedDanmaku,
         resolveDanmaku:
-          !preloadedDanmaku && (liveId || pocket?.danmakuUrl)
+          isReplayDownload && !preloadedDanmaku && (liveId || pocket?.danmakuUrl)
             ? () =>
                 fetchReplayDanmakuItems({
                   liveId,
@@ -833,7 +872,11 @@ export function PlayerChrome({
       })
         .then((result) => {
           if (result?.status === 'done') {
-            showToast(t('录播下载完成：{name}', { name: String(s.meta?.title || name) }));
+            showToast(
+              isReplayDownload
+                ? t('录播下载完成：{name}', { name: String(s.meta?.title || name) })
+                : t('下载完成'),
+            );
           }
         })
         .catch((e: any) => {
@@ -990,8 +1033,18 @@ export function PlayerChrome({
 
   const togglePlay = useCallback(() => {
     const s = usePlayerStore.getState();
-    if (s.state === 'playing') s.setState('paused');
-    else if (s.state === 'paused' || s.state === 'error') s.setState('playing');
+    if (s.state === 'playing') {
+      s.setState('paused');
+    } else if (s.state === 'paused' || s.state === 'error') {
+      const isVod = s.source?.kind !== 'live';
+      const nearEnd = s.duration > 0 && s.position >= s.duration - 0.35;
+      if (isVod && (s.ended || nearEnd)) {
+        s.setEnded(false);
+        s.setPosition(0);
+        s.setSeekTarget(0);
+      }
+      s.setState('playing');
+    }
     showControls();
   }, [showControls]);
 
@@ -1012,107 +1065,14 @@ export function PlayerChrome({
     !inline &&
     !tabletopMode &&
     !cleanScreen;
-  const giftAction = extraActions.find((action) => action.key === 'gift');
-  const hasReplayDanmaku = Boolean(replayItems && replayItems.length > 0);
-  const closeLabel = t('关闭');
-  const moreLabel = t('更多');
-  const giftLabel = t('礼物');
-  const cleanLabel = t('清屏播放');
-  const danmakuSearchLabel = t('搜弹幕空降');
-  // iOS 26/27 Liquid Glass automatically adapts UIColor.label between dark & light ink based on
-  // real-time video luminance behind the glass — matching the system status bar.
-  const adaptiveFg = (
-    Platform.OS === 'ios' ? PlatformColor('label') : '#FFFFFF'
-  ) as unknown as string;
-  const adaptiveTrackFg = (
-    Platform.OS === 'ios' ? PlatformColor('tertiaryLabel') : 'rgba(255,255,255,0.28)'
-  ) as unknown as string;
-
-  useLayoutEffect(() => {
-    if (!useVerticalPlayerBar) {
-      removeVerticalBackEntry(portalId);
-      removeVerticalToolbarEntry(portalId);
-      return;
-    }
-    setVerticalBackEntry(portalId, {
-      icon: 'close',
-      iconColor: adaptiveFg,
-      onPress: handleClose,
-      accessibilityLabel: closeLabel,
-    });
-    setVerticalToolbarEntry(
-      portalId,
-      <>
-        {isLive && giftAction ? (
-          <FloatingHeaderAction
-            icon="gift-outline"
-            iconColor={adaptiveFg}
-            accessibilityLabel={giftLabel}
-            onPress={() => {
-              Keyboard.dismiss();
-              giftAction.onPress();
-            }}
-          />
-        ) : null}
-        {!isLive && hasReplayDanmaku ? (
-          <FloatingHeaderAction
-            icon="magnify"
-            iconColor={adaptiveFg}
-            accessibilityLabel={danmakuSearchLabel}
-            onPress={() => {
-              Keyboard.dismiss();
-              setDanmakuSearchVisible(true);
-            }}
-          />
-        ) : null}
-        <FloatingHeaderAction
-          icon="dots-horizontal"
-          iconColor={adaptiveFg}
-          accessibilityLabel={moreLabel}
-          onPress={() => {
-            Keyboard.dismiss();
-            setMoreVisible(true);
-          }}
-        />
-        {pocket && !isLive ? (
-          <FloatingHeaderAction
-            icon="eye-off-outline"
-            iconColor={adaptiveFg}
-            accessibilityLabel={cleanLabel}
-            onPress={() => {
-              clearGiftEffectQueue();
-              usePlayerStore.getState().setCleanScreen(true);
-            }}
-          />
-        ) : null}
-      </>,
-    );
-    return () => {
-      removeVerticalBackEntry(portalId);
-      removeVerticalToolbarEntry(portalId);
-    };
-  }, [
-    useVerticalPlayerBar,
-    portalId,
-    handleClose,
-    closeLabel,
-    adaptiveFg,
-    isLive,
-    giftAction,
-    giftLabel,
-    hasReplayDanmaku,
-    danmakuSearchLabel,
-    moreLabel,
-    pocket,
-    cleanLabel,
-  ]);
-
-  if (!source) return null;
-
-  const canCleanSnapshot =
-    isVideoSnapshotAvailable && source.kind !== 'audio' && !source.audioOnly && !useWebKernel;
-
-  const runCleanSnapshot = () => {
+  const isDualRightPane = Boolean(dualPane && !paneExpanded);
+  const relocateVodActionsToRail = Boolean(
+    useVerticalPlayerBar && !isLive && !pocket && isDualRightPane,
+  );
+  const canCleanSnapshot = Boolean(
+    source && isVideoSnapshotAvailable && source.kind !== 'audio' && !source.audioOnly && !useWebKernel,
+  );
+  const runCleanSnapshot = useCallback(() => {
     if (!canCleanSnapshot || snapshotBusyRef.current) return;
     snapshotBusyRef.current = true;
     const tag = getCaptureViewTag ? getCaptureViewTag() : 0;
@@ -1138,7 +1098,217 @@ export function PlayerChrome({
       .finally(() => {
         snapshotBusyRef.current = false;
       });
-  };
+  }, [canCleanSnapshot, getCaptureViewTag, meta?.downloadName, meta?.title, pocket?.name, shutterAnim, showToast, t]);
+
+  const isFullscreenActive = inline
+    ? fullscreen
+    : dualPane && onTogglePaneFullscreen
+      ? Boolean(paneExpanded)
+      : Platform.OS === 'ios'
+        ? videoFillMode === 'cover'
+        : fullscreen || videoFillMode === 'cover';
+
+  const handleFullscreenPress = useCallback(() => {
+    if (inline) {
+      const st = usePlayerStore.getState();
+      st.setFullscreen(!st.fullscreen);
+      showControls();
+      return;
+    }
+    if (dualPane && onTogglePaneFullscreen) {
+      onTogglePaneFullscreen();
+      showControls();
+      return;
+    }
+    const st = usePlayerStore.getState();
+    const aspect = st.detectedAspect;
+    const isPortraitStream =
+      !st.detectedLandscape && (!aspect || (aspect.w > 0 && aspect.h > aspect.w));
+    if (Platform.OS === 'ios' || isPortraitStream) {
+      // On iOS (already unlocked orientation) and portrait videos, the fullscreen button
+      // toggles between original aspect ratio ('contain') and full-bleed fill ('cover').
+      st.toggleVideoFillMode();
+      showControls();
+      return;
+    }
+    const nextFs = !st.fullscreen;
+    if (nextFs && pocket && isPortraitStream && st.rotateDeg === 0) {
+      st.setRotateDeg(90);
+    } else if (!nextFs && pocket && isPortraitStream && (st.rotateDeg === 90 || st.rotateDeg === 270)) {
+      st.setRotateDeg(0);
+    }
+    st.setFullscreen(nextFs);
+    showControls();
+  }, [inline, dualPane, onTogglePaneFullscreen, pocket, showControls]);
+
+  const giftAction = extraActions.find((action) => action.key === 'gift');
+  // On Duo outer screen portrait and inner-landscape dual-pane live playback, the area
+  // to the right of the send button (under the right vertical status bar) is empty; move
+  // the gift button from the vertical rail down next to the send button for balanced ergonomics.
+  const moveLiveGiftToBottomBar = Boolean(
+    Platform.OS === 'ios' &&
+      useVerticalPlayerBar &&
+      isLive &&
+      giftAction &&
+      duo.railPlacement === 'right' &&
+      ((duo.isCompact && !duo.isLandscape) || isDualRightPane),
+  );
+  const hasReplayDanmaku = Boolean(replayItems && replayItems.length > 0);
+  const closeLabel = t('关闭');
+  const moreLabel = t('更多');
+  const giftLabel = t('礼物');
+  const cleanLabel = t('清屏播放');
+  const danmakuSearchLabel = t('搜弹幕空降');
+  const snapshotLabel = t('纯净截图');
+  const downloadReplayLabel = t('下载录播');
+  const fullscreenBtnLabel =
+    dualPane && onTogglePaneFullscreen
+      ? paneExpanded
+        ? t('退出全屏')
+        : t('全屏')
+      : !inline && Platform.OS === 'ios'
+        ? videoFillMode === 'cover'
+          ? t('保持原比例')
+          : t('铺满')
+        : isFullscreenActive
+          ? t('退出全屏')
+          : t('全屏');
+  // iOS 26/27 Liquid Glass automatically adapts UIColor.label between dark & light ink based on
+  // real-time video luminance behind the glass — matching the system status bar.
+  const adaptiveFg = (
+    Platform.OS === 'ios' ? PlatformColor('label') : '#FFFFFF'
+  ) as unknown as string;
+  const adaptiveTrackFg = (
+    Platform.OS === 'ios' ? PlatformColor('tertiaryLabel') : 'rgba(255,255,255,0.28)'
+  ) as unknown as string;
+
+  useLayoutEffect(() => {
+    if (!useVerticalPlayerBar) {
+      removeVerticalBackEntry(portalId);
+      removeVerticalToolbarEntry(portalId);
+      return;
+    }
+    setVerticalBackEntry(portalId, {
+      icon: 'close',
+      iconColor: adaptiveFg,
+      onPress: handleClose,
+      accessibilityLabel: closeLabel,
+    });
+    setVerticalToolbarEntry(
+      portalId,
+      <>
+        {isLive && giftAction && !moveLiveGiftToBottomBar ? (
+          <FloatingHeaderAction
+            icon="gift-outline"
+            iconColor={adaptiveFg}
+            accessibilityLabel={giftLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              giftAction.onPress();
+            }}
+          />
+        ) : null}
+        {!isLive && hasReplayDanmaku ? (
+          <FloatingHeaderAction
+            icon="magnify"
+            iconColor={adaptiveFg}
+            accessibilityLabel={danmakuSearchLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              setDanmakuSearchVisible(true);
+            }}
+          />
+        ) : null}
+        {relocateVodActionsToRail ? (
+          <FloatingHeaderAction
+            icon={isFullscreenActive ? 'fullscreen-exit' : 'fullscreen'}
+            iconColor={adaptiveFg}
+            accessibilityLabel={fullscreenBtnLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              handleFullscreenPress();
+            }}
+          />
+        ) : null}
+        {relocateVodActionsToRail && canCleanSnapshot ? (
+          <FloatingHeaderAction
+            icon="camera-outline"
+            iconColor={adaptiveFg}
+            accessibilityLabel={snapshotLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              runCleanSnapshot();
+            }}
+          />
+        ) : null}
+        {relocateVodActionsToRail && showInlineDownload ? (
+          <FloatingHeaderAction
+            icon={dlDone ? 'check-circle-outline' : 'download'}
+            iconColor={dlDone ? '#34C759' : dlActive ? TINT : adaptiveFg}
+            accessibilityLabel={downloadReplayLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              void runDownload();
+            }}
+          />
+        ) : null}
+        <FloatingHeaderAction
+          icon="dots-horizontal"
+          iconColor={adaptiveFg}
+          accessibilityLabel={moreLabel}
+          onPress={() => {
+            Keyboard.dismiss();
+            setMoreVisible(true);
+          }}
+        />
+        {!source.audioOnly ? (
+          <FloatingHeaderAction
+            icon="eye-off-outline"
+            iconColor={adaptiveFg}
+            accessibilityLabel={cleanLabel}
+            onPress={() => {
+              Keyboard.dismiss();
+              clearGiftEffectQueue();
+              usePlayerStore.getState().setCleanScreen(true);
+            }}
+          />
+        ) : null}
+      </>,
+    );
+    return () => {
+      removeVerticalBackEntry(portalId);
+      removeVerticalToolbarEntry(portalId);
+    };
+  }, [
+    useVerticalPlayerBar,
+    portalId,
+    handleClose,
+    closeLabel,
+    adaptiveFg,
+    isLive,
+    giftAction,
+    moveLiveGiftToBottomBar,
+    giftLabel,
+    hasReplayDanmaku,
+    danmakuSearchLabel,
+    relocateVodActionsToRail,
+    isFullscreenActive,
+    fullscreenBtnLabel,
+    handleFullscreenPress,
+    canCleanSnapshot,
+    snapshotLabel,
+    runCleanSnapshot,
+    showInlineDownload,
+    dlDone,
+    dlActive,
+    downloadReplayLabel,
+    runDownload,
+    moreLabel,
+    source?.audioOnly,
+    cleanLabel,
+  ]);
+
+  if (!source) return null;
 
   const cardMode = inline && !fullscreen;
   const progRatio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
@@ -1170,10 +1340,6 @@ export function PlayerChrome({
     }
     st.clearAbLoop();
     showToast(t('已取消 A-B 循环'));
-  };
-  const toggleFullscreen = () => {
-    usePlayerStore.getState().setFullscreen(!fullscreen);
-    showControls();
   };
 
   const pickRate = (r: number) => {
@@ -1253,13 +1419,74 @@ export function PlayerChrome({
 
   const safePadLeft = Math.max(12, duoStageInsets.left + 8);
   const safePadRight = Math.max(12, duoStageInsets.right + 8);
+  const isCompactTop = duo.isCompact && !duo.isLandscape;
+  const isIconOnlyAnnounce = isCompactTop || (pocketTopW > 0 && pocketTopW < 520);
+  const isUnfoldedPortrait = Platform.OS === 'ios' && duo.isUnfolded && !duo.isLandscape;
+  // On inner screen portrait, align top pills horizontally with the system status indicator
+  // and equalize left/top & left/bottom margins so edges feel balanced.
+  const unfoldedPortraitEdge = Math.max(24, duoTopBar.top + 12);
+  // Compute exact outer margin of the Duo vertical status bar buttons (matches DuoVerticalBar.tsx)
+  // so bottom player controls extending into the vertical rail strip align pixel-for-pixel
+  // with the trailing/leading edge of the vertical status bar pills.
+  const rawVerticalBarW = duo.verticalBar.width || 52;
+  const verticalBarW = Math.max(44, Math.round(rawVerticalBarW));
+  const verticalBarLeftX = duo.verticalBar.x + (rawVerticalBarW - verticalBarW) / 2;
+  const verticalBarTrailingMargin =
+    Platform.OS === 'ios' && duo.railPlacement === 'right' && duo.verticalBar.width > 0
+      ? Math.max(12, Math.round(duo.width - (verticalBarLeftX + verticalBarW)))
+      : safePadLeft;
+  const verticalBarLeadingMargin =
+    Platform.OS === 'ios' && duo.railPlacement === 'left' && duo.verticalBar.width > 0
+      ? Math.max(12, Math.round(verticalBarLeftX))
+      : safePadLeft;
+  const extendDockRightIntoRail =
+    Platform.OS === 'ios' &&
+    duo.railPlacement === 'right' &&
+    !inline &&
+    (!isLive || moveLiveGiftToBottomBar);
+  const extendDockLeftIntoRail =
+    Platform.OS === 'ios' && duo.railPlacement === 'left' && !isLive && !inline && !isDualRightPane;
+  const effectiveDockPadLeft = isDualRightPane
+    ? 12
+    : isUnfoldedPortrait
+      ? unfoldedPortraitEdge
+      : extendDockLeftIntoRail
+        ? verticalBarLeadingMargin
+        : safePadLeft;
+  const effectiveDockPadRight = isUnfoldedPortrait
+    ? Math.max(safePadRight, unfoldedPortraitEdge)
+    : extendDockRightIntoRail
+      ? verticalBarTrailingMargin
+      : safePadRight;
+  // On iOS (especially Duo outer screen), align the live bottom input bar edge margin with
+  // the surrounding top/side controls instead of floating high above an empty home-indicator band.
+  const iosBottomBasePad = isUnfoldedPortrait
+    ? unfoldedPortraitEdge
+    : duo.isCompact
+      ? Math.max(12, Math.min(safePadLeft, 14))
+      : Math.max(insets.bottom > 0 ? Math.min(insets.bottom, 20) : 14, Math.round(12 * dockScale));
+  const isIosTwoRowPocketReplay = Boolean(
+    Platform.OS === 'ios' && pocket && !isLive && !useVerticalPlayerBar,
+  );
+  const dockBottomPad =
+    Platform.OS === 'ios'
+      ? kbLift > 0
+        ? 10 + kbLift
+        : iosBottomBasePad
+      : Math.max(
+          pocket ? (navigationInset ?? insets.bottom) : insets.bottom,
+          Math.round(10 * dockScale),
+        ) +
+        Math.round(4 * dockScale) +
+        kbLift;
 
-  if (pocket && cleanScreen) {
+  if (cleanScreen) {
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={t('退出清屏')}
-        style={StyleSheet.absoluteFill}
+        pointerEvents="auto"
+        style={[StyleSheet.absoluteFill, styles.cleanScreenCatcher]}
         onPress={() => {
           usePlayerStore.getState().setCleanScreen(false);
           showControls();
@@ -1273,15 +1500,30 @@ export function PlayerChrome({
       {!tabletopMode && pocket && (!inline || fullscreen) && (Platform.OS !== 'ios' || controlsVisible) ? (
         (() => {
           const TopHost = Platform.OS === 'ios' ? View : Animated.View;
+          const resolvedRankAvatars = (
+            pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars
+          )
+            .filter(Boolean)
+            .slice(0, 3);
+          const hasAudienceOrRank = Boolean(pocket.audience || pocket.onRankPress);
           return (
         <TopHost
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0) setPocketTopW((prev) => (Math.abs(prev - w) < 2 ? prev : w));
+          }}
           style={[
             styles.pocketTop,
+            isCompactTop && styles.pocketTopCompact,
             {
               ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
-              top: duoTopBar.top + 4,
-              left: Math.max(safePadLeft, duoTopBar.left + 8),
-              right: Math.max(safePadRight, duoTopBar.right + 8),
+              top: isUnfoldedPortrait ? unfoldedPortraitEdge : duoTopBar.top + 4,
+              left: isDualRightPane
+                ? 12
+                : isUnfoldedPortrait
+                  ? unfoldedPortraitEdge
+                  : Math.max(isCompactTop ? 10 : safePadLeft, duoTopBar.left + (isCompactTop ? 4 : 8)),
+              right: Math.max(safePadRight, duoTopBar.right + (isCompactTop ? 4 : 8)),
             },
           ]}
           pointerEvents={controlsVisible ? 'box-none' : 'none'}
@@ -1292,32 +1534,46 @@ export function PlayerChrome({
             onPress={pocket.onHostPress}
             accessibilityRole={pocket.onHostPress ? 'button' : undefined}
             accessibilityLabel={pocket.onHostPress ? pocket.name || meta.title : undefined}
-            style={styles.pocketIdentityWrap}
+            style={[styles.pocketIdentityWrap, isCompactTop && styles.pocketIdentityWrapCompact]}
           >
             {Platform.OS === 'ios' ? (
               <LiquidGlassView
                 variant="regular"
                 interactive
                 borderRadius={22}
-                style={[styles.pocketIdentity, styles.pocketGlassHost]}
+                style={[
+                  styles.pocketIdentity,
+                  isCompactTop && styles.pocketIdentityCompact,
+                  styles.pocketGlassHost,
+                ]}
               >
                 {pocket.avatar ? (
                   <NetworkImage
                     source={{ uri: pocket.avatar }}
                     thumbnail={AVATAR_THUMB_WIDTH}
                     fallbackIcon="account"
-                    style={styles.pocketAvatar}
+                    style={[styles.pocketAvatar, isCompactTop && styles.pocketAvatarCompact]}
                   />
                 ) : (
-                  <View style={styles.pocketAvatarFallback}>
+                  <View
+                    style={[
+                      styles.pocketAvatarFallback,
+                      isCompactTop && styles.pocketAvatarCompact,
+                    ]}
+                  >
                     <MaterialCommunityIcons name="account" size={20} color={adaptiveFg} />
                   </View>
                 )}
                 <Text
                   allowFontScaling={false}
                   adjustsFontSizeToFit
-                  minimumFontScale={0.82}
-                  style={[styles.pocketName, { color: adaptiveFg }]}
+                  minimumFontScale={0.88}
+                  ellipsizeMode="tail"
+                  style={[
+                    styles.pocketName,
+                    isCompactTop && styles.pocketNameCompact,
+                    { color: adaptiveFg },
+                  ]}
                   numberOfLines={1}
                 >
                   {pocket.name || meta.title}
@@ -1348,7 +1604,8 @@ export function PlayerChrome({
                 <Text
                   allowFontScaling={false}
                   adjustsFontSizeToFit
-                  minimumFontScale={0.82}
+                  minimumFontScale={0.85}
+                  ellipsizeMode="tail"
                   style={styles.pocketName}
                   numberOfLines={1}
                 >
@@ -1378,12 +1635,29 @@ export function PlayerChrome({
                   variant="regular"
                   interactive
                   borderRadius={22}
-                  style={[styles.pocketAnnouncePill, styles.pocketGlassHost]}
+                  style={[
+                    isIconOnlyAnnounce ? styles.pocketAnnounceCircle : styles.pocketAnnouncePill,
+                    !isIconOnlyAnnounce && isCompactTop && styles.pocketAnnouncePillCompact,
+                    styles.pocketGlassHost,
+                  ]}
                 >
-                  <MaterialCommunityIcons name="bullhorn" size={16} color={adaptiveFg} />
-                  <Text allowFontScaling={false} style={[styles.pocketAnnounceText, { color: adaptiveFg }]}>
-                    {t('公告')}
-                  </Text>
+                  <MaterialCommunityIcons
+                    name="bullhorn"
+                    size={isIconOnlyAnnounce ? 18 : isCompactTop ? 15 : 16}
+                    color={adaptiveFg}
+                  />
+                  {!isIconOnlyAnnounce ? (
+                    <Text
+                      allowFontScaling={false}
+                      style={[
+                        styles.pocketAnnounceText,
+                        isCompactTop && styles.pocketAnnounceTextCompact,
+                        { color: adaptiveFg },
+                      ]}
+                    >
+                      {t('公告')}
+                    </Text>
+                  ) : null}
                 </LiquidGlassView>
               ) : (
                 <View style={styles.pocketAnnouncePill}>
@@ -1395,40 +1669,17 @@ export function PlayerChrome({
               )}
             </TouchableOpacity>
           ) : null}
-          <View style={{ flex: 1 }} />
-          {pocket.audience ? (
-            Platform.OS === 'ios' ? (
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={22}
-                style={[styles.pocketAudience, styles.pocketGlassHost]}
-              >
-                <MaterialCommunityIcons name="account-group-outline" size={17} color={adaptiveFg} />
-                <Text
-                  allowFontScaling={false}
-                  numberOfLines={1}
-                  style={[styles.pocketAudienceText, { color: adaptiveFg }]}
-                >
-                  {pocket.audience}
-                </Text>
-              </LiquidGlassView>
-            ) : (
-              <View style={styles.pocketAudience}>
-                <MaterialCommunityIcons name="account-group-outline" size={17} color="#fff" />
-                <Text allowFontScaling={false} numberOfLines={1} style={styles.pocketAudienceText}>
-                  {pocket.audience}
-                </Text>
-              </View>
-            )
-          ) : null}
-          {pocket.onRankPress ? (
+          <View style={{ flex: 1, minWidth: 0 }} />
+          {hasAudienceOrRank ? (
             <TouchableOpacity
+              accessibilityRole={pocket.onRankPress ? 'button' : undefined}
               accessibilityLabel={t('贡献榜')}
-              activeOpacity={0.85}
+              activeOpacity={pocket.onRankPress ? 0.85 : 1}
+              disabled={!pocket.onRankPress}
               onPress={() => {
+                if (!pocket.onRankPress) return;
                 setRankRefreshNonce((n) => n + 1);
-                pocket.onRankPress?.();
+                pocket.onRankPress();
               }}
               style={styles.pocketRankWrap}
             >
@@ -1437,41 +1688,105 @@ export function PlayerChrome({
                   variant="regular"
                   interactive
                   borderRadius={22}
-                  style={[styles.pocketRank, styles.pocketRankGlass]}
+                  style={[
+                    styles.pocketAudienceRankPill,
+                    isCompactTop && styles.pocketAudienceRankPillCompact,
+                    resolvedRankAvatars.length === 0 && pocket.audience
+                      ? { paddingRight: isCompactTop ? 10 : 12 }
+                      : null,
+                    !pocket.audience && resolvedRankAvatars.length > 0
+                      ? { paddingLeft: isCompactTop ? 5 : 6 }
+                      : null,
+                    styles.pocketGlassHost,
+                  ]}
                 >
-                  {(pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars).some(Boolean) ? (
-                    (pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars)
-                      .filter(Boolean)
-                      .map((avatar, index) => (
+                  {pocket.audience ? (
+                    <View style={styles.pocketAudienceInner}>
+                      <MaterialCommunityIcons
+                        name="account-group-outline"
+                        size={isCompactTop ? 15 : 16}
+                        color={adaptiveFg}
+                      />
+                      <Text
+                        allowFontScaling={false}
+                        numberOfLines={1}
+                        style={[
+                          styles.pocketAudienceText,
+                          isCompactTop && styles.pocketAudienceTextCompact,
+                          { color: adaptiveFg },
+                        ]}
+                      >
+                        {pocket.audience}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {resolvedRankAvatars.length > 0 ? (
+                    <View
+                      style={[
+                        styles.pocketRankAvatarsRow,
+                        pocket.audience
+                          ? { marginLeft: isCompactTop ? 4 : 6 }
+                          : null,
+                      ]}
+                    >
+                      {resolvedRankAvatars.map((avatar, index) => (
                         <RankAvatar
                           key={`${avatar}-${index}`}
                           uri={normalizeLiveAvatar(avatar)}
                           overlap={index > 0}
+                          compact={isCompactTop}
                         />
-                      ))
-                  ) : (
+                      ))}
+                    </View>
+                  ) : !pocket.audience ? (
                     <View style={styles.pocketRankFallback}>
                       <MaterialCommunityIcons name="trophy-outline" size={20} color={adaptiveFg} />
                     </View>
-                  )}
+                  ) : null}
                 </LiquidGlassView>
               ) : (
-                <View style={styles.pocketRank}>
-                  {(pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars).some(Boolean) ? (
-                    (pocket.rankAvatars?.length ? pocket.rankAvatars : rankAvatars)
-                      .filter(Boolean)
-                      .map((avatar, index) => (
+                <View
+                  style={[
+                    styles.pocketAudienceRankPill,
+                    isCompactTop && styles.pocketAudienceRankPillCompact,
+                  ]}
+                >
+                  {pocket.audience ? (
+                    <View style={styles.pocketAudienceInner}>
+                      <MaterialCommunityIcons
+                        name="account-group-outline"
+                        size={16}
+                        color="#fff"
+                      />
+                      <Text
+                        allowFontScaling={false}
+                        numberOfLines={1}
+                        style={styles.pocketAudienceText}
+                      >
+                        {pocket.audience}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {resolvedRankAvatars.length > 0 ? (
+                    <View
+                      style={[
+                        styles.pocketRankAvatarsRow,
+                        pocket.audience ? { marginLeft: 6 } : null,
+                      ]}
+                    >
+                      {resolvedRankAvatars.map((avatar, index) => (
                         <RankAvatar
                           key={`${avatar}-${index}`}
                           uri={normalizeLiveAvatar(avatar)}
                           overlap={index > 0}
                         />
-                      ))
-                  ) : (
+                      ))}
+                    </View>
+                  ) : !pocket.audience ? (
                     <View style={styles.pocketRankFallback}>
                       <MaterialCommunityIcons name="trophy-outline" size={20} color="#fff" />
                     </View>
-                  )}
+                  ) : null}
                 </View>
               )}
             </TouchableOpacity>
@@ -1506,12 +1821,20 @@ export function PlayerChrome({
           const TopHost = Platform.OS === 'ios' ? View : Animated.View;
           return (
         <TopHost
+          onLayout={(e) => {
+            const w = e.nativeEvent.layout.width;
+            if (w > 0) setPocketTopW((prev) => (Math.abs(prev - w) < 2 ? prev : w));
+          }}
           style={[
             styles.topWrap,
             {
               ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
               paddingTop: duoTopBar.top + 6,
-              paddingLeft: Math.max(safePadLeft, duoTopBar.left + 8),
+              paddingLeft: isDualRightPane
+                ? 12
+                : isUnfoldedPortrait
+                  ? unfoldedPortraitEdge
+                  : Math.max(safePadLeft, duoTopBar.left + 8),
               paddingRight: Math.max(safePadRight, duoTopBar.right + 8),
             },
           ]}
@@ -1522,7 +1845,12 @@ export function PlayerChrome({
             style={StyleSheet.absoluteFill}
           />
           {!useVerticalPlayerBar ? (
-            <TouchableOpacity style={styles.topBtn} onPress={handleClose} activeOpacity={0.85}>
+            <TouchableOpacity
+              style={Platform.OS === 'ios' ? styles.topBtnIos : styles.topBtn}
+              onPress={handleClose}
+              activeOpacity={0.85}
+              accessibilityLabel={t('返回')}
+            >
               {Platform.OS === 'ios' ? (
                 <LiquidGlassView
                   variant="regular"
@@ -1530,7 +1858,7 @@ export function PlayerChrome({
                   borderRadius={22}
                   style={[styles.pocketCircle, styles.pocketGlassHost]}
                 >
-                  <MaterialCommunityIcons name="chevron-down" size={24} color={adaptiveFg} />
+                  <MaterialCommunityIcons name="chevron-left" size={26} color={adaptiveFg} />
                 </LiquidGlassView>
               ) : (
                 <MaterialCommunityIcons name="chevron-down" size={24} color="#fff" />
@@ -1544,7 +1872,11 @@ export function PlayerChrome({
               borderRadius={22}
               style={[styles.titleGlassPill, styles.pocketGlassHost]}
             >
-              <Text style={[styles.titleText, { color: adaptiveFg, textShadowRadius: 0 }]} numberOfLines={1}>
+              <Text
+                style={[styles.titleTextIos, { color: adaptiveFg }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {meta.title}
               </Text>
             </LiquidGlassView>
@@ -1556,9 +1888,34 @@ export function PlayerChrome({
             </View>
           )}
           <View style={{ flex: 1 }} />
+          {!useVerticalPlayerBar && !source.audioOnly ? (
+            <TouchableOpacity
+              style={Platform.OS === 'ios' ? styles.topBtnIos : styles.topBtn}
+              onPress={() => {
+                Keyboard.dismiss();
+                clearGiftEffectQueue();
+                usePlayerStore.getState().setCleanScreen(true);
+              }}
+              activeOpacity={0.85}
+              accessibilityLabel={cleanLabel}
+            >
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  style={[styles.pocketCircle, styles.pocketGlassHost]}
+                >
+                  <MaterialCommunityIcons name="eye-off-outline" size={21} color={adaptiveFg} />
+                </LiquidGlassView>
+              ) : (
+                <MaterialCommunityIcons name="eye-off-outline" size={21} color="#fff" />
+              )}
+            </TouchableOpacity>
+          ) : null}
           {!useVerticalPlayerBar ? (
             <TouchableOpacity
-              style={styles.topBtn}
+              style={Platform.OS === 'ios' ? styles.topBtnIos : styles.topBtn}
               onPress={() => setMoreVisible(true)}
               activeOpacity={0.85}
             >
@@ -1679,9 +2036,19 @@ export function PlayerChrome({
       ) : null}
 
       <Pressable
+        pointerEvents="auto"
         style={[StyleSheet.absoluteFill, styles.tapCatcher]}
         onPress={(e) => {
-          if (kbHeight > 0 || Keyboard.isVisible()) {
+          const stNow = usePlayerStore.getState();
+          // Always wake controls/exit clean screen first; never let a stale Keyboard.isVisible()
+          // latch swallow wake-up taps and trap the user without controls.
+          if (!stNow.controlsVisible || stNow.cleanScreen) {
+            if (stNow.cleanScreen) stNow.setCleanScreen(false);
+            showControls();
+            if (kbHeight > 0) Keyboard.dismiss();
+            return;
+          }
+          if (kbHeight > 0) {
             Keyboard.dismiss();
             return;
           }
@@ -1713,300 +2080,37 @@ export function PlayerChrome({
           fontSize={danmakuFontSize}
           opacity={danmakuOpacity}
           bottom={
-            Math.max(navigationInset ?? insets.bottom, 10) +
-            (controlsVisible ? (isLive ? 56 : 78) : 16) +
-            kbLift
+            (Platform.OS === 'ios'
+              ? kbLift > 0
+                ? 10 + kbLift
+                : iosBottomBasePad
+              : Math.max(navigationInset ?? insets.bottom, 10) + kbLift) +
+            (controlsVisible
+              ? isLive
+                ? 58
+                : isIosTwoRowPocketReplay
+                  ? 112
+                  : Platform.OS === 'ios' && useVerticalPlayerBar
+                    ? 58
+                    : 94
+              : 14)
           }
-          leftInset={safePadLeft}
-          rightInset={safePadRight}
+          leftInset={effectiveDockPadLeft}
+          rightInset={effectiveDockPadRight}
         />
       ) : null}
       {!cardMode && !tabletopMode && (Platform.OS !== 'ios' || controlsVisible) ? (
         (() => {
           const DockHost = Platform.OS === 'ios' ? View : Animated.View;
           const ShadeHost = Platform.OS === 'ios' ? View : Animated.View;
-          return (
-        <View style={StyleSheet.absoluteFill} pointerEvents={controlsVisible ? 'box-none' : 'none'}>
-          <ShadeHost
-            pointerEvents="none"
-            style={Platform.OS !== 'ios' ? { opacity: controlsOpacity } : undefined}
-          >
-            <LinearGradient
-              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.48)']}
-              style={styles.bottomShade}
-            />
-          </ShadeHost>
-          <DockHost
-            style={[
-              styles.dockWrap,
-              {
-                ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
-                paddingLeft: safePadLeft,
-                paddingRight: safePadRight,
-                paddingBottom:
-                  Math.max(
-                    pocket ? (navigationInset ?? insets.bottom) : insets.bottom,
-                    Math.round(10 * dockScale),
-                  ) +
-                  Math.round(4 * dockScale) +
-                  kbLift,
-              },
-            ]}
-            pointerEvents="box-none"
-          >
-            {!isLive ? (
-              <>
-                {abLoopStart != null ? (
-                  <View style={styles.abPillRow} pointerEvents="box-none">
-                    <TouchableOpacity
-                      style={styles.abPill}
-                      onPress={handleToggleAbLoop}
-                      activeOpacity={0.8}
-                    >
-                      <MaterialCommunityIcons name="repeat" size={12} color={TINT} />
-                      <Text style={styles.abPillText}>
-                        {abLoopEnd == null
-                          ? `A ${formatPlayTime(abLoopStart)} · ${t('点按设 B 点')}`
-                          : `A-B ${formatPlayTime(abLoopStart)} ~ ${formatPlayTime(abLoopEnd)}`}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.abPillClose}
-                      onPress={() => {
-                        usePlayerStore.getState().clearAbLoop();
-                        showToast(t('已取消 A-B 循环'));
-                      }}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    >
-                      <MaterialCommunityIcons name="close" size={12} color="#fff" />
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-                {Platform.OS === 'ios' ? (
-                  <View style={styles.iosReplayBarRow}>
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={22}
-                      style={[styles.progressRow, styles.iosProgressGlass, styles.iosProgressGlassFlex]}
-                    >
-                      <Text style={[styles.timeText, { color: adaptiveFg }]}>
-                        {formatPlayTime(shownPos)}
-                      </Text>
-                      <View
-                        ref={progTrackRef}
-                        style={styles.progressTouch}
-                        onLayout={(e) => {
-                          progW.current = e.nativeEvent.layout.width;
-                          progTrackRef.current?.measureInWindow?.((x) => {
-                            progX.current = x;
-                          });
-                        }}
-                        {...progPan.panHandlers}
-                      >
-                        {duration > 0 && heatmap.maxCount > 0 ? (
-                          <View pointerEvents="none" style={styles.heatmapStrip}>
-                            {heatmap.buckets.map((count, idx) => {
-                              const ratio = count / heatmap.maxCount;
-                              const h = count > 0 ? Math.max(2, Math.round(ratio * 13)) : 0;
-                              const isPeak = peakBucketSet.has(idx);
-                              return (
-                                <View key={idx} style={styles.heatmapCol}>
-                                  {h > 0 ? (
-                                    <View
-                                      style={[
-                                        styles.heatmapBar,
-                                        {
-                                          height: h,
-                                          backgroundColor: isPeak ? TINT : adaptiveTrackFg,
-                                        },
-                                      ]}
-                                    />
-                                  ) : null}
-                                </View>
-                              );
-                            })}
-                          </View>
-                        ) : null}
-                        <View
-                          style={[
-                            styles.progressTrackBg,
-                            styles.iosProgressTrack,
-                            { backgroundColor: adaptiveTrackFg },
-                          ]}
-                        >
-                          <View
-                            style={[
-                              styles.progressFill,
-                              styles.iosProgressFill,
-                              { width: `${shownRatio * 100}%`, backgroundColor: adaptiveFg },
-                            ]}
-                          />
-                          {duration > 0 && abLoopStart != null && abLoopEnd != null ? (
-                            <View
-                              pointerEvents="none"
-                              style={[
-                                styles.abRangeBar,
-                                {
-                                  left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
-                                  width: `${Math.max(
-                                    0.5,
-                                    Math.min(100, ((abLoopEnd - abLoopStart) / duration) * 100),
-                                  )}%`,
-                                },
-                              ]}
-                            />
-                          ) : null}
-                        </View>
-                        {duration > 0 && abLoopStart != null ? (
-                          <View
-                            pointerEvents="none"
-                            style={[
-                              styles.abMarker,
-                              {
-                                left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
-                              },
-                            ]}
-                          />
-                        ) : null}
-                        {duration > 0 && abLoopEnd != null ? (
-                          <View
-                            pointerEvents="none"
-                            style={[
-                              styles.abMarker,
-                              {
-                                left: `${Math.max(0, Math.min(100, (abLoopEnd / duration) * 100))}%`,
-                              },
-                            ]}
-                          />
-                        ) : null}
-                        <View
-                          style={[
-                            styles.progressThumb,
-                            styles.iosProgressThumb,
-                            { left: `${shownRatio * 100}%`, backgroundColor: adaptiveFg },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.timeText, { color: adaptiveFg }]}>
-                        {formatPlayTime(duration)}
-                      </Text>
-                    </LiquidGlassView>
-                    <TouchableOpacity
-                      onPress={togglePlay}
-                      activeOpacity={0.85}
-                      accessibilityLabel={playing ? t('暂停') : t('播放')}
-                    >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={22}
-                        style={[styles.pocketCircle, styles.pocketGlassHost]}
-                      >
-                        <MaterialCommunityIcons
-                          name={playing ? 'pause' : 'play'}
-                          size={23}
-                          color={adaptiveFg}
-                          style={!playing ? { marginLeft: 2 } : undefined}
-                        />
-                      </LiquidGlassView>
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <View style={styles.progressRow}>
-                    <Text style={styles.timeText}>{formatPlayTime(shownPos)}</Text>
-                    <View
-                      ref={progTrackRef}
-                      style={styles.progressTouch}
-                      onLayout={(e) => {
-                        progW.current = e.nativeEvent.layout.width;
-                        progTrackRef.current?.measureInWindow?.((x) => {
-                          progX.current = x;
-                        });
-                      }}
-                      {...progPan.panHandlers}
-                    >
-                      {duration > 0 && heatmap.maxCount > 0 ? (
-                        <View pointerEvents="none" style={styles.heatmapStrip}>
-                          {heatmap.buckets.map((count, idx) => {
-                            const ratio = count / heatmap.maxCount;
-                            const h = count > 0 ? Math.max(2, Math.round(ratio * 13)) : 0;
-                            const isPeak = peakBucketSet.has(idx);
-                            return (
-                              <View key={idx} style={styles.heatmapCol}>
-                                {h > 0 ? (
-                                  <View
-                                    style={[
-                                      styles.heatmapBar,
-                                      {
-                                        height: h,
-                                        backgroundColor: isPeak ? TINT : 'rgba(255,255,255,0.42)',
-                                      },
-                                    ]}
-                                  />
-                                ) : null}
-                              </View>
-                            );
-                          })}
-                        </View>
-                      ) : null}
-                      <View style={styles.progressTrackBg}>
-                        <View style={[styles.progressFill, { width: `${shownRatio * 100}%` }]} />
-                        {duration > 0 && abLoopStart != null && abLoopEnd != null ? (
-                          <View
-                            pointerEvents="none"
-                            style={[
-                              styles.abRangeBar,
-                              {
-                                left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
-                                width: `${Math.max(
-                                  0.5,
-                                  Math.min(100, ((abLoopEnd - abLoopStart) / duration) * 100),
-                                )}%`,
-                              },
-                            ]}
-                          />
-                        ) : null}
-                      </View>
-                      {duration > 0 && abLoopStart != null ? (
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.abMarker,
-                            {
-                              left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
-                            },
-                          ]}
-                        />
-                      ) : null}
-                      {duration > 0 && abLoopEnd != null ? (
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.abMarker,
-                            {
-                              left: `${Math.max(0, Math.min(100, (abLoopEnd / duration) * 100))}%`,
-                            },
-                          ]}
-                        />
-                      ) : null}
-                      <View style={[styles.progressThumb, { left: `${shownRatio * 100}%` }]} />
-                    </View>
-                    <Text style={styles.timeText}>{formatPlayTime(duration)}</Text>
-                  </View>
-                )}
-              </>
-            ) : null}
-
-            {!tabletopMode && !pocket && barrageInput ? (
-              <View style={[styles.dockBarrageRow, { marginBottom: Math.round(8 * dockScale) }]}>
-                {barrageInput}
-              </View>
-            ) : null}
-
-            {pocket ? (
-              useVerticalPlayerBar && !isLive ? null : (
-                <View style={styles.pocketBottomRow}>
+          const pocketActionRowNode =
+            pocket && !(useVerticalPlayerBar && !isLive) ? (
+              <View
+                style={[
+                  styles.pocketBottomRow,
+                  isIosTwoRowPocketReplay && styles.pocketActionsAboveProgress,
+                ]}
+              >
                 {!tabletopMode && isLive && barrageInput ? (
                   <View style={styles.pocketInputWrap}>{barrageInput}</View>
                 ) : !useVerticalPlayerBar && (Platform.OS !== 'ios' || isLive) ? (
@@ -2145,9 +2249,12 @@ export function PlayerChrome({
                     )}
                   </TouchableOpacity>
                 ) : null}
-                {!useVerticalPlayerBar && isLive && giftAction ? (
+                {(!useVerticalPlayerBar || moveLiveGiftToBottomBar) && isLive && giftAction ? (
                   <TouchableOpacity
-                    onPress={() => giftAction.onPress()}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      giftAction.onPress();
+                    }}
                     activeOpacity={0.85}
                     accessibilityLabel={t('礼物')}
                   >
@@ -2166,9 +2273,11 @@ export function PlayerChrome({
                       </View>
                     )}
                   </TouchableOpacity>
-                ) : !useVerticalPlayerBar && !isLive ? (
+                ) : null}
+                {!useVerticalPlayerBar && !source.audioOnly ? (
                   <TouchableOpacity
                     onPress={() => {
+                      Keyboard.dismiss();
                       clearGiftEffectQueue();
                       usePlayerStore.getState().setCleanScreen(true);
                     }}
@@ -2192,8 +2301,475 @@ export function PlayerChrome({
                   </TouchableOpacity>
                 ) : null}
               </View>
-              )
-            ) : (
+            ) : null;
+          return (
+        <View style={StyleSheet.absoluteFill} pointerEvents={controlsVisible ? 'box-none' : 'none'}>
+          <ShadeHost
+            pointerEvents="none"
+            style={Platform.OS !== 'ios' ? { opacity: controlsOpacity } : undefined}
+          >
+            <LinearGradient
+              colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.48)']}
+              style={styles.bottomShade}
+            />
+          </ShadeHost>
+          <DockHost
+            style={[
+              styles.dockWrap,
+              {
+                ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
+                paddingLeft: effectiveDockPadLeft,
+                paddingRight: effectiveDockPadRight,
+                paddingBottom: dockBottomPad,
+              },
+            ]}
+            pointerEvents="box-none"
+          >
+            {!isLive ? (
+              <>
+                {abLoopStart != null ? (
+                  <View style={styles.abPillRow} pointerEvents="box-none">
+                    <TouchableOpacity
+                      style={styles.abPill}
+                      onPress={handleToggleAbLoop}
+                      activeOpacity={0.8}
+                    >
+                      <MaterialCommunityIcons name="repeat" size={12} color={TINT} />
+                      <Text style={styles.abPillText}>
+                        {abLoopEnd == null
+                          ? `A ${formatPlayTime(abLoopStart)} · ${t('点按设 B 点')}`
+                          : `A-B ${formatPlayTime(abLoopStart)} ~ ${formatPlayTime(abLoopEnd)}`}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.abPillClose}
+                      onPress={() => {
+                        usePlayerStore.getState().clearAbLoop();
+                        showToast(t('已取消 A-B 循环'));
+                      }}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                    >
+                      <MaterialCommunityIcons name="close" size={12} color="#fff" />
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+                {isIosTwoRowPocketReplay ? pocketActionRowNode : null}
+                {Platform.OS === 'ios' ? (
+                  (() => {
+                    const isSingleRowVod = !pocket;
+                    const pipAction = isSingleRowVod
+                      ? extraActions.find((a) => a.key === 'pip')
+                      : undefined;
+                    const showRateInline = Boolean(
+                      isSingleRowVod && features.rate && !isLive && !useWebKernel,
+                    );
+                    const showDanmakuBtn = Boolean(
+                      isSingleRowVod && features.danmaku && !useWebKernel,
+                    );
+                    const showDownloadBtn = Boolean(
+                      isSingleRowVod && !isLive && showInlineDownload && !relocateVodActionsToRail,
+                    );
+                    const showSnapshotBtn = Boolean(
+                      isSingleRowVod && canCleanSnapshot && !relocateVodActionsToRail,
+                    );
+                    const showDanmakuSearchBtn = Boolean(
+                      isSingleRowVod && !isLive && replayItems && replayItems.length > 0,
+                    );
+                    const showFullscreenBtn = Boolean(
+                      isSingleRowVod && (!inline || fullscreen) && !relocateVodActionsToRail,
+                    );
+                    return (
+                      <View
+                        style={[
+                          styles.iosReplayBarRow,
+                          (isSingleRowVod || isIosTwoRowPocketReplay || useVerticalPlayerBar) &&
+                            styles.iosVodSingleBarRow,
+                        ]}
+                      >
+                        <TouchableOpacity
+                          onPress={togglePlay}
+                          activeOpacity={0.85}
+                          accessibilityLabel={playing ? t('暂停') : t('播放')}
+                        >
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={22}
+                            style={[styles.pocketCircle, styles.pocketGlassHost]}
+                          >
+                            <MaterialCommunityIcons
+                              name={playing ? 'pause' : 'play'}
+                              size={23}
+                              color={adaptiveFg}
+                              style={!playing ? { marginLeft: 2 } : undefined}
+                            />
+                          </LiquidGlassView>
+                        </TouchableOpacity>
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={22}
+                          style={[
+                            styles.progressRow,
+                            styles.iosProgressGlass,
+                            styles.iosProgressGlassFlex,
+                          ]}
+                        >
+                          <Text style={[styles.iosTimeText, { color: adaptiveFg }]}>
+                            {formatPlayTime(shownPos)}
+                          </Text>
+                          <View
+                            ref={progTrackRef}
+                            style={styles.progressTouch}
+                            onLayout={(e) => {
+                              progW.current = e.nativeEvent.layout.width;
+                              progTrackRef.current?.measureInWindow?.((x) => {
+                                progX.current = x;
+                              });
+                            }}
+                            {...progPan.panHandlers}
+                          >
+                            {duration > 0 && heatmap.maxCount > 0 ? (
+                              <View pointerEvents="none" style={styles.heatmapStrip}>
+                                {heatmap.buckets.map((count, idx) => {
+                                  const ratio = count / heatmap.maxCount;
+                                  const h = count > 0 ? Math.max(2, Math.round(ratio * 13)) : 0;
+                                  const isPeak = peakBucketSet.has(idx);
+                                  return (
+                                    <View key={idx} style={styles.heatmapCol}>
+                                      {h > 0 ? (
+                                        <View
+                                          style={[
+                                            styles.heatmapBar,
+                                            {
+                                              height: h,
+                                              backgroundColor: isPeak ? TINT : adaptiveTrackFg,
+                                            },
+                                          ]}
+                                        />
+                                      ) : null}
+                                    </View>
+                                  );
+                                })}
+                              </View>
+                            ) : null}
+                            <View
+                              style={[
+                                styles.progressTrackBg,
+                                styles.iosProgressTrack,
+                                { backgroundColor: adaptiveTrackFg },
+                              ]}
+                            >
+                              <View
+                                style={[
+                                  styles.progressFill,
+                                  styles.iosProgressFill,
+                                  { width: `${shownRatio * 100}%`, backgroundColor: adaptiveFg },
+                                ]}
+                              />
+                              {duration > 0 && abLoopStart != null && abLoopEnd != null ? (
+                                <View
+                                  pointerEvents="none"
+                                  style={[
+                                    styles.abRangeBar,
+                                    {
+                                      left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
+                                      width: `${Math.max(
+                                        0.5,
+                                        Math.min(
+                                          100,
+                                          ((abLoopEnd - abLoopStart) / duration) * 100,
+                                        ),
+                                      )}%`,
+                                    },
+                                  ]}
+                                />
+                              ) : null}
+                            </View>
+                            {duration > 0 && abLoopStart != null ? (
+                              <View
+                                pointerEvents="none"
+                                style={[
+                                  styles.abMarker,
+                                  {
+                                    left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
+                                  },
+                                ]}
+                              />
+                            ) : null}
+                            {duration > 0 && abLoopEnd != null ? (
+                              <View
+                                pointerEvents="none"
+                                style={[
+                                  styles.abMarker,
+                                  {
+                                    left: `${Math.max(0, Math.min(100, (abLoopEnd / duration) * 100))}%`,
+                                  },
+                                ]}
+                              />
+                            ) : null}
+                            <View
+                              style={[
+                                styles.progressThumb,
+                                styles.iosProgressThumb,
+                                { left: `${shownRatio * 100}%`, backgroundColor: adaptiveFg },
+                              ]}
+                            />
+                          </View>
+                          <Text style={[styles.iosTimeText, { color: adaptiveFg }]}>
+                            {formatPlayTime(duration)}
+                          </Text>
+                          {showRateInline ? (
+                            <>
+                              <View
+                                style={[
+                                  styles.iosRateInlineDivider,
+                                  { backgroundColor: adaptiveTrackFg },
+                                ]}
+                              />
+                              <TouchableOpacity
+                                style={styles.iosRateInlineBtn}
+                                onPress={() => setRateSheetVisible(true)}
+                                activeOpacity={0.75}
+                                accessibilityLabel={t('播放速度')}
+                              >
+                                <Text
+                                  style={[
+                                    styles.iosRateInlineText,
+                                    { color: rate !== 1 ? TINT : adaptiveFg },
+                                  ]}
+                                >
+                                  {rate}x
+                                </Text>
+                              </TouchableOpacity>
+                            </>
+                          ) : null}
+                        </LiquidGlassView>
+                        {showDanmakuBtn ? (
+                          <TouchableOpacity
+                            onPress={toggleDanmaku}
+                            activeOpacity={0.85}
+                            accessibilityLabel={t('弹幕')}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={[styles.pocketCircle, styles.pocketGlassHost]}
+                            >
+                              <MaterialCommunityIcons
+                                name={
+                                  danmakuOn
+                                    ? 'comment-text-multiple'
+                                    : 'comment-text-multiple-outline'
+                                }
+                                size={20}
+                                color={danmakuOn ? TINT : adaptiveFg}
+                              />
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        ) : null}
+                        {pipAction ? (
+                          <TouchableOpacity
+                            onPress={() => {
+                              pipAction.onPress();
+                              showControls();
+                            }}
+                            activeOpacity={0.85}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={[styles.pocketCircle, styles.pocketGlassHost]}
+                            >
+                              <MaterialCommunityIcons
+                                name="picture-in-picture-bottom-right-outline"
+                                size={20}
+                                color={adaptiveFg}
+                              />
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        ) : null}
+                        {showDownloadBtn ? (
+                          <TouchableOpacity
+                            onPress={() => void runDownload()}
+                            activeOpacity={0.85}
+                            accessibilityLabel={t('下载录播')}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={[styles.pocketCircle, styles.pocketGlassHost]}
+                            >
+                              <MaterialCommunityIcons
+                                name={dlDone ? 'check-circle-outline' : 'download'}
+                                size={20}
+                                color={dlDone ? '#34C759' : dlActive ? TINT : adaptiveFg}
+                              />
+                              {dlActive ? (
+                                <View style={[styles.dlPctBadge, { top: 2, right: 0 }]}>
+                                  <Text style={styles.dlPctText}>{dlPercent}%</Text>
+                                </View>
+                              ) : null}
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        ) : null}
+                        {showSnapshotBtn ? (
+                          <TouchableOpacity
+                            onPress={runCleanSnapshot}
+                            activeOpacity={0.85}
+                            accessibilityLabel={t('纯净截图')}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={[styles.pocketCircle, styles.pocketGlassHost]}
+                            >
+                              <MaterialCommunityIcons
+                                name="camera-outline"
+                                size={20}
+                                color={adaptiveFg}
+                              />
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        ) : null}
+                        {showDanmakuSearchBtn ? (
+                          <TouchableOpacity
+                            onPress={() => setDanmakuSearchVisible(true)}
+                            activeOpacity={0.85}
+                            accessibilityLabel={t('搜弹幕空降')}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={[styles.pocketCircle, styles.pocketGlassHost]}
+                            >
+                              <MaterialCommunityIcons name="magnify" size={20} color={adaptiveFg} />
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        ) : null}
+                        {showFullscreenBtn ? (
+                          <TouchableOpacity
+                            onPress={handleFullscreenPress}
+                            activeOpacity={0.85}
+                            accessibilityLabel={fullscreenBtnLabel}
+                          >
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={[styles.pocketCircle, styles.pocketGlassHost]}
+                            >
+                              <MaterialCommunityIcons
+                                name={isFullscreenActive ? 'fullscreen-exit' : 'fullscreen'}
+                                size={21}
+                                color={adaptiveFg}
+                              />
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        ) : null}
+                      </View>
+                    );
+                  })()
+                ) : (
+                  <View style={styles.progressRow}>
+                    <Text style={styles.timeText}>{formatPlayTime(shownPos)}</Text>
+                    <View
+                      ref={progTrackRef}
+                      style={styles.progressTouch}
+                      onLayout={(e) => {
+                        progW.current = e.nativeEvent.layout.width;
+                        progTrackRef.current?.measureInWindow?.((x) => {
+                          progX.current = x;
+                        });
+                      }}
+                      {...progPan.panHandlers}
+                    >
+                      {duration > 0 && heatmap.maxCount > 0 ? (
+                        <View pointerEvents="none" style={styles.heatmapStrip}>
+                          {heatmap.buckets.map((count, idx) => {
+                            const ratio = count / heatmap.maxCount;
+                            const h = count > 0 ? Math.max(2, Math.round(ratio * 13)) : 0;
+                            const isPeak = peakBucketSet.has(idx);
+                            return (
+                              <View key={idx} style={styles.heatmapCol}>
+                                {h > 0 ? (
+                                  <View
+                                    style={[
+                                      styles.heatmapBar,
+                                      {
+                                        height: h,
+                                        backgroundColor: isPeak ? TINT : 'rgba(255,255,255,0.42)',
+                                      },
+                                    ]}
+                                  />
+                                ) : null}
+                              </View>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                      <View style={styles.progressTrackBg}>
+                        <View style={[styles.progressFill, { width: `${shownRatio * 100}%` }]} />
+                        {duration > 0 && abLoopStart != null && abLoopEnd != null ? (
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.abRangeBar,
+                              {
+                                left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
+                                width: `${Math.max(
+                                  0.5,
+                                  Math.min(100, ((abLoopEnd - abLoopStart) / duration) * 100),
+                                )}%`,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </View>
+                      {duration > 0 && abLoopStart != null ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.abMarker,
+                            {
+                              left: `${Math.max(0, Math.min(100, (abLoopStart / duration) * 100))}%`,
+                            },
+                          ]}
+                        />
+                      ) : null}
+                      {duration > 0 && abLoopEnd != null ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.abMarker,
+                            {
+                              left: `${Math.max(0, Math.min(100, (abLoopEnd / duration) * 100))}%`,
+                            },
+                          ]}
+                        />
+                      ) : null}
+                      <View style={[styles.progressThumb, { left: `${shownRatio * 100}%` }]} />
+                    </View>
+                    <Text style={styles.timeText}>{formatPlayTime(duration)}</Text>
+                  </View>
+                )}
+              </>
+            ) : null}
+
+            {!tabletopMode && !pocket && barrageInput ? (
+              <View style={[styles.dockBarrageRow, { marginBottom: Math.round(8 * dockScale) }]}>
+                {barrageInput}
+              </View>
+            ) : null}
+
+            {pocket ? (
+              isIosTwoRowPocketReplay ? null : pocketActionRowNode
+            ) : Platform.OS === 'ios' && !isLive ? null : (
               <View style={styles.ctrlRow}>
                 {Platform.OS !== 'ios' || isLive ? (
                   <TouchableOpacity onPress={togglePlay} activeOpacity={0.85}>
@@ -2365,11 +2941,11 @@ export function PlayerChrome({
                       {showFullscreen ? (
                         <TouchableOpacity
                           style={[styles.ctrlBtn, compactCtrlBtn]}
-                          onPress={toggleFullscreen}
+                          onPress={handleFullscreenPress}
                           activeOpacity={0.75}
                         >
                           <MaterialCommunityIcons
-                            name={fullscreen ? 'fullscreen-exit' : 'fullscreen'}
+                            name={isFullscreenActive ? 'fullscreen-exit' : 'fullscreen'}
                             size={21}
                             color={Platform.OS === 'ios' ? adaptiveFg : 'rgba(255,255,255,0.92)'}
                           />
@@ -2400,101 +2976,59 @@ export function PlayerChrome({
 
       {rateSheetVisible ? (
         Platform.OS === 'ios' ? (
-          <Modal
-            visible
-            transparent={false}
-            presentationStyle="formSheet"
-            allowSwipeDismissal
-            animationType="slide"
-            supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-            onRequestClose={() => setRateSheetVisible(false)}
-          >
-            <View style={styles.iosSheetRoot}>
-              <NativeSheetDetent
-                detentHeight={rateSheetHeight}
-                theme={pocket || palette.name === 'dark' ? 'dark' : 'light'}
-                grabberVisible
-              />
-              <ScrollView
-                bounces={false}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.iosSheetScroll}
+          <IosLiquidSheet visible onClose={() => setRateSheetVisible(false)}>
+            <View style={styles.iosSheetHeader}>
+              <Text style={[styles.iosSheetTitle, { color: palette.label }]}>
+                {t('播放速度')}
+              </Text>
+              <Pressable
+                onPress={() => setRateSheetVisible(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={t('关闭')}
               >
-                <View
-                  onLayout={handleRateSheetLayout}
-                  style={[
-                    styles.iosSheetInner,
-                    { paddingBottom: Math.max(24, insets.bottom + 14) },
-                  ]}
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={18}
+                  style={styles.iosSheetCloseBtn}
                 >
-                  <View style={styles.iosSheetHeader}>
-                    <Text
-                      style={[
-                        styles.iosSheetTitle,
-                        { color: pocket || palette.name === 'dark' ? '#FFFFFF' : palette.label },
-                      ]}
-                    >
-                      {t('播放速度')}
-                    </Text>
-                    <Pressable
-                      onPress={() => setRateSheetVisible(false)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('关闭')}
-                    >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={18}
-                        style={styles.iosSheetCloseBtn}
-                      >
-                        <MaterialCommunityIcons
-                          name="close"
-                          size={18}
-                          color={pocket || palette.name === 'dark' ? '#FFFFFF' : palette.label}
-                        />
-                      </LiquidGlassView>
-                    </Pressable>
-                  </View>
-                  <View style={styles.iosRateGrid}>
-                    {RATES.map((r) => {
-                      const active = rate === r;
-                      return (
-                        <Pressable
-                          key={r}
-                          style={styles.iosRateCell}
-                          onPress={() => pickRate(r)}
-                        >
-                          <LiquidGlassView
-                            variant="regular"
-                            interactive
-                            borderRadius={22}
-                            tintColor={active ? palette.tint : undefined}
-                            style={styles.iosRatePill}
-                          >
-                            <Text
-                              style={[
-                                styles.rateChipText,
-                                {
-                                  color: active
-                                    ? palette.onTint
-                                    : pocket || palette.name === 'dark'
-                                      ? '#FFFFFF'
-                                      : palette.label,
-                                },
-                              ]}
-                            >
-                              {r}x
-                            </Text>
-                          </LiquidGlassView>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-              </ScrollView>
+                  <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+                </LiquidGlassView>
+              </Pressable>
             </View>
-          </Modal>
+            <View style={styles.iosRateGrid}>
+              {RATES.map((r) => {
+                const active = rate === r;
+                return (
+                  <Pressable
+                    key={r}
+                    style={styles.iosRateCell}
+                    onPress={() => pickRate(r)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${r}x`}
+                  >
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={22}
+                      tintColor={active ? palette.tint : undefined}
+                      style={styles.iosRatePill}
+                    >
+                      <Text
+                        style={[
+                          styles.rateChipText,
+                          { color: active ? palette.onTint : palette.label },
+                        ]}
+                      >
+                        {r}x
+                      </Text>
+                    </LiquidGlassView>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </IosLiquidSheet>
         ) : (
           <View style={styles.inlineSheetRoot} pointerEvents="auto">
             <TouchableOpacity
@@ -2539,7 +3073,10 @@ export function PlayerChrome({
 
       {moreVisible ? (
         (() => {
-          const isDarkMore = Boolean(pocket) || palette.name === 'dark';
+          const isDarkMore =
+            Platform.OS === 'ios'
+              ? palette.name === 'dark'
+              : Boolean(pocket) || palette.name === 'dark';
           const moreTextColor = isDarkMore ? '#FFFFFF' : palette.label;
           const moreMutedColor = isDarkMore ? 'rgba(255,255,255,0.58)' : palette.labelSecondary;
           const menuItems: Array<{
@@ -2610,15 +3147,32 @@ export function PlayerChrome({
               },
             });
           }
-          if (pocket && (!inline || fullscreen)) {
+          if (
+            pocket &&
+            (!inline || fullscreen) &&
+            (Boolean(dualPane && onTogglePaneFullscreen) || Platform.OS !== 'ios')
+          ) {
             menuItems.push({
               key: 'fullscreen',
-              icon: fullscreen ? 'fullscreen-exit' : 'fullscreen',
-              label: t(fullscreen ? '退出全屏' : '横屏'),
-              active: fullscreen,
+              icon: isFullscreenActive ? 'fullscreen-exit' : 'fullscreen',
+              label: fullscreenBtnLabel,
+              active: isFullscreenActive,
               onPress: () => {
                 setMoreVisible(false);
-                toggleFullscreen();
+                handleFullscreenPress();
+              },
+            });
+          }
+          if (!source.audioOnly && source.kind !== 'audio') {
+            menuItems.push({
+              key: 'video-fill',
+              icon: videoFillMode === 'cover' ? 'fit-to-screen-outline' : 'overscan',
+              label: videoFillMode === 'cover' ? t('保持原比例') : t('铺满'),
+              active: videoFillMode === 'cover',
+              onPress: () => {
+                usePlayerStore.getState().toggleVideoFillMode();
+                setMoreVisible(false);
+                showControls();
               },
             });
           }
@@ -2749,105 +3303,63 @@ export function PlayerChrome({
 
           if (Platform.OS === 'ios') {
             return (
-              <Modal
-                visible
-                transparent={false}
-                presentationStyle="formSheet"
-                allowSwipeDismissal
-                animationType="slide"
-                supportedOrientations={[
-                  'portrait',
-                  'landscape',
-                  'landscape-left',
-                  'landscape-right',
-                ]}
-                onRequestClose={() => setMoreVisible(false)}
-              >
-                <View style={styles.iosSheetRoot}>
-                  <NativeSheetDetent
-                    detentHeight={moreSheetHeight}
-                    theme={isDarkMore ? 'dark' : 'light'}
-                    grabberVisible
-                  />
-                  <ScrollView
-                    bounces={false}
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={styles.iosSheetScroll}
+              <IosLiquidSheet visible onClose={() => setMoreVisible(false)}>
+                <View style={styles.iosSheetHeader}>
+                  <Text style={[styles.iosSheetTitle, { color: moreTextColor }]}>
+                    {t('播放器功能')}
+                  </Text>
+                  <Pressable
+                    onPress={() => setMoreVisible(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('关闭')}
                   >
-                    <View
-                      onLayout={handleMoreSheetLayout}
-                      style={[
-                        styles.iosSheetInner,
-                        { paddingBottom: Math.max(24, insets.bottom + 14) },
-                      ]}
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={18}
+                      style={styles.iosSheetCloseBtn}
                     >
-                      <View style={styles.iosSheetHeader}>
-                        <Text style={[styles.iosSheetTitle, { color: moreTextColor }]}>
-                          {t('播放器功能')}
-                        </Text>
-                        <Pressable
-                          onPress={() => setMoreVisible(false)}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={t('关闭')}
-                        >
-                          <LiquidGlassView
-                            variant="regular"
-                            interactive
-                            borderRadius={18}
-                            style={styles.iosSheetCloseBtn}
-                          >
-                            <MaterialCommunityIcons
-                              name="close"
-                              size={18}
-                              color={moreTextColor}
-                            />
-                          </LiquidGlassView>
-                        </Pressable>
-                      </View>
-                      <View style={styles.iosMoreGrid}>
-                        {menuItems.map((item) => {
-                          const tintActive = Boolean(item.active);
-                          const iconCol = tintActive
-                            ? palette.onTint
-                            : item.muted
-                              ? moreMutedColor
-                              : moreTextColor;
-                          return (
-                            <Pressable
-                              key={item.key}
-                              style={styles.iosMoreCell}
-                              onPress={item.onPress}
-                              accessibilityRole="button"
-                              accessibilityLabel={item.label}
-                            >
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={22}
-                                tintColor={tintActive ? palette.tint : undefined}
-                                style={styles.iosMorePill}
-                              >
-                                <MaterialCommunityIcons
-                                  name={item.icon as any}
-                                  size={20}
-                                  color={iconCol}
-                                />
-                                <Text
-                                  numberOfLines={1}
-                                  style={[styles.iosMorePillText, { color: iconCol }]}
-                                >
-                                  {item.label}
-                                </Text>
-                              </LiquidGlassView>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  </ScrollView>
+                      <MaterialCommunityIcons name="close" size={18} color={moreTextColor} />
+                    </LiquidGlassView>
+                  </Pressable>
                 </View>
-              </Modal>
+                <View style={styles.iosMoreGrid}>
+                  {menuItems.map((item) => {
+                    const tintActive = Boolean(item.active);
+                    const iconCol = tintActive
+                      ? palette.onTint
+                      : item.muted
+                        ? moreMutedColor
+                        : moreTextColor;
+                    return (
+                      <Pressable
+                        key={item.key}
+                        style={styles.iosMoreCell}
+                        onPress={item.onPress}
+                        accessibilityRole="button"
+                        accessibilityLabel={item.label}
+                      >
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={22}
+                          tintColor={tintActive ? palette.tint : undefined}
+                          style={styles.iosMorePill}
+                        >
+                          <MaterialCommunityIcons name={item.icon as any} size={20} color={iconCol} />
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.iosMorePillText, { color: iconCol }]}
+                          >
+                            {item.label}
+                          </Text>
+                        </LiquidGlassView>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </IosLiquidSheet>
             );
           }
 
@@ -2933,201 +3445,399 @@ export function PlayerChrome({
         ]}
       />
       {snapshotPreview && !cardMode ? (
-        <View
-          style={[
-            styles.snapToastCard,
-            {
-              left: Math.max(14, duoStageInsets.left + 8),
-              bottom:
-                Math.max(
-                  pocket ? (navigationInset ?? insets.bottom) : insets.bottom,
-                  Math.round(12 * dockScale),
-                ) + 64,
-            },
-          ]}
-        >
-          <Image
-            source={{ uri: snapshotPreview.fileUri }}
-            style={styles.snapToastThumb}
-            resizeMode="cover"
-          />
-          <View style={styles.snapToastMeta}>
-            <Text style={styles.snapToastTitle} numberOfLines={1}>
-              {t('已存纯净截图')}
-            </Text>
-            <Text style={styles.snapToastDim} numberOfLines={1}>
-              {snapshotPreview.width}×{snapshotPreview.height}
-            </Text>
-          </View>
-          <TouchableOpacity
-            style={styles.snapShareBtn}
-            activeOpacity={0.85}
-            onPress={() => {
-              const uri = snapshotPreview.fileUri;
-              setSnapshotPreview(null);
-              void Sharing.shareAsync(uri, { mimeType: 'image/png' }).catch(() => {});
-            }}
-          >
-            <MaterialCommunityIcons name="share-variant-outline" size={14} color="#fff" />
-            <Text style={styles.snapShareText}>{t('分享')}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => setSnapshotPreview(null)}
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-          >
-            <MaterialCommunityIcons name="close" size={16} color="rgba(255,255,255,0.72)" />
-          </TouchableOpacity>
-        </View>
-      ) : null}
-      <Modal
-        visible={danmakuSearchVisible}
-        transparent
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-        onRequestClose={() => setDanmakuSearchVisible(false)}
-      >
-        <View style={styles.modalShade}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setDanmakuSearchVisible(false)}
-          />
+        Platform.OS === 'ios' ? (
           <View
             style={[
-              styles.danmakuSearchPanel,
+              styles.snapToastOuter,
               {
-                backgroundColor: pocket ? '#181923' : palette.surface,
-                paddingLeft: duoStageInsets.left,
-                paddingRight: duoStageInsets.right,
-                paddingBottom: Math.max(insets.bottom, 20),
+                left: Math.max(14, duoStageInsets.left + 8),
+                bottom: dockBottomPad + 56,
               },
             ]}
           >
-            <View style={styles.moreHeader}>
-              <Text style={[styles.moreTitle, { color: pocket ? '#fff' : palette.label }]}>
-                {t('搜弹幕空降')}
-              </Text>
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={16}
+              style={styles.snapToastGlass}
+            >
+              <Image
+                source={{ uri: snapshotPreview.fileUri }}
+                style={styles.snapToastThumb}
+                resizeMode="cover"
+              />
+              <View style={styles.snapToastMeta}>
+                <Text style={[styles.snapToastTitle, { color: adaptiveFg }]} numberOfLines={1}>
+                  {t('已存纯净截图')}
+                </Text>
+                <Text
+                  style={[styles.snapToastDim, { color: adaptiveFg, opacity: 0.7 }]}
+                  numberOfLines={1}
+                >
+                  {snapshotPreview.width}×{snapshotPreview.height}
+                </Text>
+              </View>
               <TouchableOpacity
-                onPress={() => setDanmakuSearchVisible(false)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={styles.snapShareBtn}
+                activeOpacity={0.85}
+                onPress={() => {
+                  const uri = snapshotPreview.fileUri;
+                  setSnapshotPreview(null);
+                  void Sharing.shareAsync(uri, { mimeType: 'image/png' }).catch(() => {});
+                }}
+              >
+                <MaterialCommunityIcons name="share-variant-outline" size={14} color="#fff" />
+                <Text style={styles.snapShareText}>{t('分享')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setSnapshotPreview(null)}
+                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               >
                 <MaterialCommunityIcons
                   name="close"
-                  size={20}
-                  color={pocket ? 'rgba(255,255,255,0.72)' : palette.labelSecondary}
+                  size={16}
+                  color={adaptiveFg}
+                  style={{ opacity: 0.76 }}
                 />
               </TouchableOpacity>
+            </LiquidGlassView>
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.snapToastCard,
+              {
+                left: Math.max(14, duoStageInsets.left + 8),
+                bottom:
+                  Math.max(
+                    pocket ? (navigationInset ?? insets.bottom) : insets.bottom,
+                    Math.round(12 * dockScale),
+                  ) + 64,
+              },
+            ]}
+          >
+            <Image
+              source={{ uri: snapshotPreview.fileUri }}
+              style={styles.snapToastThumb}
+              resizeMode="cover"
+            />
+            <View style={styles.snapToastMeta}>
+              <Text style={styles.snapToastTitle} numberOfLines={1}>
+                {t('已存纯净截图')}
+              </Text>
+              <Text style={styles.snapToastDim} numberOfLines={1}>
+                {snapshotPreview.width}×{snapshotPreview.height}
+              </Text>
             </View>
-            {heatmapPeaks.length > 0 ? (
-              <View style={styles.peakSection}>
-                <Text
-                  style={[
-                    styles.peakSectionLabel,
-                    { color: pocket ? 'rgba(255,255,255,0.68)' : palette.labelSecondary },
-                  ]}
-                >
-                  {t('高能段落')}
+            <TouchableOpacity
+              style={styles.snapShareBtn}
+              activeOpacity={0.85}
+              onPress={() => {
+                const uri = snapshotPreview.fileUri;
+                setSnapshotPreview(null);
+                void Sharing.shareAsync(uri, { mimeType: 'image/png' }).catch(() => {});
+              }}
+            >
+              <MaterialCommunityIcons name="share-variant-outline" size={14} color="#fff" />
+              <Text style={styles.snapShareText}>{t('分享')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setSnapshotPreview(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            >
+              <MaterialCommunityIcons name="close" size={16} color="rgba(255,255,255,0.72)" />
+            </TouchableOpacity>
+          </View>
+        )
+      ) : null}
+      {danmakuSearchVisible ? (
+        Platform.OS === 'ios' ? (
+          <IosLiquidSheet
+            visible
+            onClose={() => setDanmakuSearchVisible(false)}
+            maxHeightRatio={0.74}
+            scrollable={false}
+          >
+            <View style={styles.danmakuSearchIosInner}>
+              <View style={[styles.iosSheetHeader, styles.danmakuSearchHeaderIos]}>
+                <Text style={[styles.moreTitleIos, { color: palette.label }]}>
+                  {t('搜弹幕空降')}
                 </Text>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.peakChipRow}
+                <TouchableOpacity
+                  onPress={() => setDanmakuSearchVisible(false)}
+                  activeOpacity={0.8}
+                  accessibilityLabel={t('关闭')}
                 >
-                  {heatmapPeaks.map((peak) => (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    style={styles.sheetCloseGlass}
+                  >
+                    <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+                  </LiquidGlassView>
+                </TouchableOpacity>
+              </View>
+              {heatmapPeaks.length > 0 ? (
+                <View style={styles.peakSectionIos}>
+                  <Text style={[styles.peakSectionLabel, { color: palette.labelSecondary }]}>
+                    {t('高能段落')}
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.peakScrollIos}
+                    contentContainerStyle={styles.peakChipRowIos}
+                  >
+                    {heatmapPeaks.map((peak) => (
+                      <LiquidGlassView
+                        key={peak.bucketIndex}
+                        variant="regular"
+                        interactive
+                        borderRadius={17}
+                        tintColor="rgba(255,111,145,0.22)"
+                        style={styles.peakChipIos}
+                      >
+                        <TouchableOpacity
+                          style={styles.peakChipIosTap}
+                          activeOpacity={0.78}
+                          onPress={() => {
+                            setDanmakuSearchVisible(false);
+                            usePlayerStore.getState().setSeekTarget(peak.startSec);
+                            showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
+                          }}
+                        >
+                          <Text style={styles.peakChipText}>
+                            {formatPlayTime(peak.startSec)} · {t('{count}条', { count: peak.count })}
+                          </Text>
+                        </TouchableOpacity>
+                      </LiquidGlassView>
+                    ))}
+                  </ScrollView>
+                </View>
+              ) : null}
+              <LiquidGlassView
+                variant="regular"
+                interactive={false}
+                borderRadius={18}
+                style={styles.danmakuSearchBoxIos}
+              >
+                <MaterialCommunityIcons
+                  name="magnify"
+                  size={18}
+                  color={palette.labelSecondary}
+                />
+                <TextInput
+                  style={[styles.danmakuSearchInput, { color: palette.label }]}
+                  placeholder={t('搜索弹幕关键词或昵称…')}
+                  placeholderTextColor={palette.labelSecondary}
+                  value={danmakuQuery}
+                  onChangeText={setDanmakuQuery}
+                  returnKeyType="search"
+                />
+                {danmakuQuery ? (
+                  <TouchableOpacity onPress={() => setDanmakuQuery('')}>
+                    <MaterialCommunityIcons
+                      name="close-circle"
+                      size={17}
+                      color={palette.labelSecondary}
+                    />
+                  </TouchableOpacity>
+                ) : null}
+              </LiquidGlassView>
+              <FlatList
+                data={danmakuSearchResults}
+                keyExtractor={(item, idx) => `${idx}-${item.time}-${item.userId || item.nick || ''}`}
+                style={[styles.danmakuSearchListWrapIos, { maxHeight: Math.round(screenH * 0.42) }]}
+                contentContainerStyle={styles.danmakuSearchListIos}
+                keyboardShouldPersistTaps="handled"
+                ListEmptyComponent={
+                  <Text style={[styles.danmakuEmpty, { color: palette.labelSecondary }]}>
+                    {t('未找到匹配弹幕')}
+                  </Text>
+                }
+                renderItem={({ item }) => (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={16}
+                    style={styles.danmakuRowIos}
+                  >
                     <TouchableOpacity
-                      key={peak.bucketIndex}
-                      style={[
-                        styles.peakChip,
-                        {
-                          backgroundColor: pocket ? 'rgba(255,111,145,0.18)' : palette.tintSoft,
-                          borderColor: TINT,
-                        },
-                      ]}
+                      style={styles.danmakuRowIosTap}
                       activeOpacity={0.78}
                       onPress={() => {
                         setDanmakuSearchVisible(false);
-                        usePlayerStore.getState().setSeekTarget(peak.startSec);
-                        showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
+                        usePlayerStore.getState().setSeekTarget(item.time);
+                        showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
                       }}
                     >
-                      <Text style={styles.peakChipText}>
-                        {formatPlayTime(peak.startSec)} · {t('{count}条', { count: peak.count })}
+                      <Text style={styles.danmakuRowTime}>{formatPlayTime(item.time)}</Text>
+                      <Text
+                        style={[styles.danmakuRowText, { color: palette.label }]}
+                        numberOfLines={2}
+                      >
+                        {item.nick ? `${item.nick}: ` : ''}
+                        {item.text}
                       </Text>
                     </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-            ) : null}
-            <View
-              style={[
-                styles.danmakuSearchBox,
-                { backgroundColor: pocket ? 'rgba(255,255,255,0.08)' : palette.fill2 },
-              ]}
-            >
-              <MaterialCommunityIcons
-                name="magnify"
-                size={18}
-                color={pocket ? 'rgba(255,255,255,0.55)' : palette.labelTertiary}
+                  </LiquidGlassView>
+                )}
               />
-              <TextInput
-                style={[styles.danmakuSearchInput, { color: pocket ? '#fff' : palette.label }]}
-                placeholder={t('搜索弹幕关键词或昵称…')}
-                placeholderTextColor={pocket ? 'rgba(255,255,255,0.45)' : palette.labelTertiary}
-                value={danmakuQuery}
-                onChangeText={setDanmakuQuery}
-                returnKeyType="search"
+            </View>
+          </IosLiquidSheet>
+        ) : (
+          <Modal
+            visible
+            transparent
+            animationType="slide"
+            supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
+            onRequestClose={() => setDanmakuSearchVisible(false)}
+          >
+            <View style={styles.modalShade}>
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => setDanmakuSearchVisible(false)}
               />
-              {danmakuQuery ? (
-                <TouchableOpacity onPress={() => setDanmakuQuery('')}>
+              <View
+                style={[
+                  styles.danmakuSearchPanel,
+                  {
+                    backgroundColor: pocket ? '#181923' : palette.surface,
+                    paddingLeft: duoStageInsets.left,
+                    paddingRight: duoStageInsets.right,
+                    paddingBottom: Math.max(insets.bottom, 20),
+                  },
+                ]}
+              >
+                <View style={styles.moreHeader}>
+                  <Text style={[styles.moreTitle, { color: pocket ? '#fff' : palette.label }]}>
+                    {t('搜弹幕空降')}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setDanmakuSearchVisible(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <MaterialCommunityIcons
+                      name="close"
+                      size={20}
+                      color={pocket ? 'rgba(255,255,255,0.72)' : palette.labelSecondary}
+                    />
+                  </TouchableOpacity>
+                </View>
+                {heatmapPeaks.length > 0 ? (
+                  <View style={styles.peakSection}>
+                    <Text
+                      style={[
+                        styles.peakSectionLabel,
+                        { color: pocket ? 'rgba(255,255,255,0.68)' : palette.labelSecondary },
+                      ]}
+                    >
+                      {t('高能段落')}
+                    </Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.peakChipRow}
+                    >
+                      {heatmapPeaks.map((peak) => (
+                        <TouchableOpacity
+                          key={peak.bucketIndex}
+                          style={[
+                            styles.peakChip,
+                            {
+                              backgroundColor: pocket ? 'rgba(255,111,145,0.18)' : palette.tintSoft,
+                              borderColor: TINT,
+                            },
+                          ]}
+                          activeOpacity={0.78}
+                          onPress={() => {
+                            setDanmakuSearchVisible(false);
+                            usePlayerStore.getState().setSeekTarget(peak.startSec);
+                            showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
+                          }}
+                        >
+                          <Text style={styles.peakChipText}>
+                            {formatPlayTime(peak.startSec)} · {t('{count}条', { count: peak.count })}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </View>
+                ) : null}
+                <View
+                  style={[
+                    styles.danmakuSearchBox,
+                    { backgroundColor: pocket ? 'rgba(255,255,255,0.08)' : palette.fill2 },
+                  ]}
+                >
                   <MaterialCommunityIcons
-                    name="close-circle"
-                    size={16}
+                    name="magnify"
+                    size={18}
                     color={pocket ? 'rgba(255,255,255,0.55)' : palette.labelTertiary}
                   />
-                </TouchableOpacity>
-              ) : null}
+                  <TextInput
+                    style={[styles.danmakuSearchInput, { color: pocket ? '#fff' : palette.label }]}
+                    placeholder={t('搜索弹幕关键词或昵称…')}
+                    placeholderTextColor={pocket ? 'rgba(255,255,255,0.45)' : palette.labelTertiary}
+                    value={danmakuQuery}
+                    onChangeText={setDanmakuQuery}
+                    returnKeyType="search"
+                  />
+                  {danmakuQuery ? (
+                    <TouchableOpacity onPress={() => setDanmakuQuery('')}>
+                      <MaterialCommunityIcons
+                        name="close-circle"
+                        size={16}
+                        color={pocket ? 'rgba(255,255,255,0.55)' : palette.labelTertiary}
+                      />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+                <FlatList
+                  data={danmakuSearchResults}
+                  keyExtractor={(item, idx) => `${idx}-${item.time}-${item.userId || item.nick || ''}`}
+                  style={{ maxHeight: Math.round(screenH * 0.42) }}
+                  keyboardShouldPersistTaps="handled"
+                  ListEmptyComponent={
+                    <Text
+                      style={[
+                        styles.danmakuEmpty,
+                        { color: pocket ? 'rgba(255,255,255,0.5)' : palette.labelTertiary },
+                      ]}
+                    >
+                      {t('未找到匹配弹幕')}
+                    </Text>
+                  }
+                  renderItem={({ item }) => (
+                    <TouchableOpacity
+                      style={[
+                        styles.danmakuRow,
+                        { borderBottomColor: pocket ? 'rgba(255,255,255,0.08)' : palette.innerStroke },
+                      ]}
+                      activeOpacity={0.75}
+                      onPress={() => {
+                        setDanmakuSearchVisible(false);
+                        usePlayerStore.getState().setSeekTarget(item.time);
+                        showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
+                      }}
+                    >
+                      <Text style={styles.danmakuRowTime}>{formatPlayTime(item.time)}</Text>
+                      <Text
+                        style={[styles.danmakuRowText, { color: pocket ? '#fff' : palette.label }]}
+                        numberOfLines={2}
+                      >
+                        {item.nick ? `${item.nick}: ` : ''}
+                        {item.text}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                />
+              </View>
             </View>
-            <FlatList
-              data={danmakuSearchResults}
-              keyExtractor={(item, idx) => `${idx}-${item.time}-${item.userId || item.nick || ''}`}
-              style={{ maxHeight: Math.round(screenH * 0.42) }}
-              keyboardShouldPersistTaps="handled"
-              ListEmptyComponent={
-                <Text
-                  style={[
-                    styles.danmakuEmpty,
-                    { color: pocket ? 'rgba(255,255,255,0.5)' : palette.labelTertiary },
-                  ]}
-                >
-                  {t('未找到匹配弹幕')}
-                </Text>
-              }
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={[
-                    styles.danmakuRow,
-                    { borderBottomColor: pocket ? 'rgba(255,255,255,0.08)' : palette.innerStroke },
-                  ]}
-                  activeOpacity={0.75}
-                  onPress={() => {
-                    setDanmakuSearchVisible(false);
-                    usePlayerStore.getState().setSeekTarget(item.time);
-                    showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
-                  }}
-                >
-                  <Text style={styles.danmakuRowTime}>{formatPlayTime(item.time)}</Text>
-                  <Text
-                    style={[styles.danmakuRowText, { color: pocket ? '#fff' : palette.label }]}
-                    numberOfLines={2}
-                  >
-                    {item.nick ? `${item.nick}: ` : ''}
-                    {item.text}
-                  </Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
+          </Modal>
+        )
+      ) : null}
     </>
   );
 }
@@ -3159,10 +3869,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  pocketTopCompact: {
+    gap: 6,
+  },
   pocketIdentityWrap: {
-    maxWidth: '46%',
+    maxWidth: '48%',
     minWidth: 0,
     flexShrink: 1,
+  },
+  pocketIdentityWrapCompact: {
+    maxWidth: '58%',
+    minWidth: 108,
   },
   pocketIdentity: {
     height: 44,
@@ -3174,7 +3891,19 @@ const styles = StyleSheet.create({
     paddingRight: 12,
     backgroundColor: 'rgba(20,20,24,0.42)',
   },
+  pocketIdentityCompact: {
+    paddingLeft: 4,
+    paddingRight: 10,
+  },
   pocketAnnounceWrap: { flexShrink: 0 },
+  pocketAnnounceCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pocketAnnouncePill: {
     height: 44,
     flexDirection: 'row',
@@ -3185,11 +3914,18 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     backgroundColor: 'rgba(20,20,24,0.42)',
   },
+  pocketAnnouncePillCompact: {
+    gap: 4,
+    paddingHorizontal: 10,
+  },
   pocketAnnounceText: {
     color: '#fff',
     fontSize: 13,
     fontFamily: fontFamily.system,
     fontWeight: '700',
+  },
+  pocketAnnounceTextCompact: {
+    fontSize: 12.5,
   },
   pocketAvatar: {
     flexShrink: 0,
@@ -3198,6 +3934,12 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderCurve: 'continuous',
     marginRight: 6,
+  },
+  pocketAvatarCompact: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    marginRight: 5,
   },
   pocketAvatarFallback: {
     flexShrink: 0,
@@ -3217,16 +3959,34 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     flexShrink: 1,
   },
-  pocketAudience: {
+  pocketNameCompact: {
+    fontSize: 13,
+  },
+  pocketAudienceRankPill: {
     flexShrink: 0,
     height: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
+    paddingLeft: 11,
+    paddingRight: 6,
     borderRadius: 22,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(20,20,24,0.42)',
+  },
+  pocketAudienceRankPillCompact: {
+    paddingLeft: 9,
+    paddingRight: 5,
+  },
+  pocketAudienceInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  pocketRankAvatarsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
   },
   pocketAudienceText: {
     color: '#fff',
@@ -3235,15 +3995,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     flexShrink: 0,
   },
+  pocketAudienceTextCompact: {
+    fontSize: 12.5,
+  },
   pocketRankWrap: { flexShrink: 0 },
-  pocketRank: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', minHeight: 44 },
   pocketRankAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     borderCurve: 'continuous',
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.8)',
+  },
+  pocketRankAvatarCompact: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
   },
   pocketRankAvatarFallback: {
     alignItems: 'center',
@@ -3272,11 +4039,22 @@ const styles = StyleSheet.create({
   pocketClose: { width: 44, height: 44, borderRadius: 22, borderCurve: 'continuous' },
   titleGlassPill: {
     height: 44,
+    minWidth: 72,
     maxWidth: '68%',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
     borderRadius: 22,
     borderCurve: 'continuous',
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 1,
+  },
+  titleTextIos: {
+    fontSize: 15,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    includeFontPadding: false,
   },
   inlineSheetRoot: {
     ...StyleSheet.absoluteFillObject,
@@ -3350,12 +4128,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     overflow: 'hidden',
   },
-  pocketRankGlass: {
-    height: 44,
-    paddingHorizontal: 6,
-    borderRadius: 22,
-    overflow: 'hidden',
-  },
   pocketComment: {
     maxWidth: '100%',
     minHeight: 32,
@@ -3368,6 +4140,18 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(255,255,255,0.16)',
     backgroundColor: 'rgba(10,11,16,0.64)',
+  },
+  pocketCommentGlassWrap: {
+    maxWidth: '100%',
+    alignSelf: 'flex-start',
+  },
+  pocketCommentGlass: {
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    overflow: 'visible',
+  },
+  pocketCommentTextIos: {
+    fontWeight: '600',
   },
   pocketCommentHighlight: {
     backgroundColor: 'rgba(103,73,187,0.74)',
@@ -3423,8 +4207,15 @@ const styles = StyleSheet.create({
     zIndex: 30,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
     paddingBottom: 24,
     paddingHorizontal: 8,
+  },
+  topBtnIos: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   topBtn: {
     width: 40,
@@ -3711,8 +4502,37 @@ const styles = StyleSheet.create({
   iosProgressGlass: {
     height: 44,
     borderRadius: 22,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     overflow: 'visible',
+  },
+  iosTimeText: {
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    marginHorizontal: 6,
+    minWidth: 38,
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  iosRateInlineDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 16,
+    marginLeft: 4,
+    marginRight: 2,
+  },
+  iosRateInlineBtn: {
+    height: 36,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosRateInlineText: {
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   iosReplayBarRow: {
     flexDirection: 'row',
@@ -3720,12 +4540,92 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 8,
   },
+  iosVodSingleBarRow: {
+    marginBottom: 0,
+  },
+  pocketActionsAboveProgress: {
+    marginBottom: 8,
+  },
+  danmakuSearchIosInner: {
+    overflow: 'visible',
+  },
+  danmakuSearchHeaderIos: {
+    marginBottom: 12,
+  },
+  peakSectionIos: {
+    marginBottom: 8,
+    overflow: 'visible',
+  },
+  peakScrollIos: {
+    marginHorizontal: -20,
+    marginVertical: -6,
+  },
+  peakChipRowIos: {
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  moreTitleIos: {
+    fontSize: 21,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  sheetCloseGlass: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  peakChipIos: {
+    height: 34,
+    overflow: 'visible',
+  },
+  peakChipIosTap: {
+    height: 34,
+    paddingHorizontal: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  danmakuSearchBoxIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 14,
+    marginBottom: 10,
+    overflow: 'visible',
+  },
+  danmakuSearchListWrapIos: {
+    marginHorizontal: -10,
+  },
+  danmakuSearchListIos: {
+    gap: 8,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  danmakuRowIos: {
+    overflow: 'visible',
+  },
+  danmakuRowIosTap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
   iosProgressGlassFlex: {
     flex: 1,
     minWidth: 0,
   },
   tapCatcher: {
     zIndex: 12,
+    backgroundColor: 'rgba(0,0,0,0.001)',
+  },
+  cleanScreenCatcher: {
+    zIndex: 50,
+    backgroundColor: 'rgba(0,0,0,0.001)',
   },
   iosProgressTrack: {
     height: 4,
@@ -3748,9 +4648,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
   },
-  iosSheetRoot: { flex: 1, backgroundColor: 'transparent' },
-  iosSheetScroll: { flexGrow: 1 },
-  iosSheetInner: { paddingHorizontal: 20, paddingTop: 22 },
   iosSheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3758,7 +4655,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   iosSheetTitle: {
-    fontSize: 18,
+    fontSize: 21,
     fontFamily: fontFamily.system,
     fontWeight: '800',
   },
@@ -3814,6 +4711,27 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#FFFFFF',
     zIndex: 80,
+  },
+  snapToastOuter: {
+    position: 'absolute',
+    left: 14,
+    zIndex: 60,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+  },
+  snapToastGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 7,
+    paddingRight: 10,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    overflow: 'visible',
   },
   snapToastCard: {
     position: 'absolute',

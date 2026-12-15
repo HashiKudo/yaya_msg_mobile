@@ -30,8 +30,13 @@ private final class NativeTabBarPassThroughHostView: UIView {
     if hit === self || hit === tbc.view {
       return nil
     }
-    // Accept hits on tabBar or any iOS 26/27 floating platter/loupe overlay owned by UITabBarController,
-    // while passing through hits on the empty content transition wrapper to React Native underneath.
+    // Pass through touches landing directly on any full-screen container (including iOS 27
+    // _UITabContainerView / UITransitionView / UIViewControllerWrapperView), while allowing
+    // super.hitTest to reach compact floating vertical/horizontal tab bar controls inside them.
+    let hitFrame = hit.convert(hit.bounds, to: self)
+    if hitFrame.width >= bounds.width * 0.75 && hitFrame.height >= bounds.height * 0.75 {
+      return nil
+    }
     var cur: UIView? = hit
     while let v = cur, v !== self {
       if v === tbc.tabBar {
@@ -40,7 +45,7 @@ private final class NativeTabBarPassThroughHostView: UIView {
       if let selectedView = tbc.selectedViewController?.view, v === selectedView {
         return nil
       }
-      let cls = String(describing: type(of: v))
+      let cls = NSStringFromClass(type(of: v))
       if cls.contains("TransitionView") || cls.contains("WrapperView") {
         return nil
       }
@@ -101,7 +106,9 @@ final class NativeTabBarCoordinator: NSObject, UITabBarControllerDelegate {
        let host = hostView,
        host.superview != nil,
        existing.parent != nil {
-      host.superview?.bringSubviewToFront(host)
+      if host.superview?.subviews.last !== host {
+        host.superview?.bringSubviewToFront(host)
+      }
       return existing
     }
 
@@ -234,28 +241,29 @@ final class NativeTabBarCoordinator: NSObject, UITabBarControllerDelegate {
     defer { isSyncingFromJS = false }
 
     if let theme {
-      tbc.overrideUserInterfaceStyle = (theme == "dark") ? .dark : .light
+      let desiredStyle: UIUserInterfaceStyle = (theme == "dark") ? .dark : .light
+      if tbc.overrideUserInterfaceStyle != desiredStyle {
+        tbc.overrideUserInterfaceStyle = desiredStyle
+      }
     }
-    if let tint = Self.parseHexColor(tintColorHex) {
+    if appliedTintHex != tintColorHex, let tint = Self.parseHexColor(tintColorHex) {
+      appliedTintHex = tintColorHex
       hostView?.tintColor = tint
       tbc.view.tintColor = tint
       tbc.tabBar.tintColor = tint
-      if appliedTintHex != tintColorHex {
-        appliedTintHex = tintColorHex
-        let appearance = UITabBarAppearance()
-        appearance.configureWithDefaultBackground()
-        let layouts = [
-          appearance.stackedLayoutAppearance,
-          appearance.inlineLayoutAppearance,
-          appearance.compactInlineLayoutAppearance,
-        ]
-        for layout in layouts {
-          layout.selected.iconColor = tint
-          layout.selected.titleTextAttributes = [.foregroundColor: tint]
-        }
-        tbc.tabBar.standardAppearance = appearance
-        tbc.tabBar.scrollEdgeAppearance = appearance
+      let appearance = UITabBarAppearance()
+      appearance.configureWithDefaultBackground()
+      let layouts = [
+        appearance.stackedLayoutAppearance,
+        appearance.inlineLayoutAppearance,
+        appearance.compactInlineLayoutAppearance,
+      ]
+      for layout in layouts {
+        layout.selected.iconColor = tint
+        layout.selected.titleTextAttributes = [.foregroundColor: tint]
       }
+      tbc.tabBar.standardAppearance = appearance
+      tbc.tabBar.scrollEdgeAppearance = appearance
     }
 
     let nextKeys = items.compactMap { $0["key"] as? String }
@@ -284,26 +292,41 @@ final class NativeTabBarCoordinator: NSObject, UITabBarControllerDelegate {
       }
       tbc.tabs = builtTabs
     } else {
-      let applyUpdates = {
-        for item in items {
-          guard let key = item["key"] as? String,
-                let tab = tbc.tab(forIdentifier: key)
-          else { continue }
-          let title = (item["label"] as? String) ?? key
-          if tab.title != title {
-            tab.title = title
-          }
-          let badgeDot = (item["badgeDot"] as? Bool) ?? false
-          let nextBadge: String? = badgeDot ? "" : nil
-          if tab.badgeValue != nextBadge {
-            tab.badgeValue = nextBadge
-          }
+      var hasTabMutation = false
+      for item in items {
+        guard let key = item["key"] as? String,
+              let tab = tbc.tab(forIdentifier: key)
+        else { continue }
+        let title = (item["label"] as? String) ?? key
+        let badgeDot = (item["badgeDot"] as? Bool) ?? false
+        let nextBadge: String? = badgeDot ? "" : nil
+        if tab.title != title || tab.badgeValue != nextBadge {
+          hasTabMutation = true
+          break
         }
       }
-      if #available(iOS 27.0, *) {
-        tbc.performBatchUpdates(applyUpdates)
-      } else {
-        applyUpdates()
+      if hasTabMutation {
+        let applyUpdates = {
+          for item in items {
+            guard let key = item["key"] as? String,
+                  let tab = tbc.tab(forIdentifier: key)
+            else { continue }
+            let title = (item["label"] as? String) ?? key
+            if tab.title != title {
+              tab.title = title
+            }
+            let badgeDot = (item["badgeDot"] as? Bool) ?? false
+            let nextBadge: String? = badgeDot ? "" : nil
+            if tab.badgeValue != nextBadge {
+              tab.badgeValue = nextBadge
+            }
+          }
+        }
+        if #available(iOS 27.0, *) {
+          tbc.performBatchUpdates(applyUpdates)
+        } else {
+          applyUpdates()
+        }
       }
     }
 

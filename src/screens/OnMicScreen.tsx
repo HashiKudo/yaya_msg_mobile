@@ -104,6 +104,7 @@ const OnMicRow = memo(function OnMicRow({
         <GlassSurface
           radius={22}
           role="card"
+          interactive
           frostedOnly
           style={[
             styles.row,

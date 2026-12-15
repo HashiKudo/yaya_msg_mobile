@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, Text, View } from 'react-native';
+import { AppState, Platform, Text, View } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useNavigation } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NetworkImage } from '../../components/NetworkImage';
@@ -159,6 +160,114 @@ export default React.memo(function ResumeModule({
 
   if (!currentTrack || !trackTitle) return null;
 
+  const cardBody = (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <ScalePressable onPress={onOpenPlayer} pressedScale={0.94} hitSlop={4}>
+          <View style={[styles.musicCover, { backgroundColor: palette.tintSoft }]}>
+            {currentTrack?.coverUrl || currentTrack?.cover ? (
+              <NetworkImage
+                source={{ uri: (currentTrack.coverUrl || currentTrack.cover || '') as string }}
+                style={styles.musicCover}
+                resizeMode="cover"
+                thumbnail={AVATAR_THUMB_WIDTH}
+              />
+            ) : (
+              <MaterialCommunityIcons name="music-note" color={palette.tint} size={22} />
+            )}
+          </View>
+        </ScalePressable>
+        <ScalePressable
+          onPress={onOpenPlayer}
+          pressedScale={0.98}
+          style={{ flex: 1, marginHorizontal: 8, minWidth: 0 }}
+        >
+          <Text
+            style={[
+              {
+                fontSize: 16,
+                fontFamily: fontFamily.system,
+                lineHeight: 21,
+                fontWeight: '600',
+              },
+              { color: palette.label },
+            ]}
+            numberOfLines={1}
+          >
+            {trackTitle}
+          </Text>
+          <Text
+            style={[typography.footnote, { color: palette.labelSecondary, marginTop: 2 }]}
+            numberOfLines={1}
+          >
+            {trackArtist || resumeLabel}
+          </Text>
+        </ScalePressable>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <ScalePressable
+            onPress={onPrev}
+            pressedScale={0.9}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            style={[styles.miniBtn, { backgroundColor: 'rgba(128,128,128,0.14)' }]}
+          >
+            <MaterialCommunityIcons name="skip-previous" color={palette.label} size={20} />
+          </ScalePressable>
+          <ScalePressable
+            onPress={onToggle}
+            pressedScale={0.9}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            style={[styles.miniBtn, { backgroundColor: palette.tint }]}
+          >
+            <MaterialCommunityIcons
+              name={
+                playbackState === 'playing'
+                  ? 'pause'
+                  : playbackState === 'loading'
+                    ? 'dots-horizontal'
+                    : 'play'
+              }
+              color={palette.onTint}
+              size={22}
+            />
+          </ScalePressable>
+          <ScalePressable
+            onPress={onNext}
+            pressedScale={0.9}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            style={[styles.miniBtn, { backgroundColor: 'rgba(128,128,128,0.14)' }]}
+          >
+            <MaterialCommunityIcons name="skip-next" color={palette.label} size={20} />
+          </ScalePressable>
+          {playbackState === 'playing' || playbackState === 'paused' ? (
+            <ScalePressable
+              onPress={onStop}
+              pressedScale={0.85}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              style={{ width: 16, height: 30, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <MaterialCommunityIcons name="close" color={palette.labelTertiary} size={15} />
+            </ScalePressable>
+          ) : null}
+        </View>
+      </View>
+
+      {lyricLine !== undefined ? (
+        <ScalePressable onPress={onOpenPlayer} pressedScale={0.99} style={{ marginTop: 6 }}>
+          <MarqueeText
+            text={lyricLine || t('暂无歌词')}
+            style={[typography.footnote, { color: palette.labelSecondary }]}
+            containerStyle={{ minHeight: 17 }}
+            speed={22}
+            pause={1400}
+          />
+        </ScalePressable>
+      ) : (
+        <ResumeLyricLine onPress={onOpenPlayer} />
+      )}
+    </>
+  );
+
   return (
     <View style={styles.sectionOuter}>
       <SectionTitle
@@ -167,113 +276,22 @@ export default React.memo(function ResumeModule({
         actionLabel={t('曲库')}
         onAction={onOpenLibrary}
       />
-      <FadeInView delay={0} duration={320}>
-        <GlassCard strong padding={12} radius={22}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <ScalePressable onPress={onOpenPlayer} pressedScale={0.94} hitSlop={4}>
-              <View style={[styles.musicCover, { backgroundColor: palette.tintSoft }]}>
-                {currentTrack?.coverUrl || currentTrack?.cover ? (
-                  <NetworkImage
-                    source={{ uri: (currentTrack.coverUrl || currentTrack.cover || '') as string }}
-                    style={styles.musicCover}
-                    resizeMode="cover"
-                    thumbnail={AVATAR_THUMB_WIDTH}
-                  />
-                ) : (
-                  <MaterialCommunityIcons name="music-note" color={palette.tint} size={22} />
-                )}
-              </View>
-            </ScalePressable>
-            <ScalePressable
-              onPress={onOpenPlayer}
-              pressedScale={0.98}
-              style={{ flex: 1, marginHorizontal: 8, minWidth: 0 }}
-            >
-              <Text
-                style={[
-                  {
-                    fontSize: 16,
-                    fontFamily: fontFamily.system,
-                    lineHeight: 21,
-                    fontWeight: '600',
-                  },
-                  { color: palette.label },
-                ]}
-                numberOfLines={1}
-              >
-                {trackTitle}
-              </Text>
-              <Text
-                style={[typography.footnote, { color: palette.labelSecondary, marginTop: 2 }]}
-                numberOfLines={1}
-              >
-                {trackArtist || resumeLabel}
-              </Text>
-            </ScalePressable>
-
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <ScalePressable
-                onPress={onPrev}
-                pressedScale={0.9}
-                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                style={[styles.miniBtn, { backgroundColor: 'rgba(128,128,128,0.14)' }]}
-              >
-                <MaterialCommunityIcons name="skip-previous" color={palette.label} size={20} />
-              </ScalePressable>
-              <ScalePressable
-                onPress={onToggle}
-                pressedScale={0.9}
-                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                style={[styles.miniBtn, { backgroundColor: palette.tint }]}
-              >
-                <MaterialCommunityIcons
-                  name={
-                    playbackState === 'playing'
-                      ? 'pause'
-                      : playbackState === 'loading'
-                        ? 'dots-horizontal'
-                        : 'play'
-                  }
-                  color={palette.onTint}
-                  size={22}
-                />
-              </ScalePressable>
-              <ScalePressable
-                onPress={onNext}
-                pressedScale={0.9}
-                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                style={[styles.miniBtn, { backgroundColor: 'rgba(128,128,128,0.14)' }]}
-              >
-                <MaterialCommunityIcons name="skip-next" color={palette.label} size={20} />
-              </ScalePressable>
-              {playbackState === 'playing' || playbackState === 'paused' ? (
-                <ScalePressable
-                  onPress={onStop}
-                  pressedScale={0.85}
-                  hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
-                  style={{ width: 16, height: 30, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <MaterialCommunityIcons name="close" color={palette.labelTertiary} size={15} />
-                </ScalePressable>
-              ) : null}
-            </View>
-          </View>
-
-          {lyricLine !== undefined ? (
-            <ScalePressable onPress={onOpenPlayer} pressedScale={0.99} style={{ marginTop: 6 }}>
-              <MarqueeText
-                text={lyricLine || t('暂无歌词')}
-                style={[typography.footnote, { color: palette.labelSecondary }]}
-                containerStyle={{ minHeight: 17 }}
-                speed={22}
-                pause={1400}
-              />
-            </ScalePressable>
-          ) : (
-            <ResumeLyricLine onPress={onOpenPlayer} />
-          )}
-        </GlassCard>
-      </FadeInView>
+      {Platform.OS === 'ios' ? (
+        <LiquidGlassView
+          variant="regular"
+          interactive={false}
+          borderRadius={22}
+          style={styles.iosResumeGlass}
+        >
+          {cardBody}
+        </LiquidGlassView>
+      ) : (
+        <FadeInView delay={0} duration={320}>
+          <GlassCard strong padding={12} radius={22}>
+            {cardBody}
+          </GlassCard>
+        </FadeInView>
+      )}
     </View>
   );
 });

@@ -13,6 +13,7 @@ import {
   DeviceEventEmitter,
   Modal,
   Platform,
+  PlatformColor,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -60,6 +61,7 @@ import { LiveBarrageBoard } from '../components/LiveBarrageBoard';
 import { useLiveBarrage } from '../hooks/useLiveBarrage';
 import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { MediaCalendarSheet } from '../components/MediaCalendarSheet';
+import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import DanmakuListSheet, { type DanmakuListEntry } from '../components/DanmakuListSheet';
 import { DanmakuItem, parseDanmaku } from '../utils/danmaku';
 import {
@@ -75,6 +77,7 @@ import {
   hydrateFollowedIdsShared,
   mutateFollowedIdShared,
   peekFollowedIdsShared,
+  peekLiveListShared,
   subscribeFollowedIds,
 } from '../services/pocketSharedData';
 import { matchFollowedMember } from './followedRooms/roomDomain';
@@ -117,7 +120,13 @@ import { useI18n } from '../i18n';
 import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
 import { SearchBar } from '../components/SearchBar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import {
+  computeDuoStageInsets,
+  computeSheetOcclusionTop,
+  useDuoLayout,
+  useTabletopLayout,
+} from '../hooks/useDuoLayout';
+import { LiveEndedCard } from '../components/LiveEndedCard';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { isNativeDatePickerAvailable, openNativeDatePicker } from '../native/NativeDatePicker';
 import { UserProfileSheet, type UserProfileTarget } from '../components/UserProfileSheet';
@@ -126,7 +135,7 @@ import { ListBottomSpacer } from '../components/ListBottomSpacer';
 
 type MediaRouteProp = RouteProp<TabParamList, 'Media'>;
 
-const liveSheetPalette = Palettes.dark;
+const LIVE_SHEET_DARK_PALETTE = Palettes.dark;
 
 const MEDIA_GROUPS: { label: string; id: number; match: string }[] = [
   { label: '全部', id: 0, match: '' },
@@ -151,59 +160,6 @@ function selectedMemberIdOf(member: Member | null | undefined): string {
 
 const MEDIA_FOCUS_DEFER_MS = 240;
 const MEDIA_FOCUS_COOLDOWN_MS = 20000;
-
-const sharedLivePulse = new Animated.Value(1);
-let sharedPulseRefs = 0;
-let sharedPulseScreenActive = false;
-let sharedPulseLoop: Animated.CompositeAnimation | null = null;
-
-function syncSharedLivePulse() {
-  const shouldRun = sharedPulseRefs > 0 && sharedPulseScreenActive;
-  if (shouldRun && !sharedPulseLoop) {
-    sharedLivePulse.setValue(1);
-    sharedPulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(sharedLivePulse, { toValue: 0.35, duration: 700, useNativeDriver: true }),
-        Animated.timing(sharedLivePulse, { toValue: 1, duration: 700, useNativeDriver: true }),
-      ]),
-    );
-    sharedPulseLoop.start();
-  } else if (!shouldRun && sharedPulseLoop) {
-    sharedPulseLoop.stop();
-    sharedPulseLoop = null;
-    sharedLivePulse.setValue(1);
-  }
-}
-
-function setMediaPulseActive(active: boolean) {
-  if (sharedPulseScreenActive === active) return;
-  sharedPulseScreenActive = active;
-  syncSharedLivePulse();
-}
-
-function LivePulseDot({ size = 7 }: { size?: number }) {
-  useEffect(() => {
-    sharedPulseRefs += 1;
-    syncSharedLivePulse();
-    return () => {
-      sharedPulseRefs = Math.max(0, sharedPulseRefs - 1);
-      syncSharedLivePulse();
-    };
-  }, []);
-  return (
-    <Animated.View
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size / 2,
-        borderCurve: 'continuous',
-        backgroundColor: '#ff4d4f',
-        marginRight: 4,
-        opacity: sharedLivePulse,
-      }}
-    />
-  );
-}
 
 function MediaGridSkeleton() {
   return (
@@ -231,6 +187,7 @@ export default function MediaScreen() {
   const route = useRoute<MediaRouteProp>();
   const navigation = useNavigation<any>();
   const palette = usePalette();
+  const liveSheetPalette = Platform.OS === 'ios' ? palette : LIVE_SHEET_DARK_PALETTE;
   const { t } = useI18n();
   const setDockHidden = useUiStore((state) => state.setTabBarHidden);
   const setTabBarHidden = useCallback(
@@ -243,37 +200,31 @@ export default function MediaScreen() {
   const token = useSettingsStore((s) => s.settings.p48Token);
   const [showSearch, setShowSearch] = useState(false);
   const [vodList, setVodList] = useState<VODItem[]>([]);
-  const [liveList, setLiveList] = useState<VODItem[]>([]);
+  const initialCachedLives = useMemo(() => {
+    const cached = peekLiveListShared();
+    return cached ? normalizeLiveList(cached) : [];
+  }, []);
+  const [liveList, setLiveList] = useState<VODItem[]>(initialCachedLives);
   const discoveredLives = useDiscoveredLivesStore((s) => s.items);
-  const liveListRef = useRef<VODItem[]>([]);
+  const liveListRef = useRef<VODItem[]>(initialCachedLives);
   liveListRef.current = liveList;
   const vodListRef = useRef<VODItem[]>([]);
   vodListRef.current = vodList;
-  const lastFocusFetchAtRef = useRef<Map<string, number>>(new Map());
+  const lastFocusFetchAtRef = useRef<Map<string, number>>(
+    initialCachedLives.length > 0 ? new Map([['live', Date.now()]]) : new Map(),
+  );
   const lastFollowedFetchAtRef = useRef(0);
-  useEffect(() => {
-    const syncPulse = () => {
-      setMediaPulseActive(navigation.isFocused() && AppState.currentState === 'active');
-    };
-    syncPulse();
-    const offFocus = navigation.addListener('focus', syncPulse);
-    const offBlur = navigation.addListener('blur', () => setMediaPulseActive(false));
-    const appSub = AppState.addEventListener('change', syncPulse);
-    return () => {
-      offFocus();
-      offBlur();
-      appSub.remove();
-      setMediaPulseActive(false);
-    };
-  }, [navigation]);
 
   const liveParamErrorStreakRef = useRef(0);
   const [loading, setLoading] = useState(false);
   const [loadedOnce, setLoadedOnce] = useState<{ live: boolean; vod: boolean }>({
-    live: false,
+    live: initialCachedLives.length > 0,
     vod: false,
   });
-  const loadedOnceRef = useRef<{ live: boolean; vod: boolean }>({ live: false, vod: false });
+  const loadedOnceRef = useRef<{ live: boolean; vod: boolean }>({
+    live: initialCachedLives.length > 0,
+    vod: false,
+  });
   const [, setRefreshing] = useState(false);
   const [, setNextCursor] = useState(0);
   const nextCursorRef = useRef(0);
@@ -656,6 +607,7 @@ export default function MediaScreen() {
       return liveBarrage.items.map((item) => ({
         id: item.id,
         time: 0,
+        sentAt: item.time,
         nick: item.nick || '',
         text: item.text || '',
         kind: item.kind,
@@ -680,6 +632,22 @@ export default function MediaScreen() {
 
   const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
+  const tabletop = useTabletopLayout();
+  const sheetBottomPad = Math.max(10, insets.bottom);
+  const sheetOccTop = computeSheetOcclusionTop(
+    duo,
+    Math.max(10, duo.contentSafeInsets.left),
+    Math.max(10, duo.contentSafeInsets.right),
+  );
+  const occlusionMaxH =
+    sheetOccTop > 0 ? Math.max(200, duo.height - sheetOccTop - sheetBottomPad) : undefined;
+  const tabletopMaxH = tabletop.isTabletop
+    ? Math.max(200, tabletop.bottomHeight - sheetBottomPad - 10)
+    : undefined;
+  const tabletopSheetMaxH =
+    tabletopMaxH && occlusionMaxH
+      ? Math.min(tabletopMaxH, occlusionMaxH)
+      : (tabletopMaxH ?? occlusionMaxH);
   const dockVisible = useBottomDockVisible();
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const hideControlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -879,6 +847,13 @@ export default function MediaScreen() {
   tRef.current = t;
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  const switchTab = useCallback((next: 'live' | 'vod') => {
+    startTransition(() => {
+      setTab(next);
+      setNextCursor(0);
+      setHasMore(true);
+    });
+  }, []);
 
   useEffect(() => {
     const lid = routeParamsRef.current?.playLiveId;
@@ -1017,6 +992,7 @@ export default function MediaScreen() {
     routeParamsRef.current?.playLiveId,
     routeParamsRef.current?.playUrl,
     routeParamsRef.current?.playNonce,
+    switchTab,
   ]);
 
   useFocusEffect(
@@ -1056,6 +1032,7 @@ export default function MediaScreen() {
       append = false,
       silent = false,
       userId?: string | number,
+      forceRefresh = false,
     ) => {
       if (append && loadingRef.current) return;
       const seq = ++fetchSeqRef.current;
@@ -1109,7 +1086,7 @@ export default function MediaScreen() {
         } else {
           res =
             mode === 'live' && Number(finalCursor) === 0 && !hasMemberId
-              ? await fetchLiveListShared({ force: !silent, debug: true })
+              ? await fetchLiveListShared({ force: forceRefresh, debug: true })
               : await pocketApi.getLiveList({
                   next: finalCursor,
                   record: mode === 'vod',
@@ -1178,7 +1155,7 @@ export default function MediaScreen() {
     nextCursorRef.current = 0;
     setHasMore(true);
     const mid = tab === 'vod' ? selectedMemberIdOf(selectedMemberRef.current) : '';
-    void doFetch(tab, 0, false, false, mid || undefined);
+    void doFetch(tab, 0, false, false, mid || undefined, true);
   }, [doFetch, tab]);
 
   useFocusEffect(
@@ -1660,14 +1637,6 @@ export default function MediaScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing?.item?.liveId, playing?.isLive]);
 
-  const switchTab = (next: 'live' | 'vod') => {
-    startTransition(() => {
-      setTab(next);
-      setNextCursor(0);
-      setHasMore(true);
-    });
-  };
-
   useEffect(() => {
     const mode = route.params?.mode;
     if (mode === 'live' || mode === 'vod') {
@@ -1677,7 +1646,7 @@ export default function MediaScreen() {
     }
   }, [route.params?.mode]);
 
-  const refreshList = () => {
+  const refreshList = useCallback(() => {
     setRefreshing(true);
     if (tab === 'live') {
       void useDiscoveredLivesStore.getState().revalidate();
@@ -1685,7 +1654,7 @@ export default function MediaScreen() {
     reloadList();
 
     setRefreshTick((v) => v + 1);
-  };
+  }, [reloadList, tab]);
 
   const loadMore = (silent = false) => {
     if (loading || loadingRef.current || !hasMore) return;
@@ -2026,7 +1995,10 @@ export default function MediaScreen() {
         }
       }
       if (!sent) throw lastErr || new Error(t('送礼失败'));
-      setGiftStatus(t('已送出 {num} 个 {giftName}', { num, giftName: giftName(selectedGift) }));
+      const sentMsg = t('已送出 {num} 个 {giftName}', { num, giftName: giftName(selectedGift) });
+      setGiftStatus(sentMsg);
+      showToast(sentMsg);
+      setGiftVisible(false);
       const money = await pocketApi.getUserMoney().catch(() => null);
       if (money?.content?.moneyTotal !== undefined) setBalance(String(money.content.moneyTotal));
     } catch (err) {
@@ -2260,6 +2232,81 @@ export default function MediaScreen() {
       );
     },
     [gridCols, handleLongPressVodCard, handlePlayCard, palette, t, tab],
+  );
+
+  const openDateFilterPicker = useCallback(() => {
+    if (isNativeDatePickerAvailable()) {
+      const initialYmd = dateFilter
+        ? `${dateFilter.getFullYear()}-${String(dateFilter.getMonth() + 1).padStart(2, '0')}-${String(dateFilter.getDate()).padStart(2, '0')}`
+        : undefined;
+      void openNativeDatePicker(initialYmd).then((picked) => {
+        if (!picked) return;
+        const [y, m, d] = picked.split('-').map(Number);
+        if (y && m && d) {
+          const nextDate = new Date(y, m - 1, d);
+          setDateFilter(nextDate);
+          if (tabRef.current === 'live' && dateKeyOf(nextDate) !== dateKeyOf(new Date())) {
+            switchTab('vod');
+          }
+        }
+      });
+    } else {
+      startTransition(() => setShowCalendar(true));
+    }
+  }, [dateFilter, switchTab]);
+
+  const toggleSearch = useCallback(() => {
+    startTransition(() => setShowSearch((v) => !v));
+  }, []);
+
+  const headerModeOptions = useMemo(
+    () => [
+      { key: 'live' as const, label: t('直播') },
+      { key: 'vod' as const, label: t('录播') },
+    ],
+    [t],
+  );
+
+  const headerLeftNode = useMemo(
+    () => (
+      <GlassSegmented
+        key="media-mode-seg"
+        role="bar"
+        bare
+        options={headerModeOptions}
+        value={tab}
+        onChange={switchTab}
+        height={FLOATING_BAR_HEIGHT}
+        labelFontSize={13}
+        style={styles.headerSeg}
+      />
+    ),
+    [headerModeOptions, switchTab, tab],
+  );
+
+  const headerRightNode = useMemo(
+    () => (
+      <>
+        <FloatingHeaderAction
+          icon="calendar-month"
+          active={!!dateFilter || showCalendar}
+          accessibilityLabel={t('日历')}
+          onPress={openDateFilterPicker}
+        />
+        <FloatingHeaderAction
+          icon={showSearch ? 'close' : 'magnify'}
+          active={showSearch}
+          accessibilityLabel={showSearch ? t('关闭搜索') : t('搜索')}
+          onPress={toggleSearch}
+        />
+        <FloatingHeaderAction
+          icon="refresh"
+          accessibilityLabel={t('刷新')}
+          onPress={refreshList}
+        />
+      </>
+    ),
+    [dateFilter, openDateFilterPicker, refreshList, showCalendar, showSearch, t, toggleSearch],
   );
 
   if (playing && playing.url && isSharePageUrl(String(playing.url))) {
@@ -2577,13 +2624,19 @@ export default function MediaScreen() {
                   : false
               }
 
-              onOpenProfile={(entry) =>
-                setDanmakuProfile({
+              onOpenProfile={(entry) => {
+                const target: UserProfileTarget = {
                   nick: entry.nick,
                   avatar: entry.avatar,
                   userId: entry.userId != null ? String(entry.userId) : undefined,
-                })
-              }
+                };
+                if (Platform.OS === 'ios') {
+                  setShowDanmakuList(false);
+                  setTimeout(() => setDanmakuProfile(target), 260);
+                } else {
+                  setDanmakuProfile(target);
+                }
+              }}
             />
           </PlayerScreen>
         )}
@@ -2609,49 +2662,18 @@ export default function MediaScreen() {
         ) : null}
 
         {liveEnded && !cleanScreen ? (
-          <View style={styles.liveEndedOverlay} pointerEvents="auto">
-            <View style={styles.liveEndedCard}>
-              <MaterialCommunityIcons name="broadcast-off" size={34} color="#FFFFFF" />
-              <Text style={styles.liveEndedTitle}>
-                {playing?.isLive ? t('直播已结束') : t('该录播暂时无法播放')}
-              </Text>
-              <Text style={styles.liveEndedSub} numberOfLines={2}>
-                {playing.title}
-              </Text>
-              {liveSummary ? (
-                <View style={styles.liveEndedSummary}>
-                  <Text style={styles.liveEndedMeta} numberOfLines={1}>
-                    {[liveSummary.member, liveSummary.startTime, liveSummary.duration]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                  {liveSummary.top.length ? (
-                    <View style={styles.liveEndedTop}>
-                      <Text style={styles.liveEndedTopTitle}>{t('贡献榜')}</Text>
-                      {liveSummary.top.map((row, index) => (
-                        <Text key={`${row.name}-${index}`} style={styles.liveEndedTopRow}>
-                          {index + 1}. {row.name} {row.value}
-                        </Text>
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
-              ) : null}
-              <TouchableOpacity
-                onPress={closePlayer}
-                activeOpacity={0.85}
-                style={[styles.liveEndedBtn, { backgroundColor: palette.tint }]}
-              >
-                <Text style={styles.liveEndedBtnText}>{t('返回')}</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+          <LiveEndedCard
+            title={playing?.isLive ? t('直播已结束') : t('该录播暂时无法播放')}
+            subtitle={playing.title}
+            summary={liveSummary}
+            onBack={closePlayer}
+          />
         ) : null}
 
         <UserProfileSheet
           visible={!!danmakuProfile}
           target={danmakuProfile}
-          appearance="dark"
+          appearance={Platform.OS === 'ios' ? 'auto' : 'dark'}
           onClose={() => setDanmakuProfile(null)}
           onOpenChat={({ id, name }) => {
             setDanmakuProfile(null);
@@ -2687,18 +2709,36 @@ export default function MediaScreen() {
           <View
             style={[
               styles.modalShade,
-              Platform.OS === 'ios' && { backgroundColor: 'rgba(0,0,0,0.28)' },
+              { backgroundColor: 'transparent' },
             ]}
           >
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setGiftVisible(false)} />
             {(() => {
+              const iosSheetInk = (
+                Platform.OS === 'ios' ? PlatformColor('label') : liveSheetPalette.label
+              ) as unknown as string;
+              const iosPriceTint =
+                Platform.OS === 'ios' ? '#FF7EA0' : liveSheetPalette.tint;
               const giftSheetBody = (
                 <>
                   <View style={styles.sheetHandle} />
                   <View style={styles.giftHeader}>
-                    <Text style={[styles.giftTitle, { color: liveSheetPalette.label }]}>
-                      {t('直播送礼')}
-                    </Text>
+                    <View style={styles.giftHeaderLeft}>
+                      <Text style={[styles.giftTitle, { color: iosSheetInk }]}>
+                        {t('直播送礼')}
+                      </Text>
+                      {balance ? (
+                        <Text
+                          style={[
+                            styles.giftBalanceText,
+                            { color: liveSheetPalette.tint },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {t('{count} 鸡腿', { count: balance })}
+                        </Text>
+                      ) : null}
+                    </View>
                     <TouchableOpacity
                       onPress={() => setGiftVisible(false)}
                       activeOpacity={0.7}
@@ -2711,13 +2751,12 @@ export default function MediaScreen() {
                           variant="regular"
                           interactive
                           borderRadius={18}
-                          tintColor="rgba(255,255,255,0.12)"
                           style={[styles.sheetCloseBtn, { width: 36, height: 36, borderRadius: 18 }]}
                         >
                           <MaterialCommunityIcons
                             name="close"
                             size={18}
-                            color={liveSheetPalette.label}
+                            color={iosSheetInk}
                           />
                         </LiquidGlassView>
                       ) : (
@@ -2736,16 +2775,97 @@ export default function MediaScreen() {
                       )}
                     </TouchableOpacity>
                   </View>
-                  <Text style={[styles.giftStatus, { color: liveSheetPalette.labelSecondary }]}>
-                    {balance ? `${t('余额：{balance} 鸡腿', { balance })} · ` : ''}
-                    {giftStatus}
-                  </Text>
-                  <ScrollView style={styles.giftGrid}>
+                  {giftStatus && !gifts.length ? (
+                    <Text
+                      style={[
+                        styles.giftStatus,
+                        {
+                          color:
+                            Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary,
+                          opacity: Platform.OS === 'ios' ? 0.84 : 1,
+                          fontWeight: Platform.OS === 'ios' ? '600' : '400',
+                        },
+                      ]}
+                    >
+                      {giftStatus}
+                    </Text>
+                  ) : null}
+                  <ScrollView
+                    style={[
+                      styles.giftGrid,
+                      Platform.OS === 'ios' && styles.iosSheetScrollBleed,
+                      tabletopSheetMaxH
+                        ? { maxHeight: Math.max(120, tabletopSheetMaxH - 180) }
+                        : null,
+                    ]}
+                    contentContainerStyle={
+                      Platform.OS === 'ios' ? styles.iosSheetScrollContent : undefined
+                    }
+                    showsVerticalScrollIndicator={false}
+                  >
                     <View style={styles.giftGridInner}>
                       {gifts.map((gift, gIdx) => {
                         const active =
                           String(selectedGift?.giftId || selectedGift?.id) ===
                           String(gift.giftId || gift.id);
+                        if (Platform.OS === 'ios') {
+                          return (
+                            <TouchableOpacity
+                              key={`${String(gift.giftId || gift.id || 'g')}-${gIdx}`}
+                              style={{ width: '31%' }}
+                              onPress={() => setSelectedGift(gift)}
+                              activeOpacity={0.85}
+                            >
+                              <LiquidGlassView
+                                variant="regular"
+                                interactive
+                                borderRadius={16}
+                                tintColor={active ? liveSheetPalette.tint : undefined}
+                                style={[
+                                  styles.giftItem,
+                                  {
+                                    width: '100%',
+                                    borderWidth: 0,
+                                    backgroundColor: 'transparent',
+                                    overflow: 'visible',
+                                  },
+                                ]}
+                              >
+                                {giftImage(gift) ? (
+                                  <NetworkImage
+                                    source={{ uri: giftImage(gift) }}
+                                    style={styles.giftImage}
+                                    thumbnail={96}
+                                  />
+                                ) : (
+                                  <View
+                                    style={[
+                                      styles.giftImage,
+                                      { backgroundColor: 'rgba(255,255,255,0.14)' },
+                                    ]}
+                                  />
+                                )}
+                                <Text
+                                  style={[
+                                    styles.giftName,
+                                    { color: active ? liveSheetPalette.onTint : iosSheetInk },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {giftName(gift)}
+                                </Text>
+                                <Text
+                                  style={[
+                                    styles.giftCost,
+                                    { color: active ? liveSheetPalette.onTint : iosPriceTint },
+                                  ]}
+                                >
+                                  {t('{count} 鸡腿', { count: giftCost(gift) })}
+                                </Text>
+                              </LiquidGlassView>
+                            </TouchableOpacity>
+                          );
+                        }
                         return (
                           <TouchableOpacity
                             key={`${String(gift.giftId || gift.id || 'g')}-${gIdx}`}
@@ -2793,52 +2913,133 @@ export default function MediaScreen() {
                     </View>
                   </ScrollView>
                   <View style={styles.giftFooter}>
-                    <TextInput
-                      style={[
-                        styles.giftNum,
-                        {
-                          color: liveSheetPalette.label,
-                          borderColor: liveSheetPalette.hairline,
-                          backgroundColor: liveSheetPalette.fill2,
-                        },
-                      ]}
-                      keyboardType="numeric"
-                      value={giftNum}
-                      maxLength={3}
-                      onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
-                    />
-                    <TouchableOpacity
-                      style={[
-                        styles.sendGiftBtn,
-                        {
-                          backgroundColor:
-                            selectedGift && !giftSending
-                              ? liveSheetPalette.tint
-                              : liveSheetPalette.fill3,
-                        },
-                      ]}
-                      onPress={sendGift}
-                      disabled={!selectedGift || giftSending}
-                      activeOpacity={0.85}
-                    >
-                      <Text
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive={false}
+                        borderRadius={16}
+                        style={{
+                          width: 68,
+                          height: 44,
+                          justifyContent: 'center',
+                          overflow: 'visible',
+                        }}
+                      >
+                        <TextInput
+                          style={[
+                            styles.giftNum,
+                            {
+                              width: '100%',
+                              color: iosSheetInk,
+                              borderWidth: 0,
+                              backgroundColor: 'transparent',
+                              paddingHorizontal: 0,
+                              textAlign: 'center',
+                              fontWeight: '700',
+                              fontSize: 16,
+                            },
+                          ]}
+                          keyboardType="numeric"
+                          textAlign="center"
+                          value={giftNum}
+                          maxLength={3}
+                          onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
+                        />
+                      </LiquidGlassView>
+                    ) : (
+                      <TextInput
                         style={[
-                          styles.sendGiftText,
+                          styles.giftNum,
                           {
-                            color:
-                              selectedGift && !giftSending
-                                ? liveSheetPalette.onTint
-                                : liveSheetPalette.labelTertiary,
+                            color: liveSheetPalette.label,
+                            borderColor: liveSheetPalette.hairline,
+                            backgroundColor: liveSheetPalette.fill2,
                           },
                         ]}
+                        keyboardType="numeric"
+                        value={giftNum}
+                        maxLength={3}
+                        onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
+                      />
+                    )}
+                    {Platform.OS === 'ios' ? (
+                      <TouchableOpacity
+                        style={{ flex: 1 }}
+                        onPress={sendGift}
+                        disabled={!selectedGift || giftSending}
+                        activeOpacity={0.85}
                       >
-                        {giftSending
-                          ? t('发送中...')
-                          : selectedGift
-                            ? t('送出 · {count}', { count: selectedGiftTotal })
-                            : t('选择礼物')}
-                      </Text>
-                    </TouchableOpacity>
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive={Boolean(selectedGift && !giftSending)}
+                          borderRadius={22}
+                          tintColor={
+                            selectedGift && !giftSending ? liveSheetPalette.tint : undefined
+                          }
+                          style={[
+                            styles.sendGiftBtn,
+                            {
+                              width: '100%',
+                              borderRadius: 22,
+                              backgroundColor: 'transparent',
+                              overflow: 'visible',
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.sendGiftText,
+                              {
+                                color:
+                                  selectedGift && !giftSending
+                                    ? liveSheetPalette.onTint
+                                    : iosSheetInk,
+                                opacity: selectedGift && !giftSending ? 1 : 0.78,
+                              },
+                            ]}
+                          >
+                            {giftSending
+                              ? t('发送中...')
+                              : selectedGift
+                                ? t('送出 · {count}', { count: selectedGiftTotal })
+                                : t('选择礼物')}
+                          </Text>
+                        </LiquidGlassView>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={[
+                          styles.sendGiftBtn,
+                          {
+                            backgroundColor:
+                              selectedGift && !giftSending
+                                ? liveSheetPalette.tint
+                                : liveSheetPalette.fill3,
+                          },
+                        ]}
+                        onPress={sendGift}
+                        disabled={!selectedGift || giftSending}
+                        activeOpacity={0.85}
+                      >
+                        <Text
+                          style={[
+                            styles.sendGiftText,
+                            {
+                              color:
+                                selectedGift && !giftSending
+                                  ? liveSheetPalette.onTint
+                                  : liveSheetPalette.labelTertiary,
+                            },
+                          ]}
+                        >
+                          {giftSending
+                            ? t('发送中...')
+                            : selectedGift
+                              ? t('送出 · {count}', { count: selectedGiftTotal })
+                              : t('选择礼物')}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                   <TouchableOpacity
                     style={styles.rechargeBtn}
@@ -2848,7 +3049,7 @@ export default function MediaScreen() {
                     }}
                     activeOpacity={0.8}
                   >
-                    <Text style={[styles.rechargeText, { color: liveSheetPalette.tint }]}>
+                    <Text style={[styles.rechargeText, { color: iosPriceTint }]}>
                       {t('余额不足？去充值鸡腿')}
                     </Text>
                   </TouchableOpacity>
@@ -2859,7 +3060,6 @@ export default function MediaScreen() {
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
-                    tintColor="rgba(18,20,28,0.46)"
                     style={[
                       styles.giftPanel,
                       {
@@ -2871,6 +3071,7 @@ export default function MediaScreen() {
                         marginRight: Math.max(10, duoStageInsets.right),
                         marginBottom: Math.max(10, insets.bottom),
                         paddingBottom: 14,
+                        ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
                       },
                     ]}
                   >
@@ -2907,16 +3108,25 @@ export default function MediaScreen() {
           <View
             style={[
               styles.modalShade,
-              Platform.OS === 'ios' && { backgroundColor: 'rgba(0,0,0,0.28)' },
+              { backgroundColor: 'transparent' },
             ]}
           >
             <Pressable style={StyleSheet.absoluteFill} onPress={() => setRankVisible(false)} />
             {(() => {
+              const iosSheetInk = (
+                Platform.OS === 'ios' ? PlatformColor('label') : liveSheetPalette.label
+              ) as unknown as string;
+              const medalColor = (rankNum: number): string => {
+                if (rankNum === 1) return '#F5A623';
+                if (rankNum === 2) return '#8FA3BF';
+                if (rankNum === 3) return '#D98245';
+                return Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.tint;
+              };
               const rankSheetBody = (
                 <>
                   <View style={styles.sheetHandle} />
                   <View style={styles.giftHeader}>
-                    <Text style={[styles.giftTitle, { color: liveSheetPalette.label }]}>
+                    <Text style={[styles.giftTitle, { color: iosSheetInk }]}>
                       {t('贡献榜')}
                     </Text>
                     <TouchableOpacity
@@ -2931,13 +3141,12 @@ export default function MediaScreen() {
                           variant="regular"
                           interactive
                           borderRadius={18}
-                          tintColor="rgba(255,255,255,0.12)"
                           style={[styles.sheetCloseBtn, { width: 36, height: 36, borderRadius: 18 }]}
                         >
                           <MaterialCommunityIcons
                             name="close"
                             size={18}
-                            color={liveSheetPalette.label}
+                            color={iosSheetInk}
                           />
                         </LiquidGlassView>
                       ) : (
@@ -2956,64 +3165,178 @@ export default function MediaScreen() {
                       )}
                     </TouchableOpacity>
                   </View>
-                  <Text style={[styles.giftStatus, { color: liveSheetPalette.labelSecondary }]}>
+                  <Text
+                    style={[
+                      styles.giftStatus,
+                      {
+                        color: Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary,
+                        opacity: Platform.OS === 'ios' ? 0.84 : 1,
+                        fontWeight: Platform.OS === 'ios' ? '600' : '400',
+                      },
+                    ]}
+                  >
                     {rankStatus}
                   </Text>
                   <ScrollView
-                    style={styles.rankList}
+                    style={[
+                      styles.rankList,
+                      Platform.OS === 'ios' && styles.iosSheetScrollBleed,
+                      tabletopSheetMaxH
+                        ? { maxHeight: Math.max(120, tabletopSheetMaxH - 104) }
+                        : null,
+                    ]}
+                    contentContainerStyle={
+                      Platform.OS === 'ios' ? styles.iosSheetScrollContent : undefined
+                    }
                     nestedScrollEnabled
                     overScrollMode="never"
-                    showsVerticalScrollIndicator
+                    showsVerticalScrollIndicator={false}
                   >
-                    {rankRows.map((row, index) => (
-                      <TouchableOpacity
-                        key={`${String(row.userId || row.id || 'u')}-${index}`}
-                        activeOpacity={0.7}
-                        onPress={() =>
-                          setRankProfile({
-                            userId: row.userId ? String(row.userId) : undefined,
-                            nick: row.name,
-                            avatar: row.avatar,
-                            missingIdMessage: t('该用户没有可加载的口袋资料'),
-                          })
-                        }
-                        style={[styles.rankRow, { borderBottomColor: liveSheetPalette.hairline }]}
-                      >
-                        <Text style={[styles.rankNo, { color: liveSheetPalette.tint }]}>
-                          {row.rank || index + 1}
-                        </Text>
-                        {row.avatar ? (
-                          <NetworkImage
-                            source={{ uri: row.avatar }}
-                            style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
-                            thumbnail={64}
-                          />
-                        ) : (
-                          <View
-                            style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
-                          />
-                        )}
-                        <View style={styles.rankInfo}>
-                          <Text
-                            style={[styles.rankName, { color: liveSheetPalette.label }]}
-                            numberOfLines={1}
+                    {rankRows.map((row, index) => {
+                      const rankNum = Number(row.rank) || index + 1;
+                      const noColor = medalColor(rankNum);
+                      const isTop3 = rankNum <= 3;
+                      if (Platform.OS === 'ios') {
+                        return (
+                          <TouchableOpacity
+                            key={`${String(row.userId || row.id || 'u')}-${index}`}
+                            activeOpacity={0.85}
+                            style={{ marginBottom: 8 }}
+                            onPress={() => {
+                              const nextProfile: UserProfileTarget = {
+                                userId: row.userId ? String(row.userId) : undefined,
+                                nick: row.name,
+                                avatar: row.avatar,
+                                missingIdMessage: t('该用户没有可加载的口袋资料'),
+                              };
+                              setRankVisible(false);
+                              setTimeout(() => setRankProfile(nextProfile), 260);
+                            }}
                           >
-                            {row.name}
-                          </Text>
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={16}
+                              style={[
+                                styles.rankRow,
+                                {
+                                  borderBottomWidth: 0,
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 10,
+                                  overflow: 'visible',
+                                },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.rankNo,
+                                  {
+                                    color: noColor,
+                                    fontSize: isTop3 ? 17 : 14,
+                                    fontWeight: isTop3 ? '900' : '700',
+                                    opacity: isTop3 ? 1 : 0.78,
+                                  },
+                                ]}
+                              >
+                                {rankNum}
+                              </Text>
+                              {row.avatar ? (
+                                <NetworkImage
+                                  source={{ uri: row.avatar }}
+                                  style={[styles.rankAvatar, { backgroundColor: 'rgba(255,255,255,0.16)' }]}
+                                  thumbnail={64}
+                                />
+                              ) : (
+                                <View
+                                  style={[styles.rankAvatar, { backgroundColor: 'rgba(255,255,255,0.16)' }]}
+                                />
+                              )}
+                              <View style={styles.rankInfo}>
+                                <Text
+                                  style={[styles.rankName, { color: iosSheetInk }]}
+                                  numberOfLines={1}
+                                >
+                                  {row.name}
+                                </Text>
+                                <Text
+                                  style={[
+                                    styles.rankValue,
+                                    { color: iosSheetInk, opacity: 0.78, fontWeight: '600' },
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {row.value ? t('贡献 {value}', { value: row.value }) : t('贡献用户')}
+                                </Text>
+                              </View>
+                              <MaterialCommunityIcons
+                                name="chevron-right"
+                                size={18}
+                                color={iosSheetInk}
+                                style={{ opacity: 0.65 }}
+                              />
+                            </LiquidGlassView>
+                          </TouchableOpacity>
+                        );
+                      }
+                      return (
+                        <TouchableOpacity
+                          key={`${String(row.userId || row.id || 'u')}-${index}`}
+                          activeOpacity={0.7}
+                          onPress={() =>
+                            setRankProfile({
+                              userId: row.userId ? String(row.userId) : undefined,
+                              nick: row.name,
+                              avatar: row.avatar,
+                              missingIdMessage: t('该用户没有可加载的口袋资料'),
+                            })
+                          }
+                          style={[styles.rankRow, { borderBottomColor: liveSheetPalette.hairline }]}
+                        >
                           <Text
-                            style={[styles.rankValue, { color: liveSheetPalette.labelSecondary }]}
-                            numberOfLines={1}
+                            style={[
+                              styles.rankNo,
+                              {
+                                color: noColor,
+                                fontSize: isTop3 ? 16 : 14,
+                                fontWeight: isTop3 ? '900' : '700',
+                              },
+                            ]}
                           >
-                            {row.value ? t('贡献 {value}', { value: row.value }) : t('贡献用户')}
+                            {rankNum}
                           </Text>
-                        </View>
-                        <MaterialCommunityIcons
-                          name="chevron-right"
-                          size={16}
-                          color={liveSheetPalette.labelTertiary}
-                        />
-                      </TouchableOpacity>
-                    ))}
+                          {row.avatar ? (
+                            <NetworkImage
+                              source={{ uri: row.avatar }}
+                              style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
+                              thumbnail={64}
+                            />
+                          ) : (
+                            <View
+                              style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
+                            />
+                          )}
+                          <View style={styles.rankInfo}>
+                            <Text
+                              style={[styles.rankName, { color: liveSheetPalette.label }]}
+                              numberOfLines={1}
+                            >
+                              {row.name}
+                            </Text>
+                            <Text
+                              style={[styles.rankValue, { color: liveSheetPalette.labelSecondary }]}
+                              numberOfLines={1}
+                            >
+                              {row.value ? t('贡献 {value}', { value: row.value }) : t('贡献用户')}
+                            </Text>
+                          </View>
+                          <MaterialCommunityIcons
+                            name="chevron-right"
+                            size={16}
+                            color={liveSheetPalette.labelTertiary}
+                          />
+                        </TouchableOpacity>
+                      );
+                    })}
                   </ScrollView>
                 </>
               );
@@ -3022,7 +3345,6 @@ export default function MediaScreen() {
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
-                    tintColor="rgba(18,20,28,0.46)"
                     style={[
                       styles.giftPanel,
                       {
@@ -3034,6 +3356,7 @@ export default function MediaScreen() {
                         marginRight: Math.max(10, duoStageInsets.right),
                         marginBottom: Math.max(10, insets.bottom),
                         paddingBottom: 14,
+                        ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
                       },
                     ]}
                   >
@@ -3061,7 +3384,7 @@ export default function MediaScreen() {
         <UserProfileSheet
           visible={!!rankProfile}
           target={rankProfile}
-          appearance="dark"
+          appearance={Platform.OS === 'ios' ? 'auto' : 'dark'}
           onClose={() => setRankProfile(null)}
           onOpenChat={({ id, name }) => {
             setRankProfile(null);
@@ -3081,26 +3404,6 @@ export default function MediaScreen() {
   const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
   const hasTopControls =
     showSearch || !!selectedMember || !!dateFilter || memberHits.length > 0 || !!error;
-  const openDateFilterPicker = () => {
-    if (isNativeDatePickerAvailable()) {
-      const initialYmd = dateFilter
-        ? `${dateFilter.getFullYear()}-${String(dateFilter.getMonth() + 1).padStart(2, '0')}-${String(dateFilter.getDate()).padStart(2, '0')}`
-        : undefined;
-      void openNativeDatePicker(initialYmd).then((picked) => {
-        if (!picked) return;
-        const [y, m, d] = picked.split('-').map(Number);
-        if (y && m && d) {
-          const nextDate = new Date(y, m - 1, d);
-          setDateFilter(nextDate);
-          if (tab === 'live' && dateKeyOf(nextDate) !== dateKeyOf(new Date())) {
-            switchTab('vod');
-          }
-        }
-      });
-    } else {
-      startTransition(() => setShowCalendar(true));
-    }
-  };
 
   return (
     <View
@@ -3112,43 +3415,8 @@ export default function MediaScreen() {
       <FloatingTabHeader
         leftFlush
         leftStyle={styles.headerSeg}
-        left={
-          <GlassSegmented
-            key="media-mode-seg"
-            role="bar"
-            bare
-            options={[
-              { key: 'live', label: t('直播') },
-              { key: 'vod', label: t('录播') },
-            ]}
-            value={tab}
-            onChange={(k) => switchTab(k as 'live' | 'vod')}
-            height={FLOATING_BAR_HEIGHT}
-            labelFontSize={13}
-            style={styles.headerSeg}
-          />
-        }
-        right={
-          <>
-            <FloatingHeaderAction
-              icon="calendar-month"
-              active={!!dateFilter || showCalendar}
-              accessibilityLabel={t('日历')}
-              onPress={openDateFilterPicker}
-            />
-            <FloatingHeaderAction
-              icon={showSearch ? 'close' : 'magnify'}
-              active={showSearch}
-              accessibilityLabel={showSearch ? t('关闭搜索') : t('搜索')}
-              onPress={() => startTransition(() => setShowSearch((v) => !v))}
-            />
-            <FloatingHeaderAction
-              icon="refresh"
-              accessibilityLabel={t('刷新')}
-              onPress={refreshList}
-            />
-          </>
-        }
+        left={headerLeftNode}
+        right={headerRightNode}
       />
 
       {hasTopControls ? (
@@ -3168,64 +3436,161 @@ export default function MediaScreen() {
           {selectedMember || dateFilter ? (
             <View style={styles.activeFilterRow}>
               {selectedMember ? (
-                <TouchableOpacity
-                  onPress={() => setSelectedMember(null)}
-                  style={[styles.memberChip, { backgroundColor: palette.tint }]}
-                  activeOpacity={0.85}
-                >
-                  <Text style={[styles.memberChipText, { color: palette.onTint }]}>
-                    {selectedMember.ownerName}
-                  </Text>
-                  <MaterialCommunityIcons
-                    name="close"
-                    size={15}
-                    color={palette.onTint}
-                    style={{ marginLeft: 5 }}
-                  />
-                </TouchableOpacity>
-              ) : null}
-              {dateFilter ? (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                Platform.OS === 'ios' ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    tintColor={palette.tint}
+                    style={styles.filterGlassPill}
+                  >
+                    <TouchableOpacity
+                      onPress={() => setSelectedMember(null)}
+                      style={styles.filterGlassPillTap}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={[styles.memberChipText, { color: palette.onTint }]}>
+                        {selectedMember.ownerName}
+                      </Text>
+                      <MaterialCommunityIcons
+                        name="close"
+                        size={15}
+                        color={palette.onTint}
+                        style={{ marginLeft: 5 }}
+                      />
+                    </TouchableOpacity>
+                  </LiquidGlassView>
+                ) : (
                   <TouchableOpacity
-                    style={[
-                      styles.dateChip,
-                      { backgroundColor: palette.tintSoft, borderColor: palette.tint },
-                    ]}
-                    onPress={openDateFilterPicker}
+                    onPress={() => setSelectedMember(null)}
+                    style={[styles.memberChip, { backgroundColor: palette.tint }]}
                     activeOpacity={0.85}
                   >
-                    <MaterialCommunityIcons name="calendar-month" size={14} color={palette.tint} />
-                    <Text style={[styles.dateChipText, { color: palette.tint }]}>
-                      {dateKeyOf(dateFilter)}
+                    <Text style={[styles.memberChipText, { color: palette.onTint }]}>
+                      {selectedMember.ownerName}
                     </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setDateFilter(null)}
-                    style={styles.dateChipClear}
-                    activeOpacity={0.85}
-                    accessibilityLabel={t('清除')}
-                  >
                     <MaterialCommunityIcons
-                      name="close-circle"
-                      size={17}
-                      color={palette.labelTertiary}
+                      name="close"
+                      size={15}
+                      color={palette.onTint}
+                      style={{ marginLeft: 5 }}
                     />
                   </TouchableOpacity>
-                </View>
+                )
+              ) : null}
+              {dateFilter ? (
+                Platform.OS === 'ios' ? (
+                  <View style={styles.dateFilterGroupIos}>
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={18}
+                      style={styles.filterGlassPill}
+                    >
+                      <TouchableOpacity
+                        style={styles.filterGlassPillTap}
+                        onPress={openDateFilterPicker}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons
+                          name="calendar-month"
+                          size={15}
+                          color={palette.tint}
+                        />
+                        <Text style={[styles.dateChipTextIos, { color: palette.tint }]}>
+                          {dateKeyOf(dateFilter)}
+                        </Text>
+                      </TouchableOpacity>
+                    </LiquidGlassView>
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={18}
+                      style={styles.dateChipClearGlass}
+                    >
+                      <TouchableOpacity
+                        onPress={() => setDateFilter(null)}
+                        style={styles.dateChipClearGlassTap}
+                        activeOpacity={0.85}
+                        accessibilityLabel={t('清除')}
+                      >
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={16}
+                          color={palette.labelSecondary}
+                        />
+                      </TouchableOpacity>
+                    </LiquidGlassView>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <TouchableOpacity
+                      style={[
+                        styles.dateChip,
+                        { backgroundColor: palette.tintSoft, borderColor: palette.tint },
+                      ]}
+                      onPress={openDateFilterPicker}
+                      activeOpacity={0.85}
+                    >
+                      <MaterialCommunityIcons
+                        name="calendar-month"
+                        size={14}
+                        color={palette.tint}
+                      />
+                      <Text style={[styles.dateChipText, { color: palette.tint }]}>
+                        {dateKeyOf(dateFilter)}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => setDateFilter(null)}
+                      style={styles.dateChipClear}
+                      activeOpacity={0.85}
+                      accessibilityLabel={t('清除')}
+                    >
+                      <MaterialCommunityIcons
+                        name="close-circle"
+                        size={17}
+                        color={palette.labelTertiary}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                )
               ) : null}
               {selectedMember && dateFilter ? (
-                <TouchableOpacity
-                  onPress={() => {
-                    setSelectedMember(null);
-                    setDateFilter(null);
-                  }}
-                  style={[styles.filterResetChip, { backgroundColor: palette.fill2 }]}
-                  activeOpacity={0.85}
-                >
-                  <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
-                    {t('重置')}
-                  </Text>
-                </TouchableOpacity>
+                Platform.OS === 'ios' ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    style={styles.filterGlassPill}
+                  >
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSelectedMember(null);
+                        setDateFilter(null);
+                      }}
+                      style={styles.filterGlassPillTap}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
+                        {t('重置')}
+                      </Text>
+                    </TouchableOpacity>
+                  </LiquidGlassView>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setSelectedMember(null);
+                      setDateFilter(null);
+                    }}
+                    style={[styles.filterResetChip, { backgroundColor: palette.fill2 }]}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
+                      {t('重置')}
+                    </Text>
+                  </TouchableOpacity>
+                )
               ) : null}
             </View>
           ) : null}
@@ -3457,53 +3822,34 @@ const MediaGridCard = React.memo(function MediaGridCard({
                 <MaterialCommunityIcons name="video" size={30} color={palette.labelTertiary} />
               </View>
             )}
-            <View
-              style={[
-                styles.v2Badge,
-                styles.vodGridType,
-                compactCard && { paddingHorizontal: 8, paddingVertical: 4 },
-                { backgroundColor: 'rgba(0,0,0,0.56)' },
-              ]}
-            >
-              <MaterialCommunityIcons
-                name={item.liveType === 2 ? 'radio' : 'video'}
-                size={compactCard ? 12 : 13}
-                color="#FFFFFF"
-                style={{ marginRight: 3 }}
+            <View style={styles.vodGridType}>
+              <LiquidGlassBadge
+                icon={item.liveType === 2 ? 'radio' : 'video'}
+                label={item.liveType === 2 ? t('电台') : t('视频')}
+                size={compactCard ? 'xs' : 'sm'}
+                tone="dark"
+                lightweight
               />
-              <Text style={[styles.v2BadgeText, compactCard && { fontSize: 11 }]}>
-                {item.liveType === 2 ? t('电台') : t('视频')}
-              </Text>
             </View>
 
             <View style={styles.vodBadgeRow}>
               {isVod ? (
                 item.endTime && item.startTime ? (
-                  <View
-                    style={[
-                      styles.v2Badge,
-                      compactCard && { paddingHorizontal: 8, paddingVertical: 4 },
-                      { backgroundColor: 'rgba(0,0,0,0.56)' },
-                    ]}
-                  >
-                    <Text style={[styles.v2BadgeText, compactCard && { fontSize: 11 }]}>
-                      {formatDuration((item.endTime - item.startTime) / 1000)}
-                    </Text>
-                  </View>
+                  <LiquidGlassBadge
+                    label={formatDuration((item.endTime - item.startTime) / 1000)}
+                    size={compactCard ? 'xs' : 'sm'}
+                    tone="dark"
+                    lightweight
+                  />
                 ) : null
               ) : (
-                <View
-                  style={[
-                    styles.v2Badge,
-                    compactCard && { paddingHorizontal: 8, paddingVertical: 4 },
-                    { backgroundColor: 'rgba(0,0,0,0.56)' },
-                  ]}
-                >
-                  <LivePulseDot />
-                  <Text style={[styles.v2BadgeText, compactCard && { fontSize: 11 }]}>
-                    {t('直播中')}
-                  </Text>
-                </View>
+                <LiquidGlassBadge
+                  label={t('直播中')}
+                  live
+                  size={compactCard ? 'xs' : 'sm'}
+                  tone="dark"
+                  lightweight
+                />
               )}
             </View>
 

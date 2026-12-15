@@ -3,20 +3,18 @@ import {
   ActivityIndicator,
   Modal,
   Platform,
-  Pressable,
-  ScrollView,
+  PlatformColor,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
-  type LayoutChangeEvent,
 } from 'react-native';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
-import { NativeSheetDetent } from '../native/NativeSheetDetent';
+import { IosLiquidSheet } from './IosLiquidSheet';
 import { Palettes, usePalette, fontFamily } from '../theme';
 import { useI18n } from '../i18n';
 import { useSettingsStore, useUiStore } from '../store';
@@ -158,14 +156,16 @@ export function UserProfileSheet({
   appearance = 'auto',
 }: UserProfileSheetProps) {
   const palette = usePalette();
-  const p = appearance === 'dark' ? Palettes.dark : palette;
+  // On iOS, native formSheet follows the app window's light/dark theme, so never force Palettes.dark
+  // over a light sheet (which causes white-on-white unreadable text).
+  const p = Platform.OS === 'ios' ? palette : appearance === 'dark' ? Palettes.dark : palette;
   const isDark = p.name === 'dark';
-  const sheetBg = appearance === 'dark' ? 'rgba(24,24,30,0.96)' : palette.surfaceElevated;
+  const sheetBg =
+    Platform.OS !== 'ios' && appearance === 'dark' ? 'rgba(24,24,30,0.96)' : palette.surfaceElevated;
   const insets = useSafeAreaInsets();
   const { t } = useI18n();
   const showToast = useUiStore((state) => state.showToast);
   const [card, setCard] = useState<CardState | null>(null);
-  const [sheetHeight, setSheetHeight] = useState(320);
 
   const seqRef = useRef(0);
 
@@ -302,13 +302,6 @@ export function UserProfileSheet({
     }
   }, [card, onFollowChanged, showToast, t]);
 
-  const handleIosContentLayout = useCallback((e: LayoutChangeEvent) => {
-    const h = Math.ceil(e.nativeEvent.layout.height);
-    if (h >= 180) {
-      setSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(560, h) : prev));
-    }
-  }, []);
-
   const cardAvatar = card?.detail?.avatar || card?.avatar || '';
   const cardName = card?.detail?.name || card?.name || t('未知用户');
   const canFollow = !!card?.id && /^\d+$/.test(card.id);
@@ -317,209 +310,190 @@ export function UserProfileSheet({
     !!onOpenMemberPage &&
     /^\d+$/.test(memberPageId) &&
     !!(target?.member || target?.memberId || card?.isMember || card?.detail?.isStar);
-  const glassNoticeBg = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.42)';
+  const glassNoticeBg = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)';
+  const iosGlassInk = (
+    Platform.OS === 'ios' ? PlatformColor('label') : p.label
+  ) as unknown as string;
 
   if (Platform.OS === 'ios') {
     return (
-      <Modal
-        visible={visible}
-        transparent={false}
-        presentationStyle="formSheet"
-        allowSwipeDismissal
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-        onRequestClose={onClose}
-      >
-        <View style={styles.iosSheetRoot}>
-          <NativeSheetDetent
-            detentHeight={sheetHeight}
-            theme={isDark ? 'dark' : 'light'}
-            grabberVisible
-          />
-          <ScrollView
-            bounces={false}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.iosScrollContent}
-          >
+      <IosLiquidSheet visible={visible} onClose={onClose}>
+        <View style={styles.head}>
+          {cardAvatar ? (
+            <NetworkImage
+              source={{ uri: cardAvatar }}
+              style={[styles.avatar, { backgroundColor: p.fill2 }]}
+              fallbackIcon="account"
+              thumbnail={160}
+            />
+          ) : (
             <View
-              onLayout={handleIosContentLayout}
               style={[
-                styles.iosSheetInner,
-                { paddingBottom: Math.max(22, insets.bottom + 14) },
+                styles.avatar,
+                {
+                  backgroundColor: p.fill2,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
               ]}
             >
-              <View style={styles.head}>
-                {cardAvatar ? (
-                  <NetworkImage
-                    source={{ uri: cardAvatar }}
-                    style={[styles.avatar, { backgroundColor: p.fill2 }]}
-                    fallbackIcon="account"
-                    thumbnail={160}
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.avatar,
-                      {
-                        backgroundColor: p.fill2,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      },
-                    ]}
-                  >
-                    <MaterialCommunityIcons name="account" size={30} color={p.labelTertiary} />
-                  </View>
-                )}
-                <View style={styles.titleWrap}>
-                  <Text style={[styles.name, { color: p.label }]} numberOfLines={1}>
-                    {cardName}
-                  </Text>
-                  <Text style={[styles.meta, { color: p.labelSecondary }]} numberOfLines={1}>
-                    {card?.id && /^\d+$/.test(card.id) ? `${t('用户 ID')}：${card.id}` : ''}
-                    {card?.detail?.level
-                      ? ` · ${t('等级 {level}', { level: card.detail.level })}`
-                      : ''}
-                  </Text>
-                  {card?.isMember || card?.detail?.team || card?.detail?.period ? (
-                    <Text style={[styles.meta, { color: p.tint }]} numberOfLines={1}>
-                      {[
-                        card?.isMember ? t('成员') : '',
-                        card?.detail?.team || '',
-                        card?.detail?.period || '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </Text>
-                  ) : null}
-                </View>
-                <Pressable
-                  onPress={onClose}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('关闭')}
-                >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={18}
-                    style={styles.iosCloseBtn}
-                  >
-                    <MaterialCommunityIcons name="close" size={18} color={p.label} />
-                  </LiquidGlassView>
-                </Pressable>
-              </View>
-
-              {card?.loading ? (
-                <View style={styles.status}>
-                  <ActivityIndicator color={p.tint} />
-                  <Text style={[styles.tip, { color: p.labelSecondary }]}>
-                    {t('正在加载用户资料…')}
-                  </Text>
-                </View>
-              ) : null}
-              {card?.error ? (
-                <View style={[styles.notice, { backgroundColor: glassNoticeBg }]}>
-                  <Text style={[styles.tip, { color: p.labelSecondary }]}>{card.error}</Text>
-                </View>
-              ) : null}
-              {card?.detail?.signature ? (
-                <View style={[styles.notice, { backgroundColor: glassNoticeBg }]}>
-                  <Text style={[styles.tip, { color: p.labelSecondary }]}>
-                    {card.detail.signature}
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.iosStackedActions}>
-                <Pressable
-                  disabled={!card || card.followBusy || !canFollow}
-                  onPress={() => void toggleFollow()}
-                  style={!canFollow ? styles.btnDisabled : undefined}
-                >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={23}
-                    tintColor={card?.following ? undefined : p.tint}
-                    style={styles.iosStackedBtn}
-                  >
-                    <MaterialCommunityIcons
-                      name={card?.following ? 'account-check' : 'account-plus'}
-                      size={17}
-                      color={card?.following ? p.label : p.onTint}
-                    />
-                    <Text
-                      style={[
-                        styles.iosStackedBtnText,
-                        { color: card?.following ? p.label : p.onTint },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {card?.mutual ? t('互相关注') : card?.following ? t('已关注') : t('关注')}
-                    </Text>
-                  </LiquidGlassView>
-                </Pressable>
-
-                {onOpenChat ? (
-                  <Pressable
-                    disabled={!canFollow}
-                    onPress={() => card && canFollow && onOpenChat({ id: card.id, name: cardName })}
-                    style={!canFollow ? styles.btnDisabled : undefined}
-                  >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={23}
-                      style={styles.iosStackedBtn}
-                    >
-                      <MaterialCommunityIcons
-                        name="message-text-outline"
-                        size={17}
-                        color={p.tint}
-                      />
-                      <Text style={[styles.iosStackedBtnText, { color: p.tint }]} numberOfLines={1}>
-                        {t('私信')}
-                      </Text>
-                    </LiquidGlassView>
-                  </Pressable>
-                ) : null}
-
-                {canOpenMemberPage ? (
-                  <Pressable
-                    onPress={() =>
-                      onOpenMemberPage?.({
-                        memberId: memberPageId,
-                        name: cardName,
-                        avatar: cardAvatar,
-                        member: target?.member,
-                      })
-                    }
-                  >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={23}
-                      style={styles.iosStackedBtn}
-                    >
-                      <MaterialCommunityIcons
-                        name="card-account-details-outline"
-                        size={17}
-                        color={p.label}
-                      />
-                      <Text
-                        style={[styles.iosStackedBtnText, { color: p.label }]}
-                        numberOfLines={1}
-                      >
-                        {t('成员档案')}
-                      </Text>
-                    </LiquidGlassView>
-                  </Pressable>
-                ) : null}
-              </View>
+              <MaterialCommunityIcons name="account" size={30} color={iosGlassInk} />
             </View>
-          </ScrollView>
+          )}
+          <View style={styles.titleWrap}>
+            <Text style={[styles.name, { color: iosGlassInk }]} numberOfLines={1}>
+              {cardName}
+            </Text>
+            <Text style={[styles.meta, styles.iosMetaText, { color: iosGlassInk }]} numberOfLines={1}>
+              {card?.id && /^\d+$/.test(card.id) ? `${t('用户 ID')}：${card.id}` : ''}
+              {card?.detail?.level
+                ? ` · ${t('等级 {level}', { level: card.detail.level })}`
+                : ''}
+            </Text>
+            {card?.isMember || card?.detail?.team || card?.detail?.period ? (
+              <Text style={[styles.meta, styles.iosTagText, { color: p.tint }]} numberOfLines={1}>
+                {[
+                  card?.isMember ? t('成员') : '',
+                  card?.detail?.team || '',
+                  card?.detail?.period || '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+            ) : null}
+          </View>
+          <ScalePressable
+            onPress={onClose}
+            pressedScale={0.92}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel={t('关闭')}
+          >
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={18}
+              style={styles.iosCloseBtn}
+            >
+              <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
+            </LiquidGlassView>
+          </ScalePressable>
         </View>
-      </Modal>
+
+        {card?.loading ? (
+          <View style={styles.status}>
+            <ActivityIndicator color={p.tint} />
+            <Text style={[styles.tip, styles.iosMetaText, { color: iosGlassInk }]}>
+              {t('正在加载用户资料…')}
+            </Text>
+          </View>
+        ) : null}
+        {card?.error ? (
+          <View style={[styles.notice, { backgroundColor: glassNoticeBg }]}>
+            <Text style={[styles.tip, styles.iosMetaText, { color: iosGlassInk }]}>
+              {card.error}
+            </Text>
+          </View>
+        ) : null}
+        {card?.detail?.signature ? (
+          <View style={[styles.notice, { backgroundColor: glassNoticeBg }]}>
+            <Text style={[styles.tip, styles.iosMetaText, { color: iosGlassInk }]}>
+              {card.detail.signature}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.iosStackedActions}>
+          <ScalePressable
+            disabled={!card || card.followBusy || !canFollow}
+            onPress={() => void toggleFollow()}
+            pressedScale={0.97}
+            style={!canFollow ? styles.btnDisabled : undefined}
+          >
+            <LiquidGlassView
+              variant="regular"
+              interactive={canFollow}
+              borderRadius={23}
+              tintColor={!card?.following ? p.tint : undefined}
+              style={styles.iosStackedBtn}
+            >
+              <MaterialCommunityIcons
+                name={card?.following ? 'account-check' : 'account-plus'}
+                size={17}
+                color={card?.following ? iosGlassInk : p.onTint}
+              />
+              <Text
+                style={[
+                  styles.iosStackedBtnText,
+                  { color: card?.following ? iosGlassInk : p.onTint },
+                ]}
+                numberOfLines={1}
+              >
+                {card?.mutual ? t('互相关注') : card?.following ? t('已关注') : t('关注')}
+              </Text>
+            </LiquidGlassView>
+          </ScalePressable>
+
+          {onOpenChat ? (
+            <ScalePressable
+              disabled={!canFollow}
+              onPress={() => card && canFollow && onOpenChat({ id: card.id, name: cardName })}
+              pressedScale={0.97}
+              style={!canFollow ? styles.btnDisabled : undefined}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive={canFollow}
+                borderRadius={23}
+                tintColor={p.tint}
+                style={styles.iosStackedBtn}
+              >
+                <MaterialCommunityIcons
+                  name="message-text-outline"
+                  size={17}
+                  color={p.onTint}
+                />
+                <Text style={[styles.iosStackedBtnText, { color: p.onTint }]} numberOfLines={1}>
+                  {t('私信')}
+                </Text>
+              </LiquidGlassView>
+            </ScalePressable>
+          ) : null}
+
+          {canOpenMemberPage ? (
+            <ScalePressable
+              pressedScale={0.97}
+              onPress={() =>
+                onOpenMemberPage?.({
+                  memberId: memberPageId,
+                  name: cardName,
+                  avatar: cardAvatar,
+                  member: target?.member,
+                })
+              }
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={23}
+                style={styles.iosStackedBtn}
+              >
+                <MaterialCommunityIcons
+                  name="card-account-details-outline"
+                  size={17}
+                  color={iosGlassInk}
+                />
+                <Text
+                  style={[styles.iosStackedBtnText, { color: iosGlassInk }]}
+                  numberOfLines={1}
+                >
+                  {t('成员档案')}
+                </Text>
+              </LiquidGlassView>
+            </ScalePressable>
+          ) : null}
+        </View>
+      </IosLiquidSheet>
     );
   }
 
@@ -697,9 +671,6 @@ export function UserProfileSheet({
 }
 
 const styles = StyleSheet.create({
-  iosSheetRoot: { flex: 1, backgroundColor: 'transparent' },
-  iosScrollContent: { flexGrow: 1 },
-  iosSheetInner: { paddingHorizontal: 20, paddingTop: 22 },
   iosCloseBtn: {
     width: 36,
     height: 36,
@@ -707,6 +678,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'visible',
+  },
+  iosMetaText: {
+    opacity: 0.82,
+    fontWeight: '600',
+  },
+  iosTagText: {
+    fontWeight: '700',
   },
   iosStackedActions: {
     marginTop: 18,

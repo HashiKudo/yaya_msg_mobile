@@ -14,11 +14,12 @@ import Reanimated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSequence,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
-import { getNativeSegmentedControl } from '../native/NativeSegmentedControl';
 import { GlassSurface } from './GlassSurface';
 import {
   computeScrollSegmentRects,
@@ -39,22 +40,27 @@ export interface GlassSegmentOption<T extends string> {
 function SelectorCapsule({
   radius,
   dark,
+  tintColor,
   transparentTrack = false,
 }: {
   radius: number;
   dark: boolean;
+  tintColor: string;
   transparentTrack?: boolean;
 }) {
   if (Platform.OS === 'ios') {
     return (
-      <LiquidGlassView
-        variant="clear"
-        interactive
-        borderRadius={radius}
-        tintColor={dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.58)'}
+      <View
+        pointerEvents="none"
         style={[
           StyleSheet.absoluteFill,
-          { borderRadius: radius, borderCurve: 'continuous', overflow: 'visible' },
+          {
+            borderRadius: radius,
+            borderCurve: 'continuous',
+            backgroundColor: tintColor,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.45)',
+          },
         ]}
       />
     );
@@ -138,9 +144,11 @@ export function GlassSegmented<T extends string>({
   const initialCellW =
     explicitTrackW > 0 && options.length > 0 ? (explicitTrackW - pad * 2) / options.length : 0;
 
+  const segHeight = Platform.OS === 'ios' ? Math.max(36, height) : height;
   const posSV = useSharedValue(idx * initialCellW);
   const dragStartSV = useSharedValue(0);
   const dragScaleSV = useSharedValue(1);
+  const transitSV = useSharedValue(0);
   const draggingSV = useSharedValue(false);
   const followFingerSV = useSharedValue(false);
   const cellWSV = useSharedValue(initialCellW);
@@ -194,6 +202,10 @@ export function GlassSegmented<T extends string>({
       const target = idx * cellW;
       if (layoutReady && idxChanged) {
         posSV.value = withSpring(target, SEGMENT_SPRING);
+        transitSV.value = withSequence(
+          withTiming(1, { duration: 100 }),
+          withTiming(0, { duration: 240 }),
+        );
       } else {
         posSV.value = target;
       }
@@ -221,7 +233,8 @@ export function GlassSegmented<T extends string>({
         const pillLeft = pad + curIdx * cw;
         const pillRight = pillLeft + cw;
         draggingSV.value = true;
-        dragScaleSV.value = withSpring(1.018, { damping: 28, stiffness: 360 });
+        dragScaleSV.value = withSpring(1.035, { damping: 24, stiffness: 360 });
+        transitSV.value = withTiming(1, { duration: 90 });
 
         if (e.x >= pillLeft - 6 && e.x <= pillRight + 6) {
           followFingerSV.value = false;
@@ -251,6 +264,7 @@ export function GlassSegmented<T extends string>({
         const n = countSV.value;
         draggingSV.value = false;
         dragScaleSV.value = withSpring(1, SEGMENT_SPRING);
+        transitSV.value = withTiming(0, { duration: 220 });
         if (cw <= 0 || n <= 0) return;
         const curIdx = idxSV.value;
         if (!success) {
@@ -281,8 +295,12 @@ export function GlassSegmented<T extends string>({
         const n = countSV.value;
         if (cw <= 0 || n <= 0) return;
         const h = Math.min(n - 1, Math.max(0, Math.floor((e.x - pad) / cw)));
-        posSV.value = withSpring(h * cw, SEGMENT_SPRING);
         if (h !== idxSV.value) {
+          posSV.value = withSpring(h * cw, SEGMENT_SPRING);
+          transitSV.value = withSequence(
+            withTiming(1, { duration: 100 }),
+            withTiming(0, { duration: 240 }),
+          );
           runOnJS(commitIndex)(h);
         }
       });
@@ -298,48 +316,31 @@ export function GlassSegmented<T extends string>({
     followFingerSV,
     idxSV,
     posSV,
+    transitSV,
   ]);
 
   const pillAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: posSV.value }, { scale: dragScaleSV.value }],
+    transform: [
+      { translateX: posSV.value },
+      { scale: dragScaleSV.value + transitSV.value * 0.03 },
+    ],
+    shadowOpacity: Platform.OS === 'ios' ? transitSV.value * 0.16 : 0,
   }));
 
-  const nativeLabels = useMemo(
-    () => options.map((o) => (o.dot ? `${o.label} •` : o.label)),
-    [options],
-  );
-  const handleNativeChange = useCallback(
-    (e: { nativeEvent: { selectedIndex: number } }) => {
-      const nextIdx = e.nativeEvent.selectedIndex;
-      const target = optionsRef.current[nextIdx];
-      if (target && target.key !== optionsRef.current[idxRef.current]?.key) {
-        onChangeRef.current(target.key);
-      }
-    },
-    [],
-  );
+  const loupeSheenStyle = useAnimatedStyle(() => ({
+    opacity: transitSV.value,
+  }));
 
   if (!options.length) return null;
 
-  const NativeSegmented = getNativeSegmentedControl();
-  if (NativeSegmented && !bare) {
-    return (
-      <NativeSegmented
-        values={nativeLabels}
-        selectedIndex={idx}
-        tintColorHex={palette.tint}
-        theme={palette.name === 'dark' ? 'dark' : 'light'}
-        fontSize={labelFontSize}
-        onSegmentChange={handleNativeChange}
-        style={[styles.nativeTrack, { height: Math.max(36, height) }, style]}
-      />
-    );
-  }
+  const isIos = Platform.OS === 'ios';
+  const isDark = palette.name === 'dark';
+  const pillRadius = (segHeight - pad * 2) / 2;
 
   const segmentedContent = (
     <GestureDetector gesture={composedGesture}>
       <View
-        style={[styles.row, bare ? { height } : null]}
+        style={[styles.row, bare ? { height: segHeight } : null]}
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
           if (w > 0 && options.length > 0 && prevCellWRef.current === 0) {
@@ -359,19 +360,42 @@ export function GlassSegmented<T extends string>({
             pointerEvents="none"
             style={[
               styles.pillPos,
+              isIos && styles.iosPillShadow,
               {
                 left: pad,
                 width: cellW,
-                height: height - pad * 2,
+                height: segHeight - pad * 2,
+                borderRadius: pillRadius,
               },
               pillAnimatedStyle,
             ]}
           >
             <SelectorCapsule
-              radius={(height - pad * 2) / 2}
-              dark={palette.name === 'dark'}
+              radius={pillRadius}
+              dark={isDark}
+              tintColor={palette.tint}
               transparentTrack={role === 'bar'}
             />
+            {isIos ? (
+              <Reanimated.View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    borderRadius: pillRadius,
+                    borderCurve: 'continuous',
+                    backgroundColor: isDark
+                      ? 'rgba(255,255,255,0.24)'
+                      : 'rgba(255,255,255,0.72)',
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: isDark
+                      ? 'rgba(255,255,255,0.34)'
+                      : 'rgba(255,255,255,0.92)',
+                  },
+                  loupeSheenStyle,
+                ]}
+              />
+            ) : null}
           </Reanimated.View>
         ) : null}
         {options.map((o) => {
@@ -386,22 +410,33 @@ export function GlassSegmented<T extends string>({
               accessibilityState={{ selected: active }}
             >
               <View style={styles.labelWrap}>
-                {o.dot ? <View style={[styles.optDot, { backgroundColor: palette.tint }]} /> : null}
+                {o.dot ? (
+                  <View
+                    style={[
+                      styles.optDot,
+                      { backgroundColor: isIos && active ? palette.onTint : palette.tint },
+                    ]}
+                  />
+                ) : null}
                 <Text
                   numberOfLines={1}
                   style={[
                     styles.label,
                     {
                       fontSize: labelFontSize,
-                      color: active
-                        ? palette.tint
-                        : role === 'bar'
-                          ? palette.name === 'light'
-                            ? palette.label
-                            : 'rgba(255,255,255,0.78)'
-                          : palette.labelSecondary,
+                      color: isIos
+                        ? active
+                          ? palette.onTint
+                          : palette.label
+                        : active
+                          ? palette.tint
+                          : role === 'bar'
+                            ? !isDark
+                              ? palette.label
+                              : 'rgba(255,255,255,0.78)'
+                            : palette.labelSecondary,
                     },
-                    active && styles.labelActive,
+                    active ? styles.labelActive : isIos ? styles.iosLabelIdle : null,
                   ]}
                 >
                   {o.label}
@@ -416,6 +451,19 @@ export function GlassSegmented<T extends string>({
 
   if (bare) {
     return segmentedContent;
+  }
+
+  if (isIos) {
+    return (
+      <LiquidGlassView
+        variant="regular"
+        interactive
+        borderRadius={segHeight / 2}
+        style={[styles.iosTrackGlass, { height: segHeight }, style]}
+      >
+        {segmentedContent}
+      </LiquidGlassView>
+    );
   }
 
   return (
@@ -455,15 +503,28 @@ const styles = StyleSheet.create({
   scrollCell: { paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
 
   track: { overflow: 'hidden', alignSelf: 'stretch' },
-  nativeTrack: { alignSelf: 'stretch', overflow: 'visible' },
+  iosTrackGlass: {
+    alignSelf: 'stretch',
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  iosPillShadow: {
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowRadius: 8,
+  },
+  iosLabelIdle: {
+    fontWeight: '600',
+    opacity: 0.86,
+  },
   nativeScrollOuter: { overflow: 'visible', alignSelf: 'stretch' },
-  nativeScrollView: { overflow: 'visible' },
+  nativeScrollView: { overflow: 'visible', marginVertical: -8 },
   nativeScrollContent: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingVertical: 2,
-    paddingHorizontal: 2,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
   },
   nativeGlassPill: {
     paddingHorizontal: 14,
@@ -621,50 +682,22 @@ export function GlassSegmentedScroll<T extends string>({
     }
   }, [activeRect, layoutState.contentW, scrollX, value, viewportW]);
 
-  const idx = Math.max(
-    0,
-    options.findIndex((o) => o.key === value),
-  );
-  const nativeScrollLabels = useMemo(
-    () => options.map((o) => (o.dot ? `${o.label} •` : o.label)),
-    [options],
-  );
-  const optionsScrollRef = useRef(options);
-  optionsScrollRef.current = options;
-  const onChangeScrollRef = useRef(onChange);
-  onChangeScrollRef.current = onChange;
-  const idxScrollRef = useRef(idx);
-  idxScrollRef.current = idx;
-  const handleNativeScrollChange = useCallback(
-    (e: { nativeEvent: { selectedIndex: number } }) => {
-      const nextIdx = e.nativeEvent.selectedIndex;
-      const target = optionsScrollRef.current[nextIdx];
-      if (target && target.key !== optionsScrollRef.current[idxScrollRef.current]?.key) {
-        onChangeScrollRef.current(target.key);
-      }
-    },
-    [],
-  );
-
   if (!options.length) return null;
 
-  const NativeSegmented = getNativeSegmentedControl();
   if (Platform.OS === 'ios') {
     const segHeight = Math.max(36, height);
-    const totalChars = nativeScrollLabels.reduce((sum, label) => sum + label.length, 0);
-    // UISegmentedControl is ideal for 2-3 short options; for long/scrollable lists
-    // (weeks, team filters, etc.), render a smoothly scrollable strip of interactive Liquid Glass pills.
-    if (NativeSegmented && options.length <= 3 && totalChars <= 12) {
+    const totalChars = options.reduce((sum, o) => sum + o.label.length, 0);
+    // For 2-3 short options, use the unified Liquid Glass stadium segmented control.
+    if (options.length <= 3 && totalChars <= 12) {
       return (
-        <NativeSegmented
-          values={nativeScrollLabels}
-          selectedIndex={idx}
-          tintColorHex={palette.tint}
-          theme={palette.name === 'dark' ? 'dark' : 'light'}
-          fontSize={labelFontSize}
-          apportionWidths
-          onSegmentChange={handleNativeScrollChange}
-          style={[styles.nativeTrack, { height: segHeight }, style]}
+        <GlassSegmented
+          options={options}
+          value={value}
+          onChange={onChange}
+          height={segHeight}
+          labelFontSize={labelFontSize}
+          role={role}
+          style={style}
         />
       );
     }
@@ -780,6 +813,7 @@ export function GlassSegmentedScroll<T extends string>({
               <SelectorCapsule
                 radius={(height - SCROLL_PAD * 2) / 2}
                 dark={palette.name === 'dark'}
+                tintColor={palette.tint}
                 transparentTrack={role === 'bar'}
               />
             </Reanimated.View>

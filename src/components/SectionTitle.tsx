@@ -23,7 +23,11 @@ export function SectionTitle({
       <View style={styles.left}>
         {icon ? (
           <View style={[styles.iconChip, { backgroundColor: palette.tintSoft }]}>
-            <MaterialCommunityIcons name={icon} size={11} color={palette.tint} />
+            <MaterialCommunityIcons
+              name={icon}
+              size={Platform.OS === 'ios' ? 16 : 11}
+              color={palette.tint}
+            />
           </View>
         ) : (
           <View style={[styles.dot, { backgroundColor: palette.tint }]} />
@@ -38,7 +42,11 @@ export function SectionTitle({
         >
           <View style={styles.left}>
             <Text style={[styles.action, { color: palette.tint }]}>{actionLabel}</Text>
-            <MaterialCommunityIcons name="chevron-right" color={palette.tint} size={15} />
+            <MaterialCommunityIcons
+              name="chevron-right"
+              color={palette.tint}
+              size={Platform.OS === 'ios' ? 18 : 15}
+            />
           </View>
         </ScalePressable>
       ) : null}
@@ -51,28 +59,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: Platform.OS === 'ios' ? 12 : 8,
   },
   left: { flexDirection: 'row', alignItems: 'center' },
   iconChip: {
-    width: 20,
-    height: 20,
-    borderRadius: 7,
+    width: Platform.OS === 'ios' ? 28 : 20,
+    height: Platform.OS === 'ios' ? 28 : 20,
+    borderRadius: Platform.OS === 'ios' ? 9 : 7,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 7,
+    marginRight: Platform.OS === 'ios' ? 9 : 7,
   },
   dot: { width: 3, height: 16, borderRadius: 1.5, borderCurve: 'continuous', marginRight: 8 },
   title: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 19 : 13,
     fontFamily: fontFamily.system,
-    fontWeight: '600',
-    letterSpacing: Platform.OS === 'android' ? 0 : 0.3,
+    fontWeight: Platform.OS === 'ios' ? '800' : '600',
+    letterSpacing: Platform.OS === 'android' ? 0 : Platform.OS === 'ios' ? -0.25 : 0.3,
     includeFontPadding: false,
   },
   action: {
-    fontSize: 11,
+    fontSize: Platform.OS === 'ios' ? 14.5 : 11,
     fontFamily: fontFamily.system,
     fontWeight: '600',
     marginRight: 2,

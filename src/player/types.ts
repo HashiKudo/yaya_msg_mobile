@@ -103,4 +103,7 @@ export interface PlayerScreenProps {
 
   chromeHidden?: boolean;
   liveTransitionKey?: number;
+  dualPane?: boolean;
+  paneExpanded?: boolean;
+  onTogglePaneFullscreen?: () => void;
 }

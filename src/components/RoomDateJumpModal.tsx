@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
 import { useSystemInsets } from '../hooks/useSafeAreaInsets';
 import { fontFamily, radii, usePalette } from '../theme';
 import { formatLocalDateKey, type RoomMessageDateFilter } from '../utils/roomTimeline';
+import { IosLiquidSheet } from './IosLiquidSheet';
 import { ScalePressable } from './Motion';
 
 export interface RoomDateJumpModalProps {
@@ -118,6 +120,188 @@ export function RoomDateJumpModal({
     onSelectDate(next);
     onClose();
   };
+
+  if (Platform.OS === 'ios') {
+    const isDark = palette.name === 'dark';
+    const subtleInk = isDark ? 'rgba(255,255,255,0.62)' : 'rgba(15,23,42,0.58)';
+    const todayBg = isDark ? 'rgba(255,111,145,0.22)' : 'rgba(255,111,145,0.16)';
+    return (
+      <IosLiquidSheet visible={visible} onClose={onClose}>
+        <View style={styles.iosContent}>
+          <View style={styles.header}>
+            <View style={styles.headerLeft}>
+              <MaterialCommunityIcons
+                name="calendar-month-outline"
+                size={20}
+                color={palette.tint}
+              />
+              <Text style={[styles.iosTitle, { color: palette.label }]}>
+                {t('按日期跳转消息')}
+              </Text>
+            </View>
+            <ScalePressable
+              pressedScale={0.92}
+              onPress={onClose}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('关闭')}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={18}
+                style={styles.iosCloseBtn}
+              >
+                <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+              </LiquidGlassView>
+            </ScalePressable>
+          </View>
+
+          <View style={styles.iosQuickRow}>
+            {quickOptions.map((opt) => {
+              const active = selectedDate === opt.key;
+              return (
+                <ScalePressable
+                  key={opt.key}
+                  pressedScale={0.95}
+                  onPress={() => chooseAndClose(opt.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={opt.label}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={17}
+                    tintColor={active ? palette.tint : undefined}
+                    style={styles.iosQuickChip}
+                  >
+                    <Text
+                      style={[
+                        styles.iosQuickChipText,
+                        { color: active ? palette.onTint : palette.label },
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </LiquidGlassView>
+                </ScalePressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.monthBar}>
+            <ScalePressable
+              pressedScale={0.9}
+              onPress={handlePrevMonth}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={17}
+                style={styles.iosMonthNavBtn}
+              >
+                <MaterialCommunityIcons name="chevron-left" size={20} color={palette.label} />
+              </LiquidGlassView>
+            </ScalePressable>
+            <Text style={[styles.iosMonthLabel, { color: palette.label }]}>
+              {t('{year}年{month}月', { year: viewYear, month: viewMonth + 1 })}
+            </Text>
+            <ScalePressable
+              pressedScale={0.9}
+              disabled={!canGoNext}
+              onPress={handleNextMonth}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive={canGoNext}
+                borderRadius={17}
+                style={styles.iosMonthNavBtn}
+              >
+                <MaterialCommunityIcons
+                  name="chevron-right"
+                  size={20}
+                  color={canGoNext ? palette.label : subtleInk}
+                  style={!canGoNext ? styles.iosNavIconDisabled : undefined}
+                />
+              </LiquidGlassView>
+            </ScalePressable>
+          </View>
+
+          <View style={styles.weekRow}>
+            {weekdays.map((wd) => (
+              <Text key={wd} style={[styles.iosWeekText, { color: subtleInk }]}>
+                {wd}
+              </Text>
+            ))}
+          </View>
+
+          <View style={styles.grid}>
+            {calendarCells.map((cell, idx) => {
+              if (!cell) {
+                return <View key={`empty:${idx}`} style={styles.iosDayCellSlot} />;
+              }
+              return (
+                <ScalePressable
+                  key={cell.key}
+                  pressedScale={0.92}
+                  disabled={cell.disabled}
+                  onPress={() => chooseAndClose(cell.key)}
+                  style={[
+                    styles.iosDayCellSlot,
+                    styles.dayCellBtn,
+                    cell.selected
+                      ? { backgroundColor: palette.tint }
+                      : cell.isToday
+                        ? { backgroundColor: todayBg }
+                        : null,
+                    cell.disabled ? styles.dayCellDisabled : null,
+                  ]}
+                >
+                  <Text
+                    allowFontScaling={false}
+                    style={[
+                      styles.iosDayNum,
+                      {
+                        color: cell.selected
+                          ? palette.onTint
+                          : cell.isToday
+                            ? palette.tint
+                            : cell.count > 0
+                              ? palette.label
+                              : subtleInk,
+                      },
+                      cell.count > 0 || cell.selected || cell.isToday ? styles.dayNumBold : null,
+                    ]}
+                  >
+                    {cell.day}
+                  </Text>
+                  <View
+                    style={[
+                      styles.dot,
+                      {
+                        backgroundColor:
+                          cell.count > 0
+                            ? cell.selected
+                              ? palette.onTint
+                              : palette.tint
+                            : 'transparent',
+                      },
+                    ]}
+                  />
+                </ScalePressable>
+              );
+            })}
+          </View>
+
+          <Text style={[styles.iosHint, { color: subtleInk }]}>
+            {t('带圆点日期表示当前已加载消息，选定日期后将自动回溯拉取该日记录')}
+          </Text>
+        </View>
+      </IosLiquidSheet>
+    );
+  }
 
   return (
     <Modal
@@ -324,7 +508,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   title: {
-    fontSize: 15,
+    fontSize: Platform.OS === 'ios' ? 21 : 15,
     fontFamily: fontFamily.system,
     fontWeight: '800',
   },
@@ -422,6 +606,82 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: fontFamily.system,
     lineHeight: 16,
+    textAlign: 'center',
+  },
+  iosContent: {
+    gap: 12,
+  },
+  iosTitle: {
+    fontSize: 18,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+  },
+  iosCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosQuickRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  iosQuickChip: {
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosQuickChipText: {
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  iosMonthNavBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosNavIconDisabled: {
+    opacity: 0.4,
+  },
+  iosMonthLabel: {
+    fontSize: 16,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  iosWeekText: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+  },
+  iosDayCellSlot: {
+    width: '14.2857%',
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosDayNum: {
+    fontSize: 15,
+    fontFamily: fontFamily.system,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  iosHint: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    lineHeight: 17,
     textAlign: 'center',
   },
 });

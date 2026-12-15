@@ -4,6 +4,7 @@ import {
   Modal,
   PanResponder,
   Platform,
+  PlatformColor,
   Pressable,
   StyleSheet,
   Text,
@@ -13,17 +14,21 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '../i18n';
-import { fontFamily } from '../theme';
+import { fontFamily, usePalette } from '../theme';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { GlassSegmented } from './GlassSegmented';
+import { IosLiquidSheet } from './IosLiquidSheet';
 
 export interface DanmakuListEntry {
   id: string;
 
   time: number;
+
+  sentAt?: number;
 
   nick: string;
 
@@ -69,6 +74,15 @@ function fmtTime(sec: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(ss)}` : `${pad(m)}:${pad(ss)}`;
 }
 
+function fmtClockTime(ms?: number): string {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const d = new Date(n < 1e12 ? n * 1000 : n);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 function kindColor(kind: string | undefined): string | null {
   switch (kind) {
     case 'member':
@@ -97,8 +111,12 @@ export function DanmakuListSheet({
   onOpenProfile,
 }: DanmakuListSheetProps) {
   const { t } = useI18n();
+  const palette = usePalette();
   const insets = useSafeAreaInsets();
   const { height: screenH } = useWindowDimensions();
+  const iosGlassInk = (
+    Platform.OS === 'ios' ? PlatformColor('label') : 'rgba(255,255,255,0.92)'
+  ) as unknown as string;
 
   const MIN_H = Math.round(screenH * 0.3);
   const MAX_H = Math.round(screenH * 0.86);
@@ -236,6 +254,57 @@ export function DanmakuListSheet({
     ({ item, index }: { item: DanmakuListEntry; index: number }) => {
       const accent = kindColor(item.kind);
       const isActive = index === activeIndex;
+      if (Platform.OS === 'ios') {
+        const iosAccent =
+          item.kind === 'enter' || item.kind === 'system' ? undefined : accent;
+        const mutedSystem = item.kind === 'enter' || item.kind === 'system';
+        return (
+          <Pressable onPress={() => jumpTo(item)} style={styles.iosRowOuter}>
+            <LiquidGlassView
+              variant="regular"
+              interactive={Boolean(!live && onSeek)}
+              borderRadius={14}
+              tintColor={isActive ? 'rgba(255,111,165,0.28)' : undefined}
+              style={styles.iosRowGlass}
+            >
+              {isActive ? <View style={styles.activeBar} /> : null}
+              {live ? null : (
+                <Text
+                  style={[
+                    styles.time,
+                    { color: isActive ? palette.tint : iosGlassInk, opacity: isActive ? 1 : 0.65 },
+                  ]}
+                >
+                  {fmtTime(item.time)}
+                </Text>
+              )}
+              <Text style={[styles.iosRowText, { color: iosGlassInk, opacity: mutedSystem ? 0.68 : 1 }]}>
+                <Text
+                  style={[styles.iosNick, { color: iosAccent || iosGlassInk }]}
+                  onPress={(e) => {
+                    e?.stopPropagation?.();
+                    if (!item.nick) return;
+                    if (onOpenProfile) onOpenProfile(item);
+                    else filterByUser(item.nick);
+                  }}
+                  suppressHighlighting
+                >
+                  {item.nick ? `${item.nick}：` : ''}
+                </Text>
+                <Text style={iosAccent ? { color: iosAccent } : undefined}>{item.text}</Text>
+              </Text>
+              {live && item.sentAt ? (
+                <Text
+                  style={[styles.iosClockTime, { color: iosGlassInk }]}
+                  numberOfLines={1}
+                >
+                  {fmtClockTime(item.sentAt)}
+                </Text>
+              ) : null}
+            </LiquidGlassView>
+          </Pressable>
+        );
+      }
       return (
         <Pressable
           onPress={() => jumpTo(item)}
@@ -266,10 +335,15 @@ export function DanmakuListSheet({
             </Text>
             <Text style={accent ? { color: accent } : undefined}>{item.text}</Text>
           </Text>
+          {live && item.sentAt ? (
+            <Text style={styles.androidClockTime} numberOfLines={1}>
+              {fmtClockTime(item.sentAt)}
+            </Text>
+          ) : null}
         </Pressable>
       );
     },
-    [activeIndex, filterByUser, jumpTo, live, onOpenProfile],
+    [activeIndex, filterByUser, iosGlassInk, jumpTo, live, onOpenProfile, onSeek, palette.tint],
   );
 
   const renderUserRow = useCallback(
@@ -283,51 +357,302 @@ export function DanmakuListSheet({
         userId?: number | string;
         avatar?: string;
       };
-    }) => (
-      <TouchableOpacity
-        style={styles.row}
-        activeOpacity={0.75}
-
-        onPress={() => filterByUser(item.nick)}
-      >
-        <MaterialCommunityIcons
-          name="account-outline"
-          size={15}
-          color="rgba(255,255,255,0.6)"
-          style={{ marginRight: 8 }}
-        />
-        <Text
-          style={[styles.rowText, { flex: 1 }]}
-          numberOfLines={1}
-          onPress={(e) => {
-            e?.stopPropagation?.();
-            if (onOpenProfile)
-              onOpenProfile({
-                id: '',
-                time: item.first,
-                nick: item.nick,
-                text: '',
-                userId: item.userId,
-                avatar: item.avatar,
-              });
-          }}
-          suppressHighlighting
+    }) => {
+      if (Platform.OS === 'ios') {
+        return (
+          <TouchableOpacity
+            style={styles.iosRowOuter}
+            activeOpacity={0.85}
+            onPress={() => filterByUser(item.nick)}
+          >
+            <LiquidGlassView variant="regular" interactive borderRadius={14} style={styles.iosRowGlass}>
+              <MaterialCommunityIcons
+                name="account-outline"
+                size={16}
+                color={iosGlassInk}
+                style={{ marginRight: 8, opacity: 0.78 }}
+              />
+              <Text
+                style={[styles.iosRowText, { flex: 1, color: iosGlassInk }]}
+                numberOfLines={1}
+                onPress={(e) => {
+                  e?.stopPropagation?.();
+                  if (onOpenProfile)
+                    onOpenProfile({
+                      id: '',
+                      time: item.first,
+                      nick: item.nick,
+                      text: '',
+                      userId: item.userId,
+                      avatar: item.avatar,
+                    });
+                }}
+                suppressHighlighting
+              >
+                <Text style={[styles.iosNick, { color: iosGlassInk }]}>{item.nick}</Text>
+              </Text>
+              <Text style={[styles.count, { color: iosGlassInk, opacity: 0.75 }]}>
+                {t('{n} 条', { n: item.count })}
+              </Text>
+              <MaterialCommunityIcons
+                name="filter-variant"
+                size={15}
+                color={iosGlassInk}
+                style={{ marginLeft: 6, opacity: 0.65 }}
+              />
+            </LiquidGlassView>
+          </TouchableOpacity>
+        );
+      }
+      return (
+        <TouchableOpacity
+          style={styles.row}
+          activeOpacity={0.75}
+          onPress={() => filterByUser(item.nick)}
         >
-          <Text style={styles.nick}>{item.nick}</Text>
-        </Text>
-        <Text style={styles.count}>{t('{n} 条', { n: item.count })}</Text>
-        <MaterialCommunityIcons
-          name="filter-variant"
-          size={15}
-          color="rgba(255,255,255,0.5)"
-          style={{ marginLeft: 6 }}
-        />
-      </TouchableOpacity>
-    ),
-    [filterByUser, onOpenProfile, t],
+          <MaterialCommunityIcons
+            name="account-outline"
+            size={15}
+            color="rgba(255,255,255,0.6)"
+            style={{ marginRight: 8 }}
+          />
+          <Text
+            style={[styles.rowText, { flex: 1 }]}
+            numberOfLines={1}
+            onPress={(e) => {
+              e?.stopPropagation?.();
+              if (onOpenProfile)
+                onOpenProfile({
+                  id: '',
+                  time: item.first,
+                  nick: item.nick,
+                  text: '',
+                  userId: item.userId,
+                  avatar: item.avatar,
+                });
+            }}
+            suppressHighlighting
+          >
+            <Text style={styles.nick}>{item.nick}</Text>
+          </Text>
+          <Text style={styles.count}>{t('{n} 条', { n: item.count })}</Text>
+          <MaterialCommunityIcons
+            name="filter-variant"
+            size={15}
+            color="rgba(255,255,255,0.5)"
+            style={{ marginLeft: 6 }}
+          />
+        </TouchableOpacity>
+      );
+    },
+    [filterByUser, iosGlassInk, onOpenProfile, t],
   );
 
   const kbHeight = useKeyboardHeight(visible);
+
+  if (Platform.OS === 'ios') {
+    const listHeight = Math.max(240, Math.min(Math.round(screenH * 0.56), 440) - (kbHeight > 0 ? Math.min(kbHeight, 160) : 0));
+    return (
+      <IosLiquidSheet
+        visible={visible}
+        onClose={onClose}
+        scrollable={false}
+        maxWidth={560}
+        maxHeightRatio={0.8}
+        contentStyle={[styles.iosSheetInner, kbHeight > 0 && { paddingBottom: kbHeight + 8 }]}
+      >
+        <View style={styles.iosHeaderRow}>
+          <MaterialCommunityIcons
+            name="comment-text-multiple-outline"
+            size={21}
+            color={iosGlassInk}
+          />
+          <Text style={[styles.iosTitle, { color: iosGlassInk }]} numberOfLines={1}>
+            {title || t('弹幕列表')}
+          </Text>
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={12}
+            style={styles.iosCountPill}
+          >
+            <Text style={[styles.iosCountText, { color: iosGlassInk }]}>
+              {filtered.length === entries.length
+                ? t('{n} 条', { n: entries.length })
+                : `${filtered.length}/${entries.length}`}
+            </Text>
+          </LiquidGlassView>
+          <View style={styles.iosHeaderSpacer} />
+          {!live && onSeek ? (
+            <TouchableOpacity onPress={toggleFollow} activeOpacity={0.8}>
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={14}
+                tintColor={follow ? palette.tint : undefined}
+                style={styles.iosFollowPill}
+              >
+                <MaterialCommunityIcons
+                  name={follow ? 'crosshairs-gps' : 'crosshairs'}
+                  size={13}
+                  color={follow ? '#FFFFFF' : iosGlassInk}
+                />
+                <Text style={[styles.iosFollowText, { color: follow ? '#FFFFFF' : iosGlassInk }]}>
+                  {t('跟随')}
+                </Text>
+              </LiquidGlassView>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={onClose}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={t('关闭')}
+          >
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={18}
+              style={styles.iosCloseBtn}
+            >
+              <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
+            </LiquidGlassView>
+          </TouchableOpacity>
+        </View>
+
+        <GlassSegmented
+          options={[
+            { key: 'list', label: t('弹幕') },
+            { key: 'users', label: t('发送者') },
+          ]}
+          value={tab}
+          onChange={(k) => setTab(k as 'list' | 'users')}
+          height={38}
+          labelFontSize={14}
+          style={styles.iosTabSeg}
+        />
+
+        {tab === 'list' ? (
+          <View style={{ height: listHeight, position: 'relative' }}>
+            <LiquidGlassView
+              variant="regular"
+              interactive={false}
+              borderRadius={20}
+              style={styles.iosSearchGlass}
+            >
+              <MaterialCommunityIcons
+                name="magnify"
+                size={17}
+                color={iosGlassInk}
+                style={{ opacity: 0.7 }}
+              />
+              <TextInput
+                style={[styles.iosSearchInput, { color: iosGlassInk }]}
+                value={query}
+                onChangeText={setQuery}
+                placeholder={t('搜索内容 / 发送者')}
+                placeholderTextColor={
+                  palette.name === 'dark' ? 'rgba(255,255,255,0.62)' : 'rgba(15,23,42,0.52)'
+                }
+                returnKeyType="search"
+              />
+              {query ? (
+                <TouchableOpacity
+                  onPress={() => setQuery('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <MaterialCommunityIcons
+                    name="close-circle"
+                    size={16}
+                    color={iosGlassInk}
+                    style={{ opacity: 0.65 }}
+                  />
+                </TouchableOpacity>
+              ) : null}
+            </LiquidGlassView>
+            {nickFilter ? (
+              <View style={styles.iosFilterRow}>
+                <Text style={[styles.iosFilterLabel, { color: iosGlassInk }]} numberOfLines={1}>
+                  {t('只看：{name}', { name: nickFilter })}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => setNickFilter('')}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                >
+                  <Text style={[styles.filterClear, { color: palette.tint }]}>{t('清除')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+            <FlatList
+              ref={listRef}
+              data={filtered}
+              renderItem={renderRow}
+              keyExtractor={(item) => item.id}
+              extraData={activeIndex}
+              style={styles.iosFlatList}
+              contentContainerStyle={styles.iosListContent}
+              showsVerticalScrollIndicator={false}
+              initialNumToRender={16}
+              maxToRenderPerBatch={16}
+              windowSize={9}
+              keyboardShouldPersistTaps="handled"
+              onScrollBeginDrag={() => follow && toggleFollow()}
+              ListEmptyComponent={
+                <Text style={[styles.empty, { color: iosGlassInk, opacity: 0.68 }]}>
+                  {loading
+                    ? t('弹幕加载中…')
+                    : entries.length
+                      ? t('没有匹配的弹幕')
+                      : live
+                        ? t('暂无弹幕')
+                        : t('该视频暂无弹幕')}
+                </Text>
+              }
+            />
+            <TouchableOpacity
+              style={styles.iosScrollBottomWrap}
+              onPress={() => {
+                if (live) listRef.current?.scrollToOffset({ offset: 0, animated: true });
+                else listRef.current?.scrollToEnd({ animated: true });
+              }}
+              activeOpacity={0.85}
+              accessibilityLabel={t('回到底部')}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={20}
+                style={styles.iosScrollBottomGlass}
+              >
+                <MaterialCommunityIcons name="chevron-down" size={22} color={iosGlassInk} />
+              </LiquidGlassView>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={{ height: listHeight }}>
+            <FlatList
+              data={users}
+              renderItem={renderUserRow}
+              keyExtractor={(item) => item.nick}
+              style={styles.iosUserFlatList}
+              contentContainerStyle={styles.iosListContent}
+              showsVerticalScrollIndicator={false}
+              initialNumToRender={16}
+              maxToRenderPerBatch={16}
+              windowSize={9}
+              ListEmptyComponent={
+                <Text style={[styles.empty, { color: iosGlassInk, opacity: 0.68 }]}>
+                  {t('暂无弹幕')}
+                </Text>
+              }
+            />
+          </View>
+        )}
+      </IosLiquidSheet>
+    );
+  }
+
   const body = (
     <View
       style={[
@@ -379,34 +704,21 @@ export function DanmakuListSheet({
       </View>
 
       <View style={styles.tabRow}>
-        {Platform.OS === 'ios' ? (
-          <GlassSegmented
-            options={[
-              { key: 'list', label: t('弹幕') },
-              { key: 'users', label: t('发送者') },
-            ]}
-            value={tab}
-            onChange={(next) => setTab(next)}
-            height={36}
-            labelFontSize={13}
-          />
-        ) : (
-          (['list', 'users'] as const).map((key) => {
-            const on = tab === key;
-            return (
-              <TouchableOpacity
-                key={key}
-                activeOpacity={0.8}
-                onPress={() => setTab(key)}
-                style={[styles.tab, on && styles.tabOn]}
-              >
-                <Text style={[styles.tabText, on && styles.tabTextOn]}>
-                  {key === 'list' ? t('弹幕') : t('发送者')}
-                </Text>
-              </TouchableOpacity>
-            );
-          })
-        )}
+        {(['list', 'users'] as const).map((key) => {
+          const on = tab === key;
+          return (
+            <TouchableOpacity
+              key={key}
+              activeOpacity={0.8}
+              onPress={() => setTab(key)}
+              style={[styles.tab, on && styles.tabOn]}
+            >
+              <Text style={[styles.tabText, on && styles.tabTextOn]}>
+                {key === 'list' ? t('弹幕') : t('发送者')}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       {tab === 'list' ? (
@@ -683,6 +995,157 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     color: 'rgba(255,255,255,0.5)',
     paddingVertical: 28,
+  },
+  iosSheetInner: {
+    paddingBottom: 14,
+  },
+  iosHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  iosHeaderSpacer: {
+    flex: 1,
+  },
+  iosTitle: {
+    fontSize: 21,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  iosCountPill: {
+    height: 25,
+    paddingHorizontal: 10,
+    borderRadius: 12.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosCountText: {
+    fontSize: 12.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    opacity: 0.86,
+    fontVariant: ['tabular-nums'],
+  },
+  iosFollowPill: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    overflow: 'visible',
+  },
+  iosFollowText: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  iosCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosTabSeg: {
+    marginBottom: 10,
+  },
+  iosFlatList: {
+    flex: 1,
+    marginTop: 8,
+    marginHorizontal: -8,
+  },
+  iosUserFlatList: {
+    flex: 1,
+    marginHorizontal: -8,
+  },
+  iosListContent: {
+    paddingHorizontal: 8,
+    paddingTop: 4,
+    paddingBottom: 24,
+  },
+  iosClockTime: {
+    fontSize: 11,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+    opacity: 0.56,
+    marginLeft: 8,
+    fontVariant: ['tabular-nums'],
+  },
+  androidClockTime: {
+    fontSize: 11,
+    fontFamily: fontFamily.system,
+    color: 'rgba(255,255,255,0.48)',
+    marginLeft: 8,
+    fontVariant: ['tabular-nums'],
+  },
+  iosSearchGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    overflow: 'visible',
+  },
+  iosSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: fontFamily.system,
+    padding: 0,
+  },
+  iosFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 8,
+    paddingHorizontal: 4,
+  },
+  iosFilterLabel: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+    opacity: 0.85,
+    flexShrink: 1,
+  },
+  iosRowOuter: {
+    marginBottom: 7,
+  },
+  iosRowGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 40,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    overflow: 'visible',
+  },
+  iosRowText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontFamily: fontFamily.system,
+    lineHeight: 19,
+  },
+  iosNick: {
+    fontWeight: '700',
+  },
+  iosScrollBottomWrap: {
+    position: 'absolute',
+    right: 4,
+    bottom: 6,
+  },
+  iosScrollBottomGlass: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
   },
 });
 

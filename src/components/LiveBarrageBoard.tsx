@@ -3,6 +3,7 @@ import {
   FlatList,
   Keyboard,
   Platform,
+  PlatformColor,
   StyleSheet,
   Text,
   TextInput,
@@ -191,6 +192,13 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
   );
 
   const useIosPocketGlass = pocket && Platform.OS === 'ios';
+  const iosGlassInk = (
+    Platform.OS === 'ios' ? PlatformColor('label') : palette.label
+  ) as unknown as string;
+  const iosGlassPlaceholder = (
+    Platform.OS === 'ios' ? PlatformColor('secondaryLabel') : palette.labelSecondary
+  ) as unknown as string;
+  const canSendNow = ready && Boolean(draft.trim()) && !sending;
 
   const inputRow = (
     <View style={[styles.inputRow, pocket && styles.pocketInputRow]}>
@@ -199,22 +207,22 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
           variant="regular"
           interactive
           borderRadius={22}
-          tintColor="rgba(16,17,22,0.36)"
           style={[{ flex: 1 }, styles.pocketGlassInputWrap]}
         >
           <TextInput
             style={[
               styles.input,
-              { color: tone.primary, backgroundColor: 'transparent', borderColor: 'transparent' },
+              { color: iosGlassInk, backgroundColor: 'transparent', borderColor: 'transparent' },
               styles.pocketInput,
               styles.pocketGlassInput,
+              draft ? styles.inputWithCounter : null,
             ]}
             value={draft}
             onChangeText={setDraft}
             placeholder={
               ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
             }
-            placeholderTextColor="rgba(255,255,255,0.74)"
+            placeholderTextColor={iosGlassPlaceholder}
             editable={!sending}
             onFocus={() => {
               if (!ready) {
@@ -228,16 +236,26 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
             onSubmitEditing={handleSend}
           />
           {draft ? (
-            <Text style={[styles.counter, { color: tone.tertiary }]}>{draft.length}/60</Text>
+            <Text style={[styles.counterInline, { color: palette.labelSecondary }]}>
+              {draft.length}/60
+            </Text>
           ) : null}
         </LiquidGlassView>
       ) : (
-        <View style={{ flex: 1 }}>
+        <View
+          style={[
+            styles.plainInputWrap,
+            { backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
+            pocket && styles.pocketInputWrap,
+          ]}
+        >
           <TextInput
             style={[
               styles.input,
-              { color: tone.primary, backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
-              pocket && styles.pocketInput,
+              styles.plainInputInner,
+              { color: tone.primary },
+              pocket && styles.pocketInputInner,
+              draft ? styles.inputWithCounter : null,
             ]}
             value={draft}
             onChangeText={setDraft}
@@ -258,30 +276,33 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
             onSubmitEditing={handleSend}
           />
           {draft ? (
-            <Text style={[styles.counter, { color: tone.tertiary }]}>{draft.length}/60</Text>
+            <Text style={[styles.counterInline, { color: tone.secondary }]}>
+              {draft.length}/60
+            </Text>
           ) : null}
         </View>
       )}
       {useIosPocketGlass ? (
         <TouchableOpacity
           onPress={handleSend}
-          disabled={!ready || sending || !draft.trim()}
+          disabled={!canSendNow}
           activeOpacity={0.85}
         >
           <LiquidGlassView
             variant="regular"
             interactive
             borderRadius={22}
-            tintColor={ready && draft.trim() && !sending ? palette.tint : 'rgba(16,17,22,0.36)'}
+            tintColor={canSendNow ? palette.tint : undefined}
             style={[styles.sendBtn, styles.pocketSendBtn, styles.pocketGlassSendWrap]}
           >
             {sending ? (
-              <Text style={[styles.sendText, { color: 'rgba(255,255,255,0.85)' }]}>··</Text>
+              <Text style={[styles.sendText, { color: iosGlassInk }]}>··</Text>
             ) : (
               <MaterialCommunityIcons
-                name="send"
-                size={19}
-                color={ready && draft.trim() ? '#fff' : 'rgba(255,255,255,0.75)'}
+                name="arrow-up"
+                size={22}
+                color={canSendNow ? palette.onTint : iosGlassInk}
+                style={!canSendNow ? { opacity: 0.78 } : undefined}
               />
             )}
           </LiquidGlassView>
@@ -312,8 +333,8 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
             </Text>
           ) : (
             <MaterialCommunityIcons
-              name="send"
-              size={pocket ? 18 : 16}
+              name="arrow-up"
+              size={pocket ? 20 : 18}
               color={
                 ready && draft.trim()
                   ? palette.onTint
@@ -487,13 +508,45 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
   },
   pocketGlassInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
     borderRadius: 22,
-    overflow: 'hidden',
+    backgroundColor: 'transparent',
+    overflow: 'visible',
   },
   pocketGlassInput: {
     backgroundColor: 'transparent',
   },
+  plainInputWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 34,
+    borderRadius: 17,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  pocketInputWrap: {
+    minHeight: 44,
+    borderRadius: 22,
+    borderWidth: 0,
+    backgroundColor: 'rgba(20,20,24,0.48)',
+  },
+  plainInputInner: {
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
+  pocketInputInner: {
+    minHeight: 44,
+    paddingHorizontal: 16,
+    fontSize: 16,
+  },
+  inputWithCounter: {
+    paddingRight: 6,
+  },
   pocketGlassSendWrap: {
+    backgroundColor: 'transparent',
     overflow: 'hidden',
   },
   header: {
@@ -555,12 +608,14 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     borderCurve: 'continuous',
   },
-  counter: {
-    position: 'absolute',
-    right: 8,
-    bottom: -14,
-    fontSize: 10,
+  counterInline: {
+    paddingRight: 14,
+    fontSize: 12.5,
+    fontWeight: '600',
     fontFamily: fontFamily.system,
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+    includeFontPadding: false,
   },
   sendText: { fontSize: 13, fontWeight: '700' },
   hit: { top: 6, bottom: 6, left: 6, right: 6 },

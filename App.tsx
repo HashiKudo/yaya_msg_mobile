@@ -98,7 +98,6 @@ import {
   noteExoProgress,
   resetExoArm,
 } from './src/services/musicPlayer';
-import { FadeInView } from './src/components/Motion';
 import { runAutoCheckinIfNeeded } from './src/services/autoCheckin';
 import { startSignatureHealthCheck } from './src/services/signatureHealth';
 import { startNativeModuleCheck } from './src/services/nativeHealth';
@@ -1533,83 +1532,85 @@ export default function App() {
 
   const content = (
     <SafeAreaBridge>
-      <KeyboardProvider>
+      <KeyboardProvider preload={false}>
         <View style={{ flex: 1, backgroundColor: palette.background }}>
           <AppNavigator />
 
-        <Modal
-          visible={!!announceModal}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setAnnounceModal(null)}
-        >
-          <View style={anStyles.overlay}>
-            <Animated.View
-              style={[
-                anStyles.card,
-                { backgroundColor: palette.surface },
-                {
-                  opacity: announceAnim,
-                  transform: [
-                    {
-                      scale: announceAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [0.92, 1],
-                      }),
-                    },
-                    {
-                      translateY: announceAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [16, 0],
-                      }),
-                    },
-                  ],
-                },
-              ]}
-            >
-              {announceModal?.header ? (
-                <Text style={[anStyles.header, { color: palette.tint }]}>
-                  {announceModal.header}
-                </Text>
-              ) : null}
-              {announceModal?.title ? (
-                <Text style={[anStyles.title, { color: palette.label }]}>
-                  {announceModal.title}
-                </Text>
-              ) : null}
-              {announceModal?.imageUrl ? (
-                <Image
-                  source={{ uri: announceModal.imageUrl }}
-                  style={anStyles.image}
-                  resizeMode="contain"
-                />
-              ) : null}
-              {announceModal?.content ? (
-                <Text style={[anStyles.content, { color: palette.labelSecondary }]}>
-                  {announceModal.content}
-                </Text>
-              ) : null}
-              <View style={anStyles.btnRow}>
-                {announceModal?.link ? (
-                  <TouchableOpacity
-                    style={[anStyles.btn, { backgroundColor: palette.tint }]}
-                    onPress={() => {
-                      if (announceModal?.link) Linking.openURL(announceModal.link);
-                    }}
-                  >
-                    <Text style={anStyles.btnText}>查看详情</Text>
-                  </TouchableOpacity>
+        {announceModal ? (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            onRequestClose={() => setAnnounceModal(null)}
+          >
+            <View style={anStyles.overlay}>
+              <Animated.View
+                style={[
+                  anStyles.card,
+                  { backgroundColor: palette.surface },
+                  {
+                    opacity: announceAnim,
+                    transform: [
+                      {
+                        scale: announceAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [0.92, 1],
+                        }),
+                      },
+                      {
+                        translateY: announceAnim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [16, 0],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              >
+                {announceModal.header ? (
+                  <Text style={[anStyles.header, { color: palette.tint }]}>
+                    {announceModal.header}
+                  </Text>
                 ) : null}
-                <TouchableOpacity
-                  style={[anStyles.btn, { backgroundColor: 'rgba(128,128,128,0.2)' }]}
-                  onPress={() => setAnnounceModal(null)}
-                >
-                  <Text style={[anStyles.btnText, { color: palette.label }]}>关闭</Text>
-                </TouchableOpacity>
-              </View>
-            </Animated.View>
-          </View>
-        </Modal>
+                {announceModal.title ? (
+                  <Text style={[anStyles.title, { color: palette.label }]}>
+                    {announceModal.title}
+                  </Text>
+                ) : null}
+                {announceModal.imageUrl ? (
+                  <Image
+                    source={{ uri: announceModal.imageUrl }}
+                    style={anStyles.image}
+                    resizeMode="contain"
+                  />
+                ) : null}
+                {announceModal.content ? (
+                  <Text style={[anStyles.content, { color: palette.labelSecondary }]}>
+                    {announceModal.content}
+                  </Text>
+                ) : null}
+                <View style={anStyles.btnRow}>
+                  {announceModal.link ? (
+                    <TouchableOpacity
+                      style={[anStyles.btn, { backgroundColor: palette.tint }]}
+                      onPress={() => {
+                        if (announceModal.link) Linking.openURL(announceModal.link);
+                      }}
+                    >
+                      <Text style={anStyles.btnText}>查看详情</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity
+                    style={[anStyles.btn, { backgroundColor: 'rgba(128,128,128,0.2)' }]}
+                    onPress={() => setAnnounceModal(null)}
+                  >
+                    <Text style={[anStyles.btnText, { color: palette.label }]}>关闭</Text>
+                  </TouchableOpacity>
+                </View>
+              </Animated.View>
+            </View>
+          </Modal>
+        ) : null}
 
         <UpdateBanner
           visible={updateBannerVisible && !dailyUpdateVisible && !announceModal}

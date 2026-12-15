@@ -2,7 +2,10 @@ import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'reac
 import {
   DeviceEventEmitter,
   findNodeHandle,
+  Keyboard,
   Modal,
+  Platform,
+  Pressable,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -15,6 +18,8 @@ import { TabletopDeck } from './chrome/TabletopDeck';
 import { FullscreenManager } from './chrome/FullscreenManager';
 import { PlayerScreenProps } from './types';
 import { useTabletopLayout } from '../hooks/useDuoLayout';
+import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { logInfo } from '../utils/runtimeLog';
 import { setPipAspect, setPipAspectLive, setPipPlaying } from '../utils/pip';
 import { isSharePageUrl, resolveSharePageUrl } from './resolve/sharePage';
@@ -52,6 +57,9 @@ export function PlayerScreen({
   barrageInput,
   chromeHidden = false,
   liveTransitionKey = 0,
+  dualPane = false,
+  paneExpanded = false,
+  onTogglePaneFullscreen,
 }: Props) {
   const dbgState = usePlayerStore((s) => s.state);
   const autoRetryLeft = useRef(2);
@@ -128,7 +136,13 @@ export function PlayerScreen({
   }, []);
 
   const win = useWindowDimensions();
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
+    w: win.width,
+    h: win.height,
+  });
   const tabletop = useTabletopLayout();
+  const safeInsets = useSafeAreaInsets();
+  const kbHeight = useKeyboardHeight(true);
   const tabletopActive =
     tabletop.isTabletop && !inline && !inPip && source.kind !== 'audio' && !source.audioOnly;
   useEffect(() => {
@@ -145,13 +159,14 @@ export function PlayerScreen({
   }, [detectedAspect, detectedLandscape, source.kind, win.width, win.height]);
 
   useEffect(() => {
+    if (Platform.OS === 'ios' || dualPane) return;
     if (!sourceUrl || !detectedLandscape) return;
     if (inline || source.kind === 'audio' || source.audioOnly || inPip) return;
     if (autoLandscapeRef.current === sourceUrl) return;
     autoLandscapeRef.current = sourceUrl;
     const st = usePlayerStore.getState();
     if (!st.fullscreen) st.setFullscreen(true);
-  }, [sourceUrl, detectedLandscape, inline, source.kind, source.audioOnly, inPip]);
+  }, [sourceUrl, detectedLandscape, inline, dualPane, source.kind, source.audioOnly, inPip]);
 
   useEffect(() => {
     if (source.kind !== 'vod' || !sourceUrl || dbgState === 'idle' || dbgState === 'error') return;
@@ -161,10 +176,22 @@ export function PlayerScreen({
 
   const rotateDeg = usePlayerStore((s) => s.rotateDeg);
   const mirrorMode = usePlayerStore((s) => s.mirrorMode);
+  const isQuarterTurn = rotateDeg === 90 || rotateDeg === 270;
+  const stageW = stageSize.w > 0 ? stageSize.w : win.width;
+  const stageH = stageSize.h > 0 ? stageSize.h : win.height;
   const mediaTransform: any = [];
   if (mirrorMode === 'horizontal') mediaTransform.push({ scaleX: -1 });
   if (mirrorMode === 'vertical') mediaTransform.push({ scaleY: -1 });
   if (rotateDeg) mediaTransform.push({ rotate: `${rotateDeg}deg` });
+  const rotatedMediaBox = isQuarterTurn
+    ? {
+        position: 'absolute' as const,
+        width: stageH,
+        height: stageW,
+        left: (stageW - stageH) / 2,
+        top: (stageH - stageW) / 2,
+      }
+    : StyleSheet.absoluteFill;
 
   useEffect(() => {
     if (openedFor.current === sourceUrl) return;
@@ -246,6 +273,9 @@ export function PlayerScreen({
               extraActions={extraActions}
               onClose={onClose}
               inline={inline}
+              dualPane={dualPane}
+              paneExpanded={paneExpanded}
+              onTogglePaneFullscreen={onTogglePaneFullscreen}
               onRetry={onRetry}
               tabletopMode
             />
@@ -260,10 +290,31 @@ export function PlayerScreen({
           isLive={source.kind === 'live'}
           hingeAngle={tabletop.hingeAngle}
           extraActions={extraActions}
-          barrageInput={barrageInput}
+          reserveInputSpace={Boolean(barrageInput)}
           onClose={onClose}
         />
       </View>
+      {kbHeight > 0 && barrageInput ? (
+        <Pressable
+          style={styles.tabletopKbDismissBackdrop}
+          onPress={() => Keyboard.dismiss()}
+        />
+      ) : null}
+      {barrageInput ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.tabletopInputOverlay,
+            {
+              left: Math.max(16, safeInsets.left + 12),
+              right: Math.max(16, safeInsets.right + 12),
+              bottom: kbHeight > 0 ? kbHeight + 8 : Math.max(14, safeInsets.bottom + 8),
+            },
+          ]}
+        >
+          {barrageInput}
+        </View>
+      ) : null}
       {!cleanScreen && children ? (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           {children}
@@ -273,8 +324,22 @@ export function PlayerScreen({
     </View>
   ) : (
     <View style={[styles.container, inline && !fullscreen ? styles.inline : null]}>
-      <View ref={captureHostRef} collapsable={false} style={StyleSheet.absoluteFill}>
-        <View style={[StyleSheet.absoluteFill, { transform: mediaTransform }]}>
+      <View
+        ref={captureHostRef}
+        collapsable={false}
+        style={[StyleSheet.absoluteFill, styles.captureClip]}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          if (width > 0 && height > 0) {
+            setStageSize((prev) =>
+              Math.abs(prev.w - width) < 1 && Math.abs(prev.h - height) < 1
+                ? prev
+                : { w: width, h: height },
+            );
+          }
+        }}
+      >
+        <View style={[rotatedMediaBox, { transform: mediaTransform }]}>
           <PlayerCore onVideoSize={onVideoSize} resumeAt={resumeAt} />
         </View>
       </View>
@@ -292,6 +357,9 @@ export function PlayerScreen({
             extraActions={extraActions}
             onClose={onClose}
             inline={inline}
+            dualPane={dualPane}
+            paneExpanded={paneExpanded}
+            onTogglePaneFullscreen={onTogglePaneFullscreen}
             onRetry={onRetry}
             barrageInput={barrageInput}
             getCaptureViewTag={getCaptureViewTag}
@@ -317,11 +385,20 @@ export function PlayerScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000' },
+  container: { flex: 1, backgroundColor: '#000', overflow: 'hidden' },
+  captureClip: { overflow: 'hidden', backgroundColor: '#000' },
   inline: { backgroundColor: 'transparent' },
   tabletopTop: { width: '100%', backgroundColor: '#000', overflow: 'hidden' },
   tabletopCrease: { width: '100%', backgroundColor: '#000' },
   tabletopBottom: { flex: 1, backgroundColor: '#0E0F14', overflow: 'hidden' },
+  tabletopKbDismissBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 42,
+  },
+  tabletopInputOverlay: {
+    position: 'absolute',
+    zIndex: 45,
+  },
 });
 
 export default PlayerScreen;

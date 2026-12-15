@@ -3,6 +3,7 @@ import {
   Image,
   Linking,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -53,7 +54,11 @@ function Section({
     <View>
       <View style={styles.sectionTitleRow}>
         <View style={[styles.sectionIcon, { backgroundColor: palette.tintSoft }]}>
-          <MaterialCommunityIcons name={icon} size={11} color={palette.tint} />
+          <MaterialCommunityIcons
+            name={icon}
+            size={Platform.OS === 'ios' ? 16 : 11}
+            color={palette.tint}
+          />
         </View>
         <Text style={[styles.sectionTitle, { color: palette.label }]}>{title}</Text>
       </View>
@@ -643,24 +648,24 @@ const styles = StyleSheet.create({
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 18,
-    marginBottom: 8,
+    gap: Platform.OS === 'ios' ? 9 : 7,
+    marginTop: 20,
+    marginBottom: Platform.OS === 'ios' ? 10 : 8,
     paddingHorizontal: 4,
   },
   sectionIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: 7,
+    width: Platform.OS === 'ios' ? 28 : 20,
+    height: Platform.OS === 'ios' ? 28 : 20,
+    borderRadius: Platform.OS === 'ios' ? 9 : 7,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sectionTitle: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 18 : 13,
     fontFamily: fontFamily.system,
-    fontWeight: '700',
-    letterSpacing: 0.3,
+    fontWeight: Platform.OS === 'ios' ? '800' : '700',
+    letterSpacing: Platform.OS === 'ios' ? -0.2 : 0.3,
   },
   section: { overflow: 'hidden' },
   row: {

@@ -1,14 +1,24 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Reanimated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { IosLiquidSheet } from './IosLiquidSheet';
 import { ScalePressable } from './Motion';
 import { NetworkImage } from './NetworkImage';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
@@ -190,6 +200,78 @@ function buildRecordRows(
   }
 
   return recordRows;
+}
+
+function AnimatedHorizontalBar({
+  pct,
+  color,
+  delay = 0,
+  animateKey,
+}: {
+  pct: number;
+  color: string;
+  delay?: number;
+  animateKey: string;
+}) {
+  const widthPct = useSharedValue(0);
+  useEffect(() => {
+    widthPct.value = 0;
+    widthPct.value = withDelay(
+      delay,
+      withTiming(Math.max(4, Math.min(100, pct)), {
+        duration: 540,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+  }, [pct, delay, animateKey, widthPct]);
+  const barStyle = useAnimatedStyle(() => ({
+    width: `${widthPct.value}%`,
+  }));
+  return <Reanimated.View style={[styles.slotBarFill, { backgroundColor: color }, barStyle]} />;
+}
+
+function AnimatedColumnBar({
+  targetHeight,
+  color,
+  delay = 0,
+  width,
+  borderRadius,
+  animateKey,
+}: {
+  targetHeight: number;
+  color: string;
+  delay?: number;
+  width: number;
+  borderRadius: number;
+  animateKey: string;
+}) {
+  const heightSV = useSharedValue(0);
+  useEffect(() => {
+    heightSV.value = 0;
+    heightSV.value = withDelay(
+      delay,
+      withTiming(targetHeight, {
+        duration: 560,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+  }, [targetHeight, delay, animateKey, heightSV]);
+  const colStyle = useAnimatedStyle(() => ({
+    height: heightSV.value,
+  }));
+  return (
+    <Reanimated.View
+      style={[
+        {
+          width,
+          borderRadius,
+          borderCurve: 'continuous',
+          backgroundColor: color,
+        },
+        colStyle,
+      ]}
+    />
+  );
 }
 
 function FlipFunReportModal({
@@ -395,6 +477,731 @@ function FlipFunReportModal({
     );
   };
 
+  const animKey = `${visible ? 1 : 0}-${loadedCount}-${scopedMemberName || 'all'}`;
+
+  const renderSectionCard = (children: React.ReactNode, key?: string) => {
+    if (Platform.OS === 'ios') {
+      return (
+        <LiquidGlassView
+          key={key}
+          variant="regular"
+          interactive={false}
+          borderRadius={18}
+          style={[styles.sectionCard, styles.iosGlassCard]}
+        >
+          {children}
+        </LiquidGlassView>
+      );
+    }
+    return (
+      <View key={key} style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
+        {children}
+      </View>
+    );
+  };
+
+  const reportBody = (
+    <>
+      {/* 统计口径与全量加载 */}
+      {Platform.OS === 'ios' ? (
+        <LiquidGlassView
+          variant="regular"
+          interactive={false}
+          borderRadius={16}
+          style={[styles.scopeRow, styles.iosGlassCard]}
+        >
+          <Text style={[styles.scopeText, { color: palette.labelSecondary }]}>
+            {hasMore
+              ? t('基于已加载的 {count} 条记录', { count: loadedCount })
+              : t('已统计全部 {count} 条记录', { count: loadedCount })}
+          </Text>
+          {hasMore ? (
+            <ScalePressable
+              pressedScale={0.94}
+              disabled={loadingAll}
+              onPress={onLoadAll}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive={!loadingAll}
+                borderRadius={15}
+                tintColor={palette.tint}
+                style={styles.loadAllBtn}
+              >
+                {loadingAll ? (
+                  <ActivityIndicator size="small" color={palette.onTint} />
+                ) : (
+                  <Text style={[styles.loadAllText, { color: palette.onTint }]}>
+                    {t('加载全部')}
+                  </Text>
+                )}
+              </LiquidGlassView>
+            </ScalePressable>
+          ) : null}
+        </LiquidGlassView>
+      ) : (
+        <View style={[styles.scopeRow, { backgroundColor: palette.fill2 }]}>
+          <Text style={[styles.scopeText, { color: palette.labelSecondary }]}>
+            {hasMore
+              ? t('基于已加载的 {count} 条记录', { count: loadedCount })
+              : t('已统计全部 {count} 条记录', { count: loadedCount })}
+          </Text>
+          {hasMore ? (
+            <ScalePressable
+              pressedScale={0.94}
+              disabled={loadingAll}
+              onPress={onLoadAll}
+              style={[styles.loadAllBtn, { backgroundColor: palette.tintSoft }]}
+            >
+              {loadingAll ? (
+                <ActivityIndicator size="small" color={palette.tint} />
+              ) : (
+                <Text style={[styles.loadAllText, { color: palette.tint }]}>
+                  {t('加载全部')}
+                </Text>
+              )}
+            </ScalePressable>
+          ) : null}
+        </View>
+      )}
+
+      {/* 单成员专属记录 */}
+      {bond
+        ? renderSectionCard(
+            <>
+              <View style={styles.bondHead}>
+                {scopedMemberAvatar ? (
+                  <NetworkImage
+                    source={{ uri: scopedMemberAvatar }}
+                    style={[styles.bondAvatar, { backgroundColor: palette.fill1 }]}
+                    fallbackIcon="account"
+                    thumbnail={96}
+                  />
+                ) : (
+                  <View style={[styles.bondAvatar, { backgroundColor: palette.fill1 }]}>
+                    <MaterialCommunityIcons
+                      name="account"
+                      size={18}
+                      color={palette.labelTertiary}
+                    />
+                  </View>
+                )}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.sectionTitle, { color: palette.label }]} numberOfLines={1}>
+                    {bond.memberName}
+                  </Text>
+                  <Text style={[styles.sectionSub, { color: palette.labelTertiary }]}>
+                    {t('单成员统计视图')}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.threeColRow}>
+                <View style={styles.metricCol}>
+                  <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
+                    {formatShortDate(bond.firstFlipMs)}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                    {t('初次翻牌')}
+                  </Text>
+                </View>
+                <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
+                <View style={styles.metricCol}>
+                  <Text style={[styles.metricValue, { color: palette.tint }]} numberOfLines={1}>
+                    {t('{n} 天', { n: bond.spanDays })}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                    {t('记录跨度')}
+                  </Text>
+                </View>
+                <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
+                <View style={styles.metricCol}>
+                  <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
+                    {bondCmpText}
+                  </Text>
+                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                    {t('较全局均值')}
+                  </Text>
+                </View>
+              </View>
+            </>,
+          )
+        : null}
+
+      {/* 完成度、响应速度与隐私分布 */}
+      {renderSectionCard(
+        <>
+          <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('回复与隐私')}</Text>
+          <View style={[styles.fourColRow, { marginTop: 10 }]}>
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricNum, { color: palette.success }]}>
+                {stats.answeredCount}
+              </Text>
+              <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                {t('已翻牌')}
+              </Text>
+            </View>
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricNum, { color: palette.warning }]}>
+                {stats.pendingCount}
+              </Text>
+              <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                {t('等待中')}
+              </Text>
+            </View>
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricNum, { color: palette.labelSecondary }]}>
+                {stats.refundedCount}
+              </Text>
+              <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                {t('已退款')}
+              </Text>
+            </View>
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricNum, { color: palette.tint }]}>
+                {stats.successRatePct !== null ? `${stats.successRatePct}%` : '—'}
+              </Text>
+              <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                {t('成功率')}
+              </Text>
+            </View>
+          </View>
+
+          {stats.totalCount > 0 ? (
+            <View
+              style={[
+                styles.threeColRow,
+                styles.subMetricsRow,
+                { borderTopColor: palette.hairline },
+              ]}
+            >
+              <View style={styles.metricCol}>
+                <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
+                  {t('{cost} 鸡腿', { cost: stats.avgCost })}
+                </Text>
+                <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                  {t('均价')}
+                </Text>
+              </View>
+              <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
+              <View style={styles.metricCol}>
+                <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
+                  {stats.medianReplyMs > 0 ? formatFlipDuration(stats.medianReplyMs) : '—'}
+                </Text>
+                <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                  {t('中位耗时')}
+                </Text>
+              </View>
+              <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
+              <View style={styles.metricCol}>
+                <Text style={[styles.metricValue, { color: palette.tint }]} numberOfLines={1}>
+                  {stats.within24hRatePct !== null ? `${stats.within24hRatePct}%` : '—'}
+                </Text>
+                <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
+                  {t('24h内回复')}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {stats.refundedCost > 0 ? (
+            <Text style={[styles.footnoteText, { color: palette.labelTertiary }]}>
+              {t('累计退款 {cost} 鸡腿（成功率按已完结记录计算）', {
+                cost: stats.refundedCost,
+              })}
+            </Text>
+          ) : null}
+
+          {privacyTotal > 0 ? (
+            <View style={styles.privacyWrap}>
+              <View style={[styles.stackedBar, { backgroundColor: palette.fill1 }]}>
+                {stats.privacy.public > 0 ? (
+                  <View
+                    style={[
+                      styles.stackedSeg,
+                      { flex: stats.privacy.public, backgroundColor: palette.tint },
+                    ]}
+                  />
+                ) : null}
+                {stats.privacy.private > 0 ? (
+                  <View
+                    style={[
+                      styles.stackedSeg,
+                      { flex: stats.privacy.private, backgroundColor: '#8B7CF6' },
+                    ]}
+                  />
+                ) : null}
+                {stats.privacy.anonymous > 0 ? (
+                  <View
+                    style={[
+                      styles.stackedSeg,
+                      { flex: stats.privacy.anonymous, backgroundColor: palette.labelTertiary },
+                    ]}
+                  />
+                ) : null}
+              </View>
+              <View style={styles.legendRow}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: palette.tint }]} />
+                  <Text style={[styles.legendText, { color: palette.labelSecondary }]}>
+                    {t('公开')} {stats.privacy.public}
+                  </Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#8B7CF6' }]} />
+                  <Text style={[styles.legendText, { color: palette.labelSecondary }]}>
+                    {t('私密')} {stats.privacy.private}
+                  </Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View
+                    style={[styles.legendDot, { backgroundColor: palette.labelTertiary }]}
+                  />
+                  <Text style={[styles.legendText, { color: palette.labelSecondary }]}>
+                    {t('匿名')} {stats.privacy.anonymous}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          {stats.activeDays > 0 ||
+          stats.totalAudioSeconds > 0 ||
+          stats.totalVideoSeconds > 0 ||
+          stats.charsPer100Cost !== null ||
+          stats.audioSecPer100Cost !== null ? (
+            <View style={[styles.extraTotalsRow, { borderTopColor: palette.hairline }]}>
+              {stats.activeDays > 0 ? (
+                <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
+                  {t('活跃 {d} 天 · 跨 {m} 月', {
+                    d: stats.activeDays,
+                    m: stats.activeMonths,
+                  })}
+                </Text>
+              ) : null}
+              {stats.totalAudioSeconds > 0 ? (
+                <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
+                  {t('累计语音 {dur}', { dur: formatMediaDuration(stats.totalAudioSeconds) })}
+                </Text>
+              ) : null}
+              {stats.totalVideoSeconds > 0 ? (
+                <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
+                  {t('累计视频 {dur}', { dur: formatMediaDuration(stats.totalVideoSeconds) })}
+                </Text>
+              ) : null}
+              {stats.charsPer100Cost !== null ? (
+                <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
+                  {t('每百鸡腿 {n} 字', { n: stats.charsPer100Cost })}
+                </Text>
+              ) : null}
+              {stats.audioSecPer100Cost !== null ? (
+                <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
+                  {t('每百鸡腿 {s} 秒语音', { s: stats.audioSecPer100Cost })}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+        </>,
+      )}
+
+      {/* 文字构成统计（正文 / 标点 / 表情） */}
+      {stats.questionText.count > 0 || stats.answerText.count > 0
+        ? renderSectionCard(
+            <>
+              <View style={styles.sectionHeadLine}>
+                <Text style={[styles.sectionTitle, { color: palette.label }]}>
+                  {t('文字统计')}
+                </Text>
+                <View style={styles.slotLegend}>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: palette.tint }]} />
+                    <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
+                      {t('正文')}
+                    </Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View
+                      style={[styles.legendDot, { backgroundColor: palette.labelTertiary }]}
+                    />
+                    <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
+                      {t('标点')}
+                    </Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: '#8B7CF6' }]} />
+                    <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
+                      {t('表情')}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.textBreakWrap}>
+                {stats.questionText.count > 0
+                  ? renderTextBreakdownRow(t('提问'), stats.questionText, false)
+                  : null}
+                {stats.answerText.count > 0
+                  ? renderTextBreakdownRow(
+                      t('文字回复'),
+                      stats.answerText,
+                      stats.questionText.count > 0,
+                    )
+                  : null}
+              </View>
+            </>,
+          )
+        : null}
+
+      {/* 特征徽章 */}
+      {stats.traits.length > 0
+        ? renderSectionCard(
+            <>
+              <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('记录特征')}</Text>
+              <View style={styles.traitsGrid}>
+                {stats.traits.map((tr) =>
+                  Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      key={tr.id}
+                      variant="regular"
+                      interactive={false}
+                      borderRadius={14}
+                      style={[styles.traitCard, styles.iosGlassCard]}
+                    >
+                      <View style={styles.traitHead}>
+                        <MaterialCommunityIcons
+                          name={tr.icon as any}
+                          size={15}
+                          color={palette.tint}
+                        />
+                        <Text
+                          style={[styles.traitTitle, { color: palette.label }]}
+                          numberOfLines={1}
+                        >
+                          {traitLabel(tr)}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[styles.traitDesc, { color: palette.labelSecondary }]}
+                        numberOfLines={1}
+                      >
+                        {traitDetail(tr)}
+                      </Text>
+                    </LiquidGlassView>
+                  ) : (
+                    <View
+                      key={tr.id}
+                      style={[
+                        styles.traitCard,
+                        { backgroundColor: palette.surface, borderColor: palette.hairline },
+                      ]}
+                    >
+                      <View style={styles.traitHead}>
+                        <MaterialCommunityIcons
+                          name={tr.icon as any}
+                          size={15}
+                          color={palette.tint}
+                        />
+                        <Text
+                          style={[styles.traitTitle, { color: palette.label }]}
+                          numberOfLines={1}
+                        >
+                          {traitLabel(tr)}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[styles.traitDesc, { color: palette.labelTertiary }]}
+                        numberOfLines={1}
+                      >
+                        {traitDetail(tr)}
+                      </Text>
+                    </View>
+                  ),
+                )}
+              </View>
+            </>,
+          )
+        : null}
+
+      {/* 翻牌之最 */}
+      {recordRows.length > 0
+        ? renderSectionCard(
+            <>
+              <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('翻牌之最')}</Text>
+              <View style={styles.recordList}>
+                {recordRows.map((row, index) => (
+                  <View
+                    key={row.key}
+                    style={[
+                      styles.recordRow,
+                      index > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: palette.hairline,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.recordIconWrap, { backgroundColor: palette.tintSoft }]}>
+                      <MaterialCommunityIcons
+                        name={row.icon as any}
+                        size={15}
+                        color={palette.tint}
+                      />
+                    </View>
+                    <View style={styles.recordMid}>
+                      <View style={styles.recordLabelLine}>
+                        <Text style={[styles.recordLabel, { color: palette.label }]}>
+                          {row.label}
+                        </Text>
+                        {row.tag ? (
+                          <View
+                            style={[styles.nearTag, { backgroundColor: 'rgba(255,159,10,0.14)' }]}
+                          >
+                            <Text style={[styles.nearTagText, { color: palette.warning }]}>
+                              {row.tag}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text
+                        style={[styles.recordSub, { color: palette.labelTertiary }]}
+                        numberOfLines={1}
+                      >
+                        {row.sub}
+                      </Text>
+                    </View>
+                    <Text style={[styles.recordVal, { color: palette.tint }]} numberOfLines={1}>
+                      {row.value}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </>,
+          )
+        : null}
+
+      {/* 提问与回复时段分布 */}
+      {renderSectionCard(
+        <>
+          <View style={styles.sectionHeadLine}>
+            <Text style={[styles.sectionTitle, { color: palette.label }]}>
+              {t('提问与回复时段')}
+            </Text>
+            <View style={styles.slotLegend}>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: palette.tint }]} />
+                <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
+                  {t('提问')}
+                </Text>
+              </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDot, { backgroundColor: '#8B7CF6' }]} />
+                <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
+                  {t('回复')}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.slotList}>
+            {stats.timeSlots.map((slot, sIdx) => {
+              const qPct = Math.round((slot.questionCount / maxSlotCount) * 100);
+              const aPct = Math.round((slot.answerCount / maxSlotCount) * 100);
+              return (
+                <View key={slot.key} style={styles.slotRow}>
+                  <View style={styles.slotLabelCol}>
+                    <Text style={[styles.slotName, { color: palette.label }]}>
+                      {slotLabel(slot.key)}
+                    </Text>
+                    <Text style={[styles.slotRange, { color: palette.labelTertiary }]}>
+                      {slot.range}
+                    </Text>
+                  </View>
+                  <View style={styles.slotBarsCol}>
+                    <View style={[styles.slotTrack, { backgroundColor: palette.fill1 }]}>
+                      {qPct > 0 ? (
+                        <AnimatedHorizontalBar
+                          pct={qPct}
+                          color={palette.tint}
+                          delay={sIdx * 45}
+                          animateKey={animKey}
+                        />
+                      ) : null}
+                    </View>
+                    <View style={[styles.slotTrack, { backgroundColor: palette.fill1 }]}>
+                      {aPct > 0 ? (
+                        <AnimatedHorizontalBar
+                          pct={aPct}
+                          color="#8B7CF6"
+                          delay={sIdx * 45 + 60}
+                          animateKey={animKey}
+                        />
+                      ) : null}
+                    </View>
+                  </View>
+                  <Text style={[styles.slotCountCol, { color: palette.labelSecondary }]}>
+                    {slot.questionCount} / {slot.answerCount}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </>,
+      )}
+
+      {/* 周内分布 */}
+      {hasWeekdayData
+        ? renderSectionCard(
+            <>
+              <View style={styles.sectionHeadLine}>
+                <Text style={[styles.sectionTitle, { color: palette.label }]}>
+                  {t('周内分布')}
+                </Text>
+                <Text style={[styles.sectionSub, { color: palette.labelTertiary }]}>
+                  {t('工作日 {w}% · 周末 {we}%', {
+                    w: stats.weekdayPct,
+                    we: stats.weekendPct,
+                  })}
+                </Text>
+              </View>
+
+              <View style={styles.weekdayChartRow}>
+                {stats.weekdays.map((wd, wIdx) => {
+                  const barHeight =
+                    wd.count > 0 ? Math.max(8, Math.round((wd.count / maxWeekdayCount) * 48)) : 4;
+                  return (
+                    <View key={wd.dayIndex} style={styles.monthCol}>
+                      <Text
+                        style={[
+                          styles.monthVal,
+                          { color: wd.isPeak ? palette.tint : palette.labelTertiary },
+                        ]}
+                      >
+                        {wd.count}
+                      </Text>
+                      <View style={styles.weekdayBarWrap}>
+                        <AnimatedColumnBar
+                          targetHeight={barHeight}
+                          width={14}
+                          borderRadius={4}
+                          delay={wIdx * 45}
+                          animateKey={animKey}
+                          color={
+                            wd.count === 0
+                              ? palette.fill1
+                              : wd.isPeak
+                                ? palette.tint
+                                : palette.tintSoft
+                          }
+                        />
+                      </View>
+                      <Text style={[styles.weekdayLabel, { color: palette.labelSecondary }]}>
+                        {weekdayLabel(wd.dayIndex)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </>,
+          )
+        : null}
+
+      {/* 近 6 个月趋势 */}
+      {hasMonthlyData
+        ? renderSectionCard(
+            <>
+              <View style={styles.sectionHeadLine}>
+                <Text style={[styles.sectionTitle, { color: palette.label }]}>
+                  {t('近 6 个月趋势')}
+                </Text>
+                {stats.peakMonth ? (
+                  <Text style={[styles.sectionSub, { color: palette.labelTertiary }]}>
+                    {t('峰值 {ym} · {count} 次', {
+                      ym: stats.peakMonth.ym,
+                      count: stats.peakMonth.count,
+                    })}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.monthChartRow}>
+                {stats.monthlyTrend.map((m, mIdx) => {
+                  const barHeight =
+                    m.count > 0 ? Math.max(8, Math.round((m.count / maxMonthCount) * 64)) : 4;
+                  return (
+                    <View key={m.ym} style={styles.monthCol}>
+                      <Text
+                        style={[
+                          styles.monthVal,
+                          { color: m.isPeak ? palette.tint : palette.labelTertiary },
+                        ]}
+                      >
+                        {m.count}
+                      </Text>
+                      <View style={styles.monthBarWrap}>
+                        <AnimatedColumnBar
+                          targetHeight={barHeight}
+                          width={16}
+                          borderRadius={5}
+                          delay={mIdx * 50}
+                          animateKey={animKey}
+                          color={
+                            m.count === 0
+                              ? palette.fill1
+                              : m.isPeak
+                                ? palette.tint
+                                : palette.tintSoft
+                          }
+                        />
+                      </View>
+                      <Text style={[styles.monthLabel, { color: palette.labelSecondary }]}>
+                        {t('{m}月', { m: m.monthNum })}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </>,
+          )
+        : null}
+    </>
+  );
+
+  if (Platform.OS === 'ios') {
+    return (
+      <IosLiquidSheet
+        visible
+        onClose={onClose}
+        maxWidth={720}
+        maxHeightRatio={0.82}
+        contentStyle={styles.iosSheetScrollBody}
+      >
+        <View style={styles.iosHeaderRow}>
+          <Text style={[styles.iosHeaderTitle, { color: palette.label }]} numberOfLines={1}>
+            {scopedMemberName
+              ? t('{name} · 翻牌档案', { name: scopedMemberName })
+              : t('翻牌趣味档案')}
+          </Text>
+          <ScalePressable
+            pressedScale={0.92}
+            onPress={onClose}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel={t('关闭')}
+          >
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={18}
+              style={styles.iosCloseBtn}
+            >
+              <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+            </LiquidGlassView>
+          </ScalePressable>
+        </View>
+        <View style={styles.iosReportStack}>{reportBody}</View>
+      </IosLiquidSheet>
+    );
+  }
+
   return (
     <Modal
       visible
@@ -442,582 +1249,7 @@ function FlipFunReportModal({
             overScrollMode="always"
             contentContainerStyle={styles.scrollBody}
           >
-            {/* 统计口径与全量加载 */}
-            <View style={[styles.scopeRow, { backgroundColor: palette.fill2 }]}>
-              <Text style={[styles.scopeText, { color: palette.labelSecondary }]}>
-                {hasMore
-                  ? t('基于已加载的 {count} 条记录', { count: loadedCount })
-                  : t('已统计全部 {count} 条记录', { count: loadedCount })}
-              </Text>
-              {hasMore ? (
-                <ScalePressable
-                  pressedScale={0.94}
-                  disabled={loadingAll}
-                  onPress={onLoadAll}
-                  style={[styles.loadAllBtn, { backgroundColor: palette.tintSoft }]}
-                >
-                  {loadingAll ? (
-                    <ActivityIndicator size="small" color={palette.tint} />
-                  ) : (
-                    <Text style={[styles.loadAllText, { color: palette.tint }]}>
-                      {t('加载全部')}
-                    </Text>
-                  )}
-                </ScalePressable>
-              ) : null}
-            </View>
-
-            {/* 单成员专属记录 */}
-            {bond ? (
-              <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-                <View style={styles.bondHead}>
-                  {scopedMemberAvatar ? (
-                    <NetworkImage
-                      source={{ uri: scopedMemberAvatar }}
-                      style={[styles.bondAvatar, { backgroundColor: palette.fill1 }]}
-                      fallbackIcon="account"
-                      thumbnail={96}
-                    />
-                  ) : (
-                    <View style={[styles.bondAvatar, { backgroundColor: palette.fill1 }]}>
-                      <MaterialCommunityIcons
-                        name="account"
-                        size={18}
-                        color={palette.labelTertiary}
-                      />
-                    </View>
-                  )}
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.sectionTitle, { color: palette.label }]} numberOfLines={1}>
-                      {bond.memberName}
-                    </Text>
-                    <Text style={[styles.sectionSub, { color: palette.labelTertiary }]}>
-                      {t('单成员统计视图')}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.threeColRow}>
-                  <View style={styles.metricCol}>
-                    <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
-                      {formatShortDate(bond.firstFlipMs)}
-                    </Text>
-                    <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                      {t('初次翻牌')}
-                    </Text>
-                  </View>
-                  <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
-                  <View style={styles.metricCol}>
-                    <Text style={[styles.metricValue, { color: palette.tint }]} numberOfLines={1}>
-                      {t('{n} 天', { n: bond.spanDays })}
-                    </Text>
-                    <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                      {t('记录跨度')}
-                    </Text>
-                  </View>
-                  <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
-                  <View style={styles.metricCol}>
-                    <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
-                      {bondCmpText}
-                    </Text>
-                    <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                      {t('较全局均值')}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-            ) : null}
-
-            {/* 完成度、响应速度与隐私分布 */}
-            <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-              <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('回复与隐私')}</Text>
-              <View style={[styles.fourColRow, { marginTop: 10 }]}>
-                <View style={styles.metricCol}>
-                  <Text style={[styles.metricNum, { color: palette.success }]}>
-                    {stats.answeredCount}
-                  </Text>
-                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                    {t('已翻牌')}
-                  </Text>
-                </View>
-                <View style={styles.metricCol}>
-                  <Text style={[styles.metricNum, { color: palette.warning }]}>
-                    {stats.pendingCount}
-                  </Text>
-                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                    {t('等待中')}
-                  </Text>
-                </View>
-                <View style={styles.metricCol}>
-                  <Text style={[styles.metricNum, { color: palette.labelSecondary }]}>
-                    {stats.refundedCount}
-                  </Text>
-                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                    {t('已退款')}
-                  </Text>
-                </View>
-                <View style={styles.metricCol}>
-                  <Text style={[styles.metricNum, { color: palette.tint }]}>
-                    {stats.successRatePct !== null ? `${stats.successRatePct}%` : '—'}
-                  </Text>
-                  <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                    {t('成功率')}
-                  </Text>
-                </View>
-              </View>
-
-              {stats.totalCount > 0 ? (
-                <View
-                  style={[
-                    styles.threeColRow,
-                    styles.subMetricsRow,
-                    { borderTopColor: palette.hairline },
-                  ]}
-                >
-                  <View style={styles.metricCol}>
-                    <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
-                      {t('{cost} 鸡腿', { cost: stats.avgCost })}
-                    </Text>
-                    <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                      {t('均价')}
-                    </Text>
-                  </View>
-                  <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
-                  <View style={styles.metricCol}>
-                    <Text style={[styles.metricValue, { color: palette.label }]} numberOfLines={1}>
-                      {stats.medianReplyMs > 0 ? formatFlipDuration(stats.medianReplyMs) : '—'}
-                    </Text>
-                    <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                      {t('中位耗时')}
-                    </Text>
-                  </View>
-                  <View style={[styles.colDivider, { backgroundColor: palette.hairline }]} />
-                  <View style={styles.metricCol}>
-                    <Text style={[styles.metricValue, { color: palette.tint }]} numberOfLines={1}>
-                      {stats.within24hRatePct !== null ? `${stats.within24hRatePct}%` : '—'}
-                    </Text>
-                    <Text style={[styles.metricLabel, { color: palette.labelTertiary }]}>
-                      {t('24h内回复')}
-                    </Text>
-                  </View>
-                </View>
-              ) : null}
-
-              {stats.refundedCost > 0 ? (
-                <Text style={[styles.footnoteText, { color: palette.labelTertiary }]}>
-                  {t('累计退款 {cost} 鸡腿（成功率按已完结记录计算）', {
-                    cost: stats.refundedCost,
-                  })}
-                </Text>
-              ) : null}
-
-              {privacyTotal > 0 ? (
-                <View style={styles.privacyWrap}>
-                  <View style={[styles.stackedBar, { backgroundColor: palette.fill1 }]}>
-                    {stats.privacy.public > 0 ? (
-                      <View
-                        style={[
-                          styles.stackedSeg,
-                          { flex: stats.privacy.public, backgroundColor: palette.tint },
-                        ]}
-                      />
-                    ) : null}
-                    {stats.privacy.private > 0 ? (
-                      <View
-                        style={[
-                          styles.stackedSeg,
-                          { flex: stats.privacy.private, backgroundColor: '#8B7CF6' },
-                        ]}
-                      />
-                    ) : null}
-                    {stats.privacy.anonymous > 0 ? (
-                      <View
-                        style={[
-                          styles.stackedSeg,
-                          { flex: stats.privacy.anonymous, backgroundColor: palette.labelTertiary },
-                        ]}
-                      />
-                    ) : null}
-                  </View>
-                  <View style={styles.legendRow}>
-                    <View style={styles.legendItem}>
-                      <View style={[styles.legendDot, { backgroundColor: palette.tint }]} />
-                      <Text style={[styles.legendText, { color: palette.labelSecondary }]}>
-                        {t('公开')} {stats.privacy.public}
-                      </Text>
-                    </View>
-                    <View style={styles.legendItem}>
-                      <View style={[styles.legendDot, { backgroundColor: '#8B7CF6' }]} />
-                      <Text style={[styles.legendText, { color: palette.labelSecondary }]}>
-                        {t('私密')} {stats.privacy.private}
-                      </Text>
-                    </View>
-                    <View style={styles.legendItem}>
-                      <View
-                        style={[styles.legendDot, { backgroundColor: palette.labelTertiary }]}
-                      />
-                      <Text style={[styles.legendText, { color: palette.labelSecondary }]}>
-                        {t('匿名')} {stats.privacy.anonymous}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              ) : null}
-
-              {stats.activeDays > 0 ||
-              stats.totalAudioSeconds > 0 ||
-              stats.totalVideoSeconds > 0 ||
-              stats.charsPer100Cost !== null ||
-              stats.audioSecPer100Cost !== null ? (
-                <View style={[styles.extraTotalsRow, { borderTopColor: palette.hairline }]}>
-                  {stats.activeDays > 0 ? (
-                    <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
-                      {t('活跃 {d} 天 · 跨 {m} 月', {
-                        d: stats.activeDays,
-                        m: stats.activeMonths,
-                      })}
-                    </Text>
-                  ) : null}
-                  {stats.totalAudioSeconds > 0 ? (
-                    <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
-                      {t('累计语音 {dur}', { dur: formatMediaDuration(stats.totalAudioSeconds) })}
-                    </Text>
-                  ) : null}
-                  {stats.totalVideoSeconds > 0 ? (
-                    <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
-                      {t('累计视频 {dur}', { dur: formatMediaDuration(stats.totalVideoSeconds) })}
-                    </Text>
-                  ) : null}
-                  {stats.charsPer100Cost !== null ? (
-                    <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
-                      {t('每百鸡腿 {n} 字', { n: stats.charsPer100Cost })}
-                    </Text>
-                  ) : null}
-                  {stats.audioSecPer100Cost !== null ? (
-                    <Text style={[styles.extraTotalText, { color: palette.labelSecondary }]}>
-                      {t('每百鸡腿 {s} 秒语音', { s: stats.audioSecPer100Cost })}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-
-            {/* 文字构成统计（正文 / 标点 / 表情） */}
-            {stats.questionText.count > 0 || stats.answerText.count > 0 ? (
-              <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-                <View style={styles.sectionHeadLine}>
-                  <Text style={[styles.sectionTitle, { color: palette.label }]}>
-                    {t('文字统计')}
-                  </Text>
-                  <View style={styles.slotLegend}>
-                    <View style={styles.legendItem}>
-                      <View style={[styles.legendDot, { backgroundColor: palette.tint }]} />
-                      <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
-                        {t('正文')}
-                      </Text>
-                    </View>
-                    <View style={styles.legendItem}>
-                      <View
-                        style={[styles.legendDot, { backgroundColor: palette.labelTertiary }]}
-                      />
-                      <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
-                        {t('标点')}
-                      </Text>
-                    </View>
-                    <View style={styles.legendItem}>
-                      <View style={[styles.legendDot, { backgroundColor: '#8B7CF6' }]} />
-                      <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
-                        {t('表情')}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                <View style={styles.textBreakWrap}>
-                  {stats.questionText.count > 0
-                    ? renderTextBreakdownRow(t('提问'), stats.questionText, false)
-                    : null}
-                  {stats.answerText.count > 0
-                    ? renderTextBreakdownRow(
-                        t('文字回复'),
-                        stats.answerText,
-                        stats.questionText.count > 0,
-                      )
-                    : null}
-                </View>
-              </View>
-            ) : null}
-
-            {/* 特征徽章 */}
-            {stats.traits.length > 0 ? (
-              <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-                <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('记录特征')}</Text>
-                <View style={styles.traitsGrid}>
-                  {stats.traits.map((tr) => (
-                    <View
-                      key={tr.id}
-                      style={[
-                        styles.traitCard,
-                        { backgroundColor: palette.surface, borderColor: palette.hairline },
-                      ]}
-                    >
-                      <View style={styles.traitHead}>
-                        <MaterialCommunityIcons
-                          name={tr.icon as any}
-                          size={15}
-                          color={palette.tint}
-                        />
-                        <Text
-                          style={[styles.traitTitle, { color: palette.label }]}
-                          numberOfLines={1}
-                        >
-                          {traitLabel(tr)}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[styles.traitDesc, { color: palette.labelTertiary }]}
-                        numberOfLines={1}
-                      >
-                        {traitDetail(tr)}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-
-            {/* 翻牌之最 */}
-            {recordRows.length > 0 ? (
-              <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-                <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('翻牌之最')}</Text>
-                <View style={styles.recordList}>
-                  {recordRows.map((row, index) => (
-                    <View
-                      key={row.key}
-                      style={[
-                        styles.recordRow,
-                        index > 0 && {
-                          borderTopWidth: StyleSheet.hairlineWidth,
-                          borderTopColor: palette.hairline,
-                        },
-                      ]}
-                    >
-                      <View style={[styles.recordIconWrap, { backgroundColor: palette.tintSoft }]}>
-                        <MaterialCommunityIcons
-                          name={row.icon as any}
-                          size={15}
-                          color={palette.tint}
-                        />
-                      </View>
-                      <View style={styles.recordMid}>
-                        <View style={styles.recordLabelLine}>
-                          <Text style={[styles.recordLabel, { color: palette.label }]}>
-                            {row.label}
-                          </Text>
-                          {row.tag ? (
-                            <View
-                              style={[styles.nearTag, { backgroundColor: 'rgba(255,159,10,0.14)' }]}
-                            >
-                              <Text style={[styles.nearTagText, { color: palette.warning }]}>
-                                {row.tag}
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <Text
-                          style={[styles.recordSub, { color: palette.labelTertiary }]}
-                          numberOfLines={1}
-                        >
-                          {row.sub}
-                        </Text>
-                      </View>
-                      <Text style={[styles.recordVal, { color: palette.tint }]} numberOfLines={1}>
-                        {row.value}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-
-            {/* 提问与回复时段分布 */}
-            <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-              <View style={styles.sectionHeadLine}>
-                <Text style={[styles.sectionTitle, { color: palette.label }]}>
-                  {t('提问与回复时段')}
-                </Text>
-                <View style={styles.slotLegend}>
-                  <View style={styles.legendItem}>
-                    <View style={[styles.legendDot, { backgroundColor: palette.tint }]} />
-                    <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
-                      {t('提问')}
-                    </Text>
-                  </View>
-                  <View style={styles.legendItem}>
-                    <View style={[styles.legendDot, { backgroundColor: '#8B7CF6' }]} />
-                    <Text style={[styles.slotLegendText, { color: palette.labelSecondary }]}>
-                      {t('回复')}
-                    </Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.slotList}>
-                {stats.timeSlots.map((slot) => {
-                  const qPct = Math.round((slot.questionCount / maxSlotCount) * 100);
-                  const aPct = Math.round((slot.answerCount / maxSlotCount) * 100);
-                  return (
-                    <View key={slot.key} style={styles.slotRow}>
-                      <View style={styles.slotLabelCol}>
-                        <Text style={[styles.slotName, { color: palette.label }]}>
-                          {slotLabel(slot.key)}
-                        </Text>
-                        <Text style={[styles.slotRange, { color: palette.labelTertiary }]}>
-                          {slot.range}
-                        </Text>
-                      </View>
-                      <View style={styles.slotBarsCol}>
-                        <View style={[styles.slotTrack, { backgroundColor: palette.fill1 }]}>
-                          {qPct > 0 ? (
-                            <View
-                              style={[
-                                styles.slotBarFill,
-                                { width: `${Math.max(4, qPct)}%`, backgroundColor: palette.tint },
-                              ]}
-                            />
-                          ) : null}
-                        </View>
-                        <View style={[styles.slotTrack, { backgroundColor: palette.fill1 }]}>
-                          {aPct > 0 ? (
-                            <View
-                              style={[
-                                styles.slotBarFill,
-                                { width: `${Math.max(4, aPct)}%`, backgroundColor: '#8B7CF6' },
-                              ]}
-                            />
-                          ) : null}
-                        </View>
-                      </View>
-                      <Text style={[styles.slotCountCol, { color: palette.labelSecondary }]}>
-                        {slot.questionCount} / {slot.answerCount}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* 周内分布 */}
-            {hasWeekdayData ? (
-              <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-                <View style={styles.sectionHeadLine}>
-                  <Text style={[styles.sectionTitle, { color: palette.label }]}>
-                    {t('周内分布')}
-                  </Text>
-                  <Text style={[styles.sectionSub, { color: palette.labelTertiary }]}>
-                    {t('工作日 {w}% · 周末 {we}%', {
-                      w: stats.weekdayPct,
-                      we: stats.weekendPct,
-                    })}
-                  </Text>
-                </View>
-
-                <View style={styles.weekdayChartRow}>
-                  {stats.weekdays.map((wd) => {
-                    const barHeight =
-                      wd.count > 0 ? Math.max(8, Math.round((wd.count / maxWeekdayCount) * 48)) : 4;
-                    return (
-                      <View key={wd.dayIndex} style={styles.monthCol}>
-                        <Text
-                          style={[
-                            styles.monthVal,
-                            { color: wd.isPeak ? palette.tint : palette.labelTertiary },
-                          ]}
-                        >
-                          {wd.count}
-                        </Text>
-                        <View style={styles.weekdayBarWrap}>
-                          <View
-                            style={[
-                              styles.weekdayBar,
-                              {
-                                height: barHeight,
-                                backgroundColor:
-                                  wd.count === 0
-                                    ? palette.fill1
-                                    : wd.isPeak
-                                      ? palette.tint
-                                      : palette.tintSoft,
-                              },
-                            ]}
-                          />
-                        </View>
-                        <Text style={[styles.weekdayLabel, { color: palette.labelSecondary }]}>
-                          {weekdayLabel(wd.dayIndex)}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-
-            {/* 近 6 个月趋势 */}
-            {hasMonthlyData ? (
-              <View style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
-                <View style={styles.sectionHeadLine}>
-                  <Text style={[styles.sectionTitle, { color: palette.label }]}>
-                    {t('近 6 个月趋势')}
-                  </Text>
-                  {stats.peakMonth ? (
-                    <Text style={[styles.sectionSub, { color: palette.labelTertiary }]}>
-                      {t('峰值 {ym} · {count} 次', {
-                        ym: stats.peakMonth.ym,
-                        count: stats.peakMonth.count,
-                      })}
-                    </Text>
-                  ) : null}
-                </View>
-
-                <View style={styles.monthChartRow}>
-                  {stats.monthlyTrend.map((m) => {
-                    const barHeight =
-                      m.count > 0 ? Math.max(8, Math.round((m.count / maxMonthCount) * 64)) : 4;
-                    return (
-                      <View key={m.ym} style={styles.monthCol}>
-                        <Text
-                          style={[
-                            styles.monthVal,
-                            { color: m.isPeak ? palette.tint : palette.labelTertiary },
-                          ]}
-                        >
-                          {m.count}
-                        </Text>
-                        <View style={styles.monthBarWrap}>
-                          <View
-                            style={[
-                              styles.monthBar,
-                              {
-                                height: barHeight,
-                                backgroundColor:
-                                  m.count === 0
-                                    ? palette.fill1
-                                    : m.isPeak
-                                      ? palette.tint
-                                      : palette.tintSoft,
-                              },
-                            ]}
-                          />
-                        </View>
-                        <Text style={[styles.monthLabel, { color: palette.labelSecondary }]}>
-                          {t('{m}月', { m: m.monthNum })}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
+            {reportBody}
           </ScrollView>
         </View>
       </View>
@@ -1259,7 +1491,6 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   weekdayBarWrap: { height: 52, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
-  weekdayBar: { width: 14, borderRadius: 4, borderCurve: 'continuous' },
   weekdayLabel: { fontSize: 11, fontFamily: fontFamily.system },
 
   monthChartRow: {
@@ -1272,6 +1503,37 @@ const styles = StyleSheet.create({
   monthCol: { flex: 1, alignItems: 'center', gap: 4 },
   monthVal: { fontSize: 11, fontFamily: fontFamily.system, fontWeight: '700' },
   monthBarWrap: { height: 68, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
-  monthBar: { width: 16, borderRadius: 5, borderCurve: 'continuous' },
   monthLabel: { fontSize: 11, fontFamily: fontFamily.system },
+  iosSheetScrollBody: {
+    paddingBottom: 24,
+  },
+  iosHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 14,
+  },
+  iosHeaderTitle: {
+    fontSize: 18,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    flex: 1,
+  },
+  iosCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosReportStack: {
+    gap: 12,
+  },
+  iosGlassCard: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
 });

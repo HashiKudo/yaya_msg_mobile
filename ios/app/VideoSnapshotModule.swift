@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 import Photos
 import React
@@ -243,6 +244,97 @@ final class VideoSnapshotModule: NSObject, RCTBridgeModule {
         resolve: resolve,
         reject: reject
       )
+    }
+  }
+
+  private func thumbCacheDir() throws -> URL {
+    let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+      ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    let dir = base.appendingPathComponent("yaya_video_thumbs", isDirectory: true)
+    if !FileManager.default.fileExists(atPath: dir.path) {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    return dir
+  }
+
+  @objc(generateVideoThumbnail:resolver:rejecter:)
+  func generateVideoThumbnail(
+    _ videoUri: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let raw = videoUri.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !raw.isEmpty else {
+      resolve("")
+      return
+    }
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      guard let self else { return }
+      do {
+        let dir = try self.thumbCacheDir()
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        let hashHex = digest.map { String(format: "%02x", $0) }.joined()
+        let outUrl = dir.appendingPathComponent("\(hashHex).jpg")
+        if FileManager.default.fileExists(atPath: outUrl.path) {
+          resolve(outUrl.absoluteString)
+          return
+        }
+
+        let assetUrl: URL?
+        if raw.hasPrefix("file://") {
+          assetUrl = URL(string: raw) ?? URL(fileURLWithPath: String(raw.dropFirst("file://".count)))
+        } else if raw.hasPrefix("/") {
+          assetUrl = URL(fileURLWithPath: raw)
+        } else {
+          assetUrl = URL(string: raw)
+        }
+        guard let url = assetUrl else {
+          resolve("")
+          return
+        }
+        if url.isFileURL && !FileManager.default.fileExists(atPath: url.path) {
+          resolve("")
+          return
+        }
+
+        var assetOptions: [String: Any]? = nil
+        if !url.isFileURL {
+          assetOptions = [
+            "AVURLAssetHTTPHeaderFieldsKey": [
+              "User-Agent": "PocketFans201807/7.1.0",
+              "Referer": "https://h5.48.cn/",
+            ]
+          ]
+        }
+        let asset = AVURLAsset(url: url, options: assetOptions)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 480, height: 480)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 2.0, preferredTimescale: 600)
+
+        var cgImage: CGImage?
+        for sec in [0.1, 0.0, 0.5] {
+          let t = CMTime(seconds: sec, preferredTimescale: 600)
+          if let img = try? generator.copyCGImage(at: t, actualTime: nil) {
+            cgImage = img
+            break
+          }
+        }
+        guard let cg = cgImage else {
+          resolve("")
+          return
+        }
+        let uiImage = UIImage(cgImage: cg)
+        guard let jpeg = uiImage.jpegData(compressionQuality: 0.82) else {
+          resolve("")
+          return
+        }
+        try jpeg.write(to: outUrl, options: .atomic)
+        resolve(outUrl.absoluteString)
+      } catch {
+        resolve("")
+      }
     }
   }
 }

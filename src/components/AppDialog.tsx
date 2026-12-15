@@ -62,13 +62,17 @@ export function AppDialogHost() {
 
   const buttons = state?.buttons || [];
 
+  if (!state) return null;
+
   return (
     <Modal
-      visible={!!state}
+      visible
       transparent
+      presentationStyle="overFullScreen"
       animationType="fade"
       statusBarTranslucent
       navigationBarTranslucent
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={() => close()}
     >
       <View style={styles.shade}>

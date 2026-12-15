@@ -21,6 +21,7 @@ interface PlayerState {
   candidateIndex: number;
 
   state: PlaybackState;
+  ended: boolean;
   position: number;
   duration: number;
   error: string;
@@ -28,6 +29,7 @@ interface PlayerState {
   controlsVisible: boolean;
   cleanScreen: boolean;
   fullscreen: boolean;
+  videoFillMode: 'contain' | 'cover';
   useWebKernel: boolean;
 
   forceWebOnce: boolean;
@@ -68,6 +70,7 @@ interface PlayerState {
   open: (source: PlayerSource, meta?: PlayerMeta, danmaku?: DanmakuSource) => void;
   close: () => void;
   setState: (state: PlaybackState) => void;
+  setEnded: (ended: boolean) => void;
   setPosition: (p: number) => void;
   setDuration: (d: number) => void;
   setError: (e: string) => void;
@@ -75,6 +78,8 @@ interface PlayerState {
   toggleControls: (visible?: boolean) => void;
   setCleanScreen: (value: boolean) => void;
   setFullscreen: (v: boolean) => void;
+  setVideoFillMode: (mode: 'contain' | 'cover') => void;
+  toggleVideoFillMode: () => void;
   setUseWebKernel: (v: boolean) => void;
   setForceWebOnce: (v: boolean) => void;
   setActiveKernel: (k: PlayerState['activeKernel']) => void;
@@ -123,12 +128,14 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   candidateUrls: [],
   candidateIndex: 0,
   state: 'idle',
+  ended: false,
   position: 0,
   duration: 0,
   error: '',
   controlsVisible: true,
   cleanScreen: false,
   fullscreen: false,
+  videoFillMode: 'contain',
   useWebKernel: false,
   forceWebOnce: false,
   activeKernel: 'native',
@@ -164,12 +171,14 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         meta,
         danmaku,
         state: source.url ? 'loading' : 'idle',
+        ended: false,
         position: 0,
         duration: 0,
         error: '',
         controlsVisible: true,
         cleanScreen: false,
         fullscreen: false,
+        videoFillMode: 'contain',
         useWebKernel: false,
         forceWebOnce: false,
         activeKernel: kernelForSource(source),
@@ -181,6 +190,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         detectedAspect: null,
         seekTarget: 0,
         danmakuOn: true,
+        tabletopMoreNonce: 0,
         abLoopStart: null,
         abLoopEnd: null,
         openToken: s.openToken + 1,
@@ -200,19 +210,23 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       meta: { title: '' },
       danmaku: { type: 'none' },
       state: 'idle',
+      ended: false,
       position: 0,
       duration: 0,
       error: '',
       cleanScreen: false,
       fullscreen: false,
+      videoFillMode: 'contain',
       detectedLandscape: false,
       detectedAspect: null,
+      tabletopMoreNonce: 0,
       abLoopStart: null,
       abLoopEnd: null,
     });
   },
 
   setState: (state) => set({ state }),
+  setEnded: (ended) => set({ ended }),
   setPosition: (position) =>
     set((s) => {
       if (s.stickyUntil > Date.now()) {
@@ -229,6 +243,9 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     set((s) => ({ controlsVisible: visible === undefined ? !s.controlsVisible : visible })),
   setCleanScreen: (cleanScreen) => set({ cleanScreen }),
   setFullscreen: (fullscreen) => set({ fullscreen }),
+  setVideoFillMode: (videoFillMode) => set({ videoFillMode }),
+  toggleVideoFillMode: () =>
+    set((s) => ({ videoFillMode: s.videoFillMode === 'cover' ? 'contain' : 'cover' })),
   setUseWebKernel: (useWebKernel) => set({ useWebKernel }),
   setForceWebOnce: (forceWebOnce) => set({ forceWebOnce }),
   setActiveKernel: (activeKernel) => set({ activeKernel }),
@@ -240,6 +257,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
 
   setSeekTarget: (seekTarget) =>
     set((s) => ({
+      ended: false,
       seekTarget,
       seekNonce: s.seekNonce + 1,
       stickyFrom: s.position,

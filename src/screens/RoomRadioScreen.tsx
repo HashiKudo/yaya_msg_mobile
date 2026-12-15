@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, Platform, Animated, Easing, Keyboard } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import Video from 'react-native-video';
 import pocketApi from '../api/pocket48';
 import { Member } from '../types';
@@ -23,6 +24,7 @@ import { ScalePressable } from '../components/Motion';
 import { CenterSpinner } from '../components/Loaders';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { Pill } from '../components/Pill';
+import { GlassSegmented } from '../components/GlassSegmented';
 import { NetworkImage } from '../components/NetworkImage';
 import { Skeleton } from '../components/Skeleton';
 import { errorMessage } from '../utils/data';
@@ -609,22 +611,40 @@ export default function RoomRadioScreen() {
             placeholder={t('选择成员获取上麦音频...')}
           />
           <View style={styles.modeRow}>
-            <Pill
-              label={t('大房间')}
-              selected={roomMode === 'big'}
-              onPress={() => {
-                setRoomMode('big');
-                if (selectedMember) startRadio(selectedMember, { mode: 'big' });
-              }}
-            />
-            <Pill
-              label={t('小房间')}
-              selected={roomMode === 'small'}
-              onPress={() => {
-                setRoomMode('small');
-                if (selectedMember) startRadio(selectedMember, { mode: 'small' });
-              }}
-            />
+            {Platform.OS === 'ios' ? (
+              <GlassSegmented<'big' | 'small'>
+                options={[
+                  { key: 'big', label: t('大房间') },
+                  { key: 'small', label: t('小房间') },
+                ]}
+                value={roomMode}
+                onChange={(next) => {
+                  setRoomMode(next);
+                  if (selectedMember) startRadio(selectedMember, { mode: next });
+                }}
+                height={38}
+                style={{ width: 204 }}
+              />
+            ) : (
+              <>
+                <Pill
+                  label={t('大房间')}
+                  selected={roomMode === 'big'}
+                  onPress={() => {
+                    setRoomMode('big');
+                    if (selectedMember) startRadio(selectedMember, { mode: 'big' });
+                  }}
+                />
+                <Pill
+                  label={t('小房间')}
+                  selected={roomMode === 'small'}
+                  onPress={() => {
+                    setRoomMode('small');
+                    if (selectedMember) startRadio(selectedMember, { mode: 'small' });
+                  }}
+                />
+              </>
+            )}
           </View>
         </View>
 
@@ -663,26 +683,47 @@ export default function RoomRadioScreen() {
 
         {status && !loading ? (
           <View style={styles.statusWrap}>
-            <View
-              style={[
-                styles.statusCapsule,
-                {
-                  backgroundColor: loadError ? 'rgba(255,59,48,0.12)' : palette.tintSoft,
-                },
-              ]}
-            >
-              <MaterialCommunityIcons
-                name={loadError ? 'alert-circle-outline' : 'radio'}
-                size={13}
-                color={loadError ? palette.danger : palette.tint}
-                style={{ marginRight: 4 }}
-              />
-              <Text
-                style={[styles.statusText, { color: loadError ? palette.danger : palette.tint }]}
+            {Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive={false}
+                borderRadius={16}
+                tintColor={loadError ? 'rgba(255,59,48,0.16)' : undefined}
+                style={styles.statusCapsuleIos}
               >
-                {status}
-              </Text>
-            </View>
+                <MaterialCommunityIcons
+                  name={loadError ? 'alert-circle-outline' : 'radio'}
+                  size={14}
+                  color={loadError ? palette.danger : palette.tint}
+                />
+                <Text
+                  style={[styles.statusText, { color: loadError ? palette.danger : palette.tint }]}
+                >
+                  {status}
+                </Text>
+              </LiquidGlassView>
+            ) : (
+              <View
+                style={[
+                  styles.statusCapsule,
+                  {
+                    backgroundColor: loadError ? 'rgba(255,59,48,0.12)' : palette.tintSoft,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={loadError ? 'alert-circle-outline' : 'radio'}
+                  size={13}
+                  color={loadError ? palette.danger : palette.tint}
+                  style={{ marginRight: 4 }}
+                />
+                <Text
+                  style={[styles.statusText, { color: loadError ? palette.danger : palette.tint }]}
+                >
+                  {status}
+                </Text>
+              </View>
+            )}
           </View>
         ) : null}
 
@@ -735,19 +776,57 @@ export default function RoomRadioScreen() {
                     resizeMode="cover"
                   />
                   {isRecordingThis ? (
-                    <View style={[styles.audioBadge, { backgroundColor: palette.danger }]}>
-                      <MaterialCommunityIcons name="record-circle" size={12} color="#FFFFFF" />
-                      <Text style={[styles.audioBadgeText, { color: '#FFFFFF' }]}>
-                        {formatVoiceTime(recElapsedMs / 1000)}
-                      </Text>
-                    </View>
+                    Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive={false}
+                        borderRadius={12}
+                        tintColor={palette.danger}
+                        style={styles.audioBadgeIos}
+                      >
+                        <MaterialCommunityIcons name="record-circle" size={12} color="#FFFFFF" />
+                        <Text style={[styles.audioBadgeText, { color: '#FFFFFF' }]}>
+                          {formatVoiceTime(recElapsedMs / 1000)}
+                        </Text>
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={[styles.audioBadge, { backgroundColor: palette.danger }]}>
+                        <MaterialCommunityIcons name="record-circle" size={12} color="#FFFFFF" />
+                        <Text style={[styles.audioBadgeText, { color: '#FFFFFF' }]}>
+                          {formatVoiceTime(recElapsedMs / 1000)}
+                        </Text>
+                      </View>
+                    )
                   ) : playing ? (
-                    <View style={[styles.audioBadge, { backgroundColor: palette.tint }]}>
-                      <MaterialCommunityIcons name="headphones" size={12} color={palette.onTint} />
-                      <Text style={[styles.audioBadgeText, { color: palette.onTint }]}>
-                        {t('纯音频')}
-                      </Text>
-                    </View>
+                    Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive={false}
+                        borderRadius={12}
+                        tintColor={palette.tint}
+                        style={styles.audioBadgeIos}
+                      >
+                        <MaterialCommunityIcons
+                          name="headphones"
+                          size={12}
+                          color={palette.onTint}
+                        />
+                        <Text style={[styles.audioBadgeText, { color: palette.onTint }]}>
+                          {t('纯音频')}
+                        </Text>
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={[styles.audioBadge, { backgroundColor: palette.tint }]}>
+                        <MaterialCommunityIcons
+                          name="headphones"
+                          size={12}
+                          color={palette.onTint}
+                        />
+                        <Text style={[styles.audioBadgeText, { color: palette.onTint }]}>
+                          {t('纯音频')}
+                        </Text>
+                      </View>
+                    )
                   ) : null}
                 </View>
               ) : (
@@ -795,22 +874,49 @@ export default function RoomRadioScreen() {
 
               {!loading && !loadError && selectedMember && !radioUrl ? (
                 <View style={styles.emptyActionRow}>
-                  <ScalePressable
-                    onPress={() => startRadio(selectedMember!)}
-                    pressedScale={0.96}
-                    style={[styles.fetchBtn, { backgroundColor: palette.tint }]}
-                    activeOpacity={0.85}
-                  >
-                    <MaterialCommunityIcons
-                      name="play"
-                      size={20}
-                      color={palette.onTint}
-                      style={{ marginRight: 6 }}
-                    />
-                    <Text style={[styles.fetchBtnText, { color: palette.onTint }]}>
-                      {t('开始播放')}
-                    </Text>
-                  </ScalePressable>
+                  {Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={22}
+                      tintColor={palette.tint}
+                      style={styles.fetchBtnIos}
+                    >
+                      <ScalePressable
+                        onPress={() => startRadio(selectedMember!)}
+                        pressedScale={0.96}
+                        style={styles.fetchBtnIosTap}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons
+                          name="play"
+                          size={20}
+                          color={palette.onTint}
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text style={[styles.fetchBtnText, { color: palette.onTint }]}>
+                          {t('开始播放')}
+                        </Text>
+                      </ScalePressable>
+                    </LiquidGlassView>
+                  ) : (
+                    <ScalePressable
+                      onPress={() => startRadio(selectedMember!)}
+                      pressedScale={0.96}
+                      style={[styles.fetchBtn, { backgroundColor: palette.tint }]}
+                      activeOpacity={0.85}
+                    >
+                      <MaterialCommunityIcons
+                        name="play"
+                        size={20}
+                        color={palette.onTint}
+                        style={{ marginRight: 6 }}
+                      />
+                      <Text style={[styles.fetchBtnText, { color: palette.onTint }]}>
+                        {t('开始播放')}
+                      </Text>
+                    </ScalePressable>
+                  )}
                   {Platform.OS === 'android' ? (
                     <ScalePressable
                       onPress={() => void handleToggleRecord()}
@@ -845,100 +951,253 @@ export default function RoomRadioScreen() {
 
               {radioUrl ? (
                 <>
-                  <View style={styles.controlsRow}>
-                    <ScalePressable
-                      onPress={toggleRadioPlaying}
-                      pressedScale={0.9}
-                      style={[styles.primaryCtrl, { backgroundColor: palette.tint, ...shadows.sm }]}
-                      activeOpacity={0.8}
-                      accessibilityRole="button"
-                    >
-                      <MaterialCommunityIcons
-                        name={playing ? 'pause' : 'play'}
-                        size={26}
-                        color={palette.onTint}
-                      />
-                    </ScalePressable>
-                    <ScalePressable
-                      onPress={() => startRadio(selectedMember!)}
-                      pressedScale={0.9}
-                      style={[styles.secondaryCtrl, { backgroundColor: palette.fill2 }]}
-                      activeOpacity={0.7}
-                    >
-                      <MaterialCommunityIcons name="replay" size={20} color={palette.label} />
-                      <Text style={[styles.secondaryCtrlText, { color: palette.label }]}>
-                        {t('重播')}
-                      </Text>
-                    </ScalePressable>
-                    <ScalePressable
-                      onPress={() => setMuted((v) => !v)}
-                      pressedScale={0.9}
-                      style={[styles.secondaryCtrl, { backgroundColor: palette.fill2 }]}
-                      activeOpacity={0.7}
-                    >
-                      <MaterialCommunityIcons
-                        name={muted ? 'volume-off' : 'volume-high'}
-                        size={20}
-                        color={palette.label}
-                      />
-                      <Text style={[styles.secondaryCtrlText, { color: palette.label }]}>
-                        {muted ? t('已静音') : t('静音')}
-                      </Text>
-                    </ScalePressable>
-                    {Platform.OS === 'android' ? (
+                  {Platform.OS === 'ios' ? (
+                    <View style={styles.iosControlsCluster}>
+                      <View style={styles.iosTransportRow}>
+                        <View style={styles.iosTransportItem}>
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={24}
+                            style={styles.iosSideCircleGlass}
+                          >
+                            <ScalePressable
+                              onPress={() => startRadio(selectedMember!)}
+                              pressedScale={0.9}
+                              style={styles.iosSideCircleTap}
+                              accessibilityRole="button"
+                              accessibilityLabel={t('重播')}
+                            >
+                              <MaterialCommunityIcons
+                                name="replay"
+                                size={22}
+                                color={palette.label}
+                              />
+                            </ScalePressable>
+                          </LiquidGlassView>
+                          <Text
+                            style={[
+                              styles.iosTransportCaption,
+                              { color: palette.labelSecondary },
+                            ]}
+                          >
+                            {t('重播')}
+                          </Text>
+                        </View>
+
+                        <View style={styles.iosTransportItem}>
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={32}
+                            tintColor={palette.tint}
+                            style={styles.iosPrimaryCircleGlass}
+                          >
+                            <ScalePressable
+                              onPress={toggleRadioPlaying}
+                              pressedScale={0.92}
+                              style={styles.iosPrimaryCircleTap}
+                              accessibilityRole="button"
+                              accessibilityLabel={playing ? t('暂停') : t('播放')}
+                            >
+                              <MaterialCommunityIcons
+                                name={playing ? 'pause' : 'play'}
+                                size={30}
+                                color={palette.onTint}
+                              />
+                            </ScalePressable>
+                          </LiquidGlassView>
+                        </View>
+
+                        <View style={styles.iosTransportItem}>
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={24}
+                            style={styles.iosSideCircleGlass}
+                          >
+                            <ScalePressable
+                              onPress={stopRadio}
+                              pressedScale={0.9}
+                              style={styles.iosSideCircleTap}
+                              accessibilityRole="button"
+                              accessibilityLabel={t('停止')}
+                            >
+                              <MaterialCommunityIcons
+                                name="stop"
+                                size={22}
+                                color={palette.label}
+                              />
+                            </ScalePressable>
+                          </LiquidGlassView>
+                          <Text
+                            style={[
+                              styles.iosTransportCaption,
+                              { color: palette.labelSecondary },
+                            ]}
+                          >
+                            {t('停止')}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.iosUtilityRow}>
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={21}
+                          tintColor={muted ? palette.tintSoft : undefined}
+                          style={styles.iosUtilityPillGlass}
+                        >
+                          <ScalePressable
+                            onPress={() => setMuted((v) => !v)}
+                            pressedScale={0.94}
+                            style={styles.iosUtilityPillTap}
+                            accessibilityRole="button"
+                          >
+                            <MaterialCommunityIcons
+                              name={muted ? 'volume-off' : 'volume-high'}
+                              size={19}
+                              color={muted ? palette.tint : palette.label}
+                            />
+                            <Text
+                              style={[
+                                styles.iosUtilityPillText,
+                                { color: muted ? palette.tint : palette.label },
+                              ]}
+                            >
+                              {muted ? t('已静音') : t('静音')}
+                            </Text>
+                          </ScalePressable>
+                        </LiquidGlassView>
+
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={21}
+                          style={styles.iosUtilityPillGlass}
+                        >
+                          <ScalePressable
+                            onPress={toCapsule}
+                            pressedScale={0.94}
+                            style={styles.iosUtilityPillTap}
+                            accessibilityRole="button"
+                          >
+                            <MaterialCommunityIcons
+                              name="microphone"
+                              size={19}
+                              color={palette.tint}
+                            />
+                            <Text style={[styles.iosUtilityPillText, { color: palette.tint }]}>
+                              {t('胶囊')}
+                            </Text>
+                          </ScalePressable>
+                        </LiquidGlassView>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.controlsRow}>
                       <ScalePressable
-                        onPress={() => void handleToggleRecord()}
-                        disabled={recBusy}
+                        onPress={toggleRadioPlaying}
                         pressedScale={0.9}
                         style={[
-                          styles.recCtrl,
-                          {
-                            backgroundColor: isRecordingThis
-                              ? palette.danger
-                              : 'rgba(255,59,48,0.12)',
-                          },
+                          styles.primaryCtrl,
+                          { backgroundColor: palette.tint, ...shadows.sm },
                         ]}
-                        activeOpacity={0.75}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
                       >
                         <MaterialCommunityIcons
-                          name={isRecordingThis ? 'stop-circle' : 'record-circle-outline'}
-                          size={19}
-                          color={isRecordingThis ? '#FFFFFF' : palette.danger}
+                          name={playing ? 'pause' : 'play'}
+                          size={26}
+                          color={palette.onTint}
                         />
-                        <Text
-                          style={[
-                            styles.secondaryCtrlText,
-                            { color: isRecordingThis ? '#FFFFFF' : palette.danger },
-                          ]}
-                        >
-                          {isRecordingThis ? t('停止录制') : t('录制')}
+                      </ScalePressable>
+                      <ScalePressable
+                        onPress={() => startRadio(selectedMember!)}
+                        pressedScale={0.9}
+                        style={[styles.secondaryCtrl, { backgroundColor: palette.fill2 }]}
+                        activeOpacity={0.7}
+                      >
+                        <MaterialCommunityIcons name="replay" size={20} color={palette.label} />
+                        <Text style={[styles.secondaryCtrlText, { color: palette.label }]}>
+                          {t('重播')}
                         </Text>
                       </ScalePressable>
-                    ) : null}
-                    <ScalePressable
-                      onPress={stopRadio}
-                      pressedScale={0.9}
-                      style={[styles.secondaryCtrl, { backgroundColor: palette.fill2 }]}
-                      activeOpacity={0.7}
-                    >
-                      <MaterialCommunityIcons name="stop" size={20} color={palette.label} />
-                      <Text style={[styles.secondaryCtrlText, { color: palette.label }]}>
-                        {t('停止')}
-                      </Text>
-                    </ScalePressable>
+                      <ScalePressable
+                        onPress={() => setMuted((v) => !v)}
+                        pressedScale={0.9}
+                        style={[styles.secondaryCtrl, { backgroundColor: palette.fill2 }]}
+                        activeOpacity={0.7}
+                      >
+                        <MaterialCommunityIcons
+                          name={muted ? 'volume-off' : 'volume-high'}
+                          size={20}
+                          color={palette.label}
+                        />
+                        <Text style={[styles.secondaryCtrlText, { color: palette.label }]}>
+                          {muted ? t('已静音') : t('静音')}
+                        </Text>
+                      </ScalePressable>
+                      {Platform.OS === 'android' ? (
+                        <ScalePressable
+                          onPress={() => void handleToggleRecord()}
+                          disabled={recBusy}
+                          pressedScale={0.9}
+                          style={[
+                            styles.recCtrl,
+                            {
+                              backgroundColor: isRecordingThis
+                                ? palette.danger
+                                : 'rgba(255,59,48,0.12)',
+                            },
+                          ]}
+                          activeOpacity={0.75}
+                        >
+                          <MaterialCommunityIcons
+                            name={isRecordingThis ? 'stop-circle' : 'record-circle-outline'}
+                            size={19}
+                            color={isRecordingThis ? '#FFFFFF' : palette.danger}
+                          />
+                          <Text
+                            style={[
+                              styles.secondaryCtrlText,
+                              { color: isRecordingThis ? '#FFFFFF' : palette.danger },
+                            ]}
+                          >
+                            {isRecordingThis ? t('停止录制') : t('录制')}
+                          </Text>
+                        </ScalePressable>
+                      ) : null}
+                      <ScalePressable
+                        onPress={stopRadio}
+                        pressedScale={0.9}
+                        style={[styles.secondaryCtrl, { backgroundColor: palette.fill2 }]}
+                        activeOpacity={0.7}
+                      >
+                        <MaterialCommunityIcons name="stop" size={20} color={palette.label} />
+                        <Text style={[styles.secondaryCtrlText, { color: palette.label }]}>
+                          {t('停止')}
+                        </Text>
+                      </ScalePressable>
 
-                    <ScalePressable
-                      onPress={toCapsule}
-                      pressedScale={0.9}
-                      style={[styles.secondaryCtrl, { backgroundColor: palette.tintSoft }]}
-                      activeOpacity={0.7}
-                    >
-                      <MaterialCommunityIcons name="microphone" size={20} color={palette.tint} />
-                      <Text style={[styles.secondaryCtrlText, { color: palette.tint }]}>
-                        {t('胶囊')}
-                      </Text>
-                    </ScalePressable>
-                  </View>
+                      <ScalePressable
+                        onPress={toCapsule}
+                        pressedScale={0.9}
+                        style={[styles.secondaryCtrl, { backgroundColor: palette.tintSoft }]}
+                        activeOpacity={0.7}
+                      >
+                        <MaterialCommunityIcons
+                          name="microphone"
+                          size={20}
+                          color={palette.tint}
+                        />
+                        <Text style={[styles.secondaryCtrlText, { color: palette.tint }]}>
+                          {t('胶囊')}
+                        </Text>
+                      </ScalePressable>
+                    </View>
+                  )}
                   {playing ? (
                     useNativeLiveExo && LiveExoView ? (
                       <LiveExoView
@@ -1052,7 +1311,15 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderCurve: 'continuous',
   },
-  statusText: { fontSize: 12, fontFamily: fontFamily.system, fontWeight: '600' },
+  statusCapsuleIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 14,
+    overflow: 'visible',
+  },
+  statusText: { fontSize: 12.5, fontFamily: fontFamily.system, fontWeight: '700' },
   scroll: { flex: 1, paddingHorizontal: 16, paddingTop: 8 },
   playerCard: {
     borderRadius: 22,
@@ -1085,7 +1352,18 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderCurve: 'continuous',
   },
-  audioBadgeText: { fontSize: 10, fontFamily: fontFamily.system, fontWeight: '700' },
+  audioBadgeIos: {
+    position: 'absolute',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    left: 0,
+    bottom: -8,
+    height: 24,
+    paddingHorizontal: 9,
+    overflow: 'visible',
+  },
+  audioBadgeText: { fontSize: 10.5, fontFamily: fontFamily.system, fontWeight: '700' },
   playerTitle: { fontSize: 18, fontWeight: '700', marginTop: 16 },
   subtitle: { fontSize: 12, marginTop: 6, textAlign: 'center' },
   inlineLoading: { minHeight: 88 },
@@ -1108,7 +1386,94 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderCurve: 'continuous',
   },
+  fetchBtnIos: {
+    height: 44,
+    overflow: 'visible',
+  },
+  fetchBtnIosTap: {
+    height: 44,
+    paddingHorizontal: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   fetchBtnText: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700' },
+  iosControlsCluster: {
+    width: '100%',
+    alignItems: 'center',
+    marginTop: 24,
+    gap: 18,
+    overflow: 'visible',
+  },
+  iosTransportRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 24,
+    overflow: 'visible',
+  },
+  iosTransportItem: {
+    alignItems: 'center',
+    gap: 6,
+    overflow: 'visible',
+  },
+  iosSideCircleGlass: {
+    width: 48,
+    height: 48,
+    overflow: 'visible',
+  },
+  iosSideCircleTap: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosPrimaryCircleGlass: {
+    width: 64,
+    height: 64,
+    overflow: 'visible',
+  },
+  iosPrimaryCircleTap: {
+    width: 64,
+    height: 64,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosTransportCaption: {
+    fontSize: 11.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
+  iosUtilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    width: '100%',
+    maxWidth: 280,
+    overflow: 'visible',
+  },
+  iosUtilityPillGlass: {
+    flex: 1,
+    height: 42,
+    overflow: 'visible',
+  },
+  iosUtilityPillTap: {
+    flex: 1,
+    height: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+  },
+  iosUtilityPillText: {
+    fontSize: 13.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
   controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',

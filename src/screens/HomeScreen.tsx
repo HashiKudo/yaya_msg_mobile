@@ -991,7 +991,11 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.outer, { backgroundColor: getPageBackground() }]}>
-      <FloatingTabHeader left={headerLeft} right={headerRight} />
+      <FloatingTabHeader
+        left={headerLeft}
+        leftStyle={Platform.OS === 'ios' ? styles.headerBrandGlass : undefined}
+        right={headerRight}
+      />
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{

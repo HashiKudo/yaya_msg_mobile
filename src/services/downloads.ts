@@ -64,6 +64,31 @@ export interface DownloadItem {
 const STORAGE_KEY = 'yaya_download_items_v1';
 const DOWNLOAD_DIR = `${FileSystem.documentDirectory || ''}downloads/`;
 
+function rehydrateLocalUri(uri?: string): string | undefined {
+  if (!uri) return undefined;
+  if (Platform.OS !== 'ios' || !FileSystem.documentDirectory) return uri;
+  const docDir = FileSystem.documentDirectory;
+  if (uri.startsWith(docDir)) return uri;
+  const marker = '/Documents/';
+  const idx = uri.lastIndexOf(marker);
+  if (idx >= 0) {
+    const rel = uri.slice(idx + marker.length);
+    if (rel) return `${docDir}${rel}`;
+  }
+  return uri;
+}
+
+function rehydrateDownloadItem(item: DownloadItem): DownloadItem {
+  const nextLocal = rehydrateLocalUri(item.localUri);
+  const nextDanmaku = rehydrateLocalUri(item.danmakuLocalUri);
+  if (nextLocal === item.localUri && nextDanmaku === item.danmakuLocalUri) return item;
+  return {
+    ...item,
+    ...(nextLocal ? { localUri: nextLocal } : {}),
+    ...(nextDanmaku ? { danmakuLocalUri: nextDanmaku } : {}),
+  };
+}
+
 const MAX_CACHE_BYTES = 4 * 1024 * 1024 * 1024;
 let cachedDownloadItems: DownloadItem[] | null = null;
 
@@ -267,7 +292,8 @@ export async function loadDownloadItems(): Promise<DownloadItem[]> {
   try {
     const parsed = JSON.parse(raw);
 
-    const items = Array.isArray(parsed) ? (parsed as DownloadItem[]) : [];
+    const rawItems = Array.isArray(parsed) ? (parsed as DownloadItem[]) : [];
+    const items = rawItems.map(rehydrateDownloadItem);
     cachedDownloadItems = items;
     return items;
   } catch {
@@ -1328,9 +1354,10 @@ export async function enforceCacheQuota(maxBytes: number = MAX_CACHE_BYTES): Pro
 }
 
 export async function resolveDownloadItemUri(item: DownloadItem): Promise<string | null> {
-  if (item.localUri) {
-    const info = await FileSystem.getInfoAsync(item.localUri).catch(() => null);
-    if (info?.exists) return item.localUri;
+  const candidate = rehydrateLocalUri(item.localUri);
+  if (candidate) {
+    const info = await FileSystem.getInfoAsync(candidate).catch(() => null);
+    if (info?.exists) return candidate;
   }
   return item.publicUri || null;
 }
@@ -1505,17 +1532,38 @@ export async function exportExistingDownload(item: DownloadItem): Promise<Downlo
 }
 
 export async function saveDownloadItemToGallery(item: DownloadItem): Promise<DownloadItem> {
-  const uri = item.localUri || item.publicUri || item.url;
-  if (!uri) throw new Error('本地文件不存在，请重新下载');
-  const galleryPatch = await ensureSavedToGallery(uri, item);
-  const nextGalleryUri = galleryPatch.galleryUri ?? item.galleryUri;
-  const nextAssetId = galleryPatch.galleryAssetId ?? item.galleryAssetId;
-  if (nextGalleryUri !== item.galleryUri || nextAssetId !== item.galleryAssetId) {
-    await updateItem(item.id, galleryPatch).catch(() => undefined);
+  let uri = await resolveDownloadItemUri(item);
+  let tempUri: string | null = null;
+  if (
+    !uri &&
+    /^https?:\/\//i.test(String(item.url || '')) &&
+    typeof FileSystem.downloadAsync === 'function'
+  ) {
+    const ext = extensionFromUrl(item.url, item.type);
+    const cacheDir = FileSystem.cacheDirectory || DOWNLOAD_DIR;
+    tempUri = `${cacheDir}gallery-${Date.now()}-${Math.random().toString(36).slice(2, 6)}${ext}`;
+    const res = await FileSystem.downloadAsync(item.url, tempUri, {
+      headers: { 'User-Agent': USER_AGENT, Referer: 'https://h5.48.cn/' },
+    });
+    if (res?.uri) uri = res.uri;
   }
-  return {
-    ...item,
-    ...(nextGalleryUri ? { galleryUri: nextGalleryUri } : {}),
-    ...(nextAssetId ? { galleryAssetId: nextAssetId } : {}),
-  };
+  if (!uri) uri = rehydrateLocalUri(item.localUri) || item.publicUri || item.url || null;
+  if (!uri) throw new Error('本地文件不存在，请重新下载');
+  try {
+    const galleryPatch = await ensureSavedToGallery(uri, item);
+    const nextGalleryUri = galleryPatch.galleryUri ?? item.galleryUri;
+    const nextAssetId = galleryPatch.galleryAssetId ?? item.galleryAssetId;
+    if (nextGalleryUri !== item.galleryUri || nextAssetId !== item.galleryAssetId) {
+      await updateItem(item.id, galleryPatch).catch(() => undefined);
+    }
+    return {
+      ...item,
+      ...(nextGalleryUri ? { galleryUri: nextGalleryUri } : {}),
+      ...(nextAssetId ? { galleryAssetId: nextAssetId } : {}),
+    };
+  } finally {
+    if (tempUri) {
+      void FileSystem.deleteAsync(tempUri, { idempotent: true }).catch(() => undefined);
+    }
+  }
 }

@@ -1,10 +1,11 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import { LiquidGlassContainer } from 'react-native-liquid-glassmorphism';
+import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import Reanimated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
@@ -13,6 +14,23 @@ import { GlassSurface } from './GlassSurface';
 import { ScalePressable } from './Motion';
 
 export const FLOATING_BAR_HEIGHT = 44;
+const RIGHT_MORPH_SPRING = { damping: 22, stiffness: 340, mass: 0.72 } as const;
+
+function countRightActionElements(node: React.ReactNode): number {
+  if (node == null || typeof node === 'boolean') return 0;
+  if (Array.isArray(node)) {
+    let total = 0;
+    for (const child of node) total += countRightActionElements(child);
+    return total;
+  }
+  if (React.isValidElement(node)) {
+    if (node.type === React.Fragment) {
+      return countRightActionElements((node.props as { children?: React.ReactNode }).children);
+    }
+    return 1;
+  }
+  return 0;
+}
 
 export interface TopDockEntry {
   id: string;
@@ -42,18 +60,55 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const { topBarInsets, railPlacement } = duo;
   const isVerticalBar = railPlacement !== 'bottom';
+  const isSlabIphone = Platform.OS === 'ios' && !duo.isUnfolded && !isVerticalBar;
+  const baseSidePad = isSlabIphone ? 16 : 12;
   const topPadLeft = Math.max(
-    stageInsets.left > 0 ? stageInsets.left + 12 : 12,
-    topBarInsets.left > 0 ? topBarInsets.left + 8 : 12,
+    stageInsets.left > 0 ? stageInsets.left + 12 : baseSidePad,
+    topBarInsets.left > 0 ? topBarInsets.left + 8 : baseSidePad,
   );
   const topPadRight = Math.max(
-    stageInsets.right > 0 ? stageInsets.right + 12 : 12,
-    topBarInsets.right > 0 ? topBarInsets.right + 8 : 12,
+    stageInsets.right > 0 ? stageInsets.right + 12 : baseSidePad,
+    topBarInsets.right > 0 ? topBarInsets.right + 8 : baseSidePad,
   );
   const hidden = Boolean(entry.hidden);
   const useFrosted = Boolean(entry.frostedOnly || hidden);
   const visible = !hidden;
   const dockOpacity = useSharedValue(visible ? 1 : 0);
+  const showHorizontalRight = Boolean(entry.right && !isVerticalBar);
+  const rightActionCount = showHorizontalRight
+    ? Math.max(1, countRightActionElements(entry.right))
+    : 0;
+  const targetRightW = showHorizontalRight
+    ? Math.max(FLOATING_BAR_HEIGHT, rightActionCount * 36 + Math.max(0, rightActionCount - 1) * 4 + 8)
+    : FLOATING_BAR_HEIGHT;
+  const rightFadeSV = useSharedValue(1);
+  const rightScaleSV = useSharedValue(1);
+  const prevEntryIdRef = useRef(entry.id);
+  const prevRightCountRef = useRef(rightActionCount);
+
+  useEffect(() => {
+    const changed =
+      (Boolean(prevEntryIdRef.current) && prevEntryIdRef.current !== entry.id) ||
+      (prevRightCountRef.current > 0 &&
+        rightActionCount > 0 &&
+        prevRightCountRef.current !== rightActionCount);
+    if (showHorizontalRight && changed) {
+      rightFadeSV.value = 0.2;
+      rightFadeSV.value = withTiming(1, { duration: 185, easing: Easing.out(Easing.cubic) });
+      rightScaleSV.value = 0.88;
+      rightScaleSV.value = withSpring(1, RIGHT_MORPH_SPRING);
+    } else {
+      rightFadeSV.value = 1;
+      rightScaleSV.value = 1;
+    }
+    prevEntryIdRef.current = entry.id;
+    prevRightCountRef.current = rightActionCount;
+  }, [entry.id, rightActionCount, showHorizontalRight, rightFadeSV, rightScaleSV]);
+
+  const rightInnerAnimStyle = useAnimatedStyle(() => ({
+    opacity: rightFadeSV.value,
+    transform: [{ scale: rightScaleSV.value }],
+  }));
 
   useEffect(() => {
     dockOpacity.value = withTiming(visible ? 1 : 0, {
@@ -141,15 +196,33 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       ]}
     >
       {leftNode}
-      {entry.right && !isVerticalBar ? (
-        <GlassSurface
-          role="bar"
-          radius={FLOATING_BAR_HEIGHT / 2}
-          frostedOnly={useFrosted}
-          style={[styles.rightGlass, styles.islandShadow]}
-        >
-          {entry.right}
-        </GlassSurface>
+      {showHorizontalRight ? (
+        Platform.OS === 'ios' && !useFrosted ? (
+          <View
+            style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}
+          >
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={FLOATING_BAR_HEIGHT / 2}
+              style={StyleSheet.absoluteFill}
+            />
+            <View style={styles.rightMorphClip}>
+              <Reanimated.View style={[styles.rightMorphRow, rightInnerAnimStyle]}>
+                {entry.right}
+              </Reanimated.View>
+            </View>
+          </View>
+        ) : (
+          <GlassSurface
+            role="bar"
+            radius={FLOATING_BAR_HEIGHT / 2}
+            frostedOnly={useFrosted}
+            style={[styles.rightGlass, styles.islandShadow]}
+          >
+            {entry.right}
+          </GlassSurface>
+        )
       ) : null}
     </View>
   );
@@ -232,6 +305,25 @@ const styles = StyleSheet.create({
   rightGlass: {
     height: FLOATING_BAR_HEIGHT,
     paddingHorizontal: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  rightMorphShell: {
+    height: FLOATING_BAR_HEIGHT,
+    overflow: 'visible',
+  },
+  rightMorphClip: {
+    flex: 1,
+    borderRadius: FLOATING_BAR_HEIGHT / 2,
+    borderCurve: 'continuous',
+    paddingHorizontal: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  rightMorphRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

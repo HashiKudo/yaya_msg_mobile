@@ -68,7 +68,8 @@ export function PlayerCore({
       return;
     }
 
-    const target = Math.max(0, Math.min(sd - 0.3, seekTarget));
+    const target =
+      seekTarget <= 0.05 ? 0 : Math.max(0, Math.min(Math.max(0, sd - 0.3), seekTarget));
     usePlayerStore.getState().markSeekIssued(target);
     if (!useWebKernel && activeKernel === 'native' && nativeRef.current) {
       try {
@@ -147,6 +148,9 @@ export function PlayerCore({
           st.setSeekTarget(st.abLoopStart);
           return;
         }
+      }
+      if (st.ended && st.duration > 0 && t < st.duration - 0.5) {
+        st.setEnded(false);
       }
       if (state !== 'paused') setPosition(t);
     },
@@ -267,7 +271,12 @@ export function PlayerCore({
         source={source}
         resumeAt={position > 1 ? position : 0}
         onProgress={handleProgress}
-        onEnded={() => setState('paused')}
+        onEnded={() => {
+          const st = usePlayerStore.getState();
+          if (st.duration > 0) st.setPosition(st.duration);
+          st.setEnded(true);
+          st.setState('paused');
+        }}
         onFirstFrame={() => {
           if (usePlayerStore.getState().state === 'loading') setState('playing');
         }}
@@ -319,7 +328,12 @@ export function PlayerCore({
       }
       onLoad={handleLoad}
       onProgress={handleProgress}
-      onEnd={() => setState('paused')}
+      onEnd={() => {
+        const st = usePlayerStore.getState();
+        if (st.duration > 0) st.setPosition(st.duration);
+        st.setEnded(true);
+        st.setState('paused');
+      }}
       onPlaybackPause={() => {
         if (usePlayerStore.getState().state === 'playing') setState('paused');
       }}

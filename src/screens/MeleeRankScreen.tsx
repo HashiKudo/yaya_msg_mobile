@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Keyboard,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useNavigation } from '@react-navigation/native';
 import ScreenHeader from '../components/ScreenHeader';
@@ -43,6 +45,8 @@ import { EmptyState, ErrorState } from '../components/StateViews';
 import { Skeleton } from '../components/Skeleton';
 import { GlassSurface } from '../components/GlassSurface';
 import { useDockInset } from '../hooks/useDockInset';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 
 type ViewMode = 'week' | 'members' | 'contribution';
 type ScanStatus = 'idle' | 'scanning' | 'done' | 'cancelled' | 'error';
@@ -123,6 +127,9 @@ export default function MeleeRankScreen() {
   const palette = usePalette();
   const { t } = useI18n();
   const bottomInset = useDockInset(24, false, 'MeleeRankScreen');
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
 
   const [mode, setMode] = useState<ViewMode>('week');
   const [member, setMember] = useState<Member | null>(null);
@@ -605,11 +612,35 @@ export default function MeleeRankScreen() {
 
   const contributionSkeleton = contributionLoading && contribution.length === 0;
 
+  const headerStageStyle =
+    stageInsets.left > 0 || stageInsets.right > 0
+      ? {
+          paddingLeft: Math.max(
+            12,
+            duo.topBarInsets.left > 0 ? duo.topBarInsets.left + 8 : 12,
+            stageInsets.left > 0 ? stageInsets.left + 12 : 12,
+          ),
+          paddingRight: Math.max(
+            12,
+            duo.topBarInsets.right > 0 ? duo.topBarInsets.right + 8 : 12,
+            stageInsets.right > 0 ? stageInsets.right + 12 : 12,
+          ),
+        }
+      : undefined;
+  const stagePadH = {
+    paddingLeft: Math.max(18, 16 + stageInsets.left),
+    paddingRight: Math.max(18, 16 + stageInsets.right),
+  };
+
   return (
     <View style={styles.container}>
-      <ScreenHeader title={t('鸡腿榜')} onBack={() => navigation.goBack()} />
+      <ScreenHeader
+        title={t('鸡腿榜')}
+        onBack={() => navigation.goBack()}
+        style={headerStageStyle}
+      />
 
-      <View style={styles.modeRow}>
+      <View style={[styles.modeRow, stagePadH]}>
         <GlassSegmented options={modeOptions} value={mode} onChange={switchMode} />
         <Text style={[styles.modeHint, { color: palette.labelSecondary }]}>{modeHint}</Text>
       </View>
@@ -621,12 +652,15 @@ export default function MeleeRankScreen() {
               weeks={weeks}
               selectedWeekId={selectedWeek?.weekRankId ?? 0}
               latestWeekId={weeks[0]?.weekRankId ?? 0}
+              stageInsets={stageInsets}
               onSelect={selectWeek}
             />
           ) : null}
 
           {weekInitialLoading ? (
-            <WeekSkeleton showRail={weeks.length === 0} />
+            <View style={{ paddingLeft: stageInsets.left, paddingRight: stageInsets.right }}>
+              <WeekSkeleton showRail={weeks.length === 0} />
+            </View>
           ) : (
             <PerfFlatList
               data={rankItems}
@@ -638,7 +672,12 @@ export default function MeleeRankScreen() {
                     `week-${getMeleeRankNumber(item, index + 1)}-${index}`,
                 )
               }
-              contentContainerStyle={[styles.listContent, { paddingBottom: bottomInset }]}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[
+                styles.listContent,
+                stagePadH,
+                { paddingBottom: bottomInset },
+              ]}
               initialNumToRender={12}
               maxToRenderPerBatch={12}
               windowSize={7}
@@ -699,7 +738,7 @@ export default function MeleeRankScreen() {
       ) : null}
 
       {mode === 'members' || mode === 'contribution' ? (
-        <View style={styles.pickerWrap}>
+        <View style={[styles.pickerWrap, stagePadH]}>
           <MemberPicker
             compact
             collapsible
@@ -716,7 +755,8 @@ export default function MeleeRankScreen() {
           <PerfFlatList
             data={scanState.hits}
             keyExtractor={(item: ScanHit) => String(item.week.weekRankId)}
-            contentContainerStyle={[styles.listContent, { paddingBottom: bottomInset }]}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={[styles.listContent, stagePadH, { paddingBottom: bottomInset }]}
             initialNumToRender={12}
             maxToRenderPerBatch={12}
             windowSize={7}
@@ -756,7 +796,9 @@ export default function MeleeRankScreen() {
       {mode === 'contribution' ? (
         member ? (
           contributionSkeleton ? (
-            <SkeletonRankList />
+            <View style={{ paddingLeft: stageInsets.left, paddingRight: stageInsets.right }}>
+              <SkeletonRankList />
+            </View>
           ) : (
             <PerfFlatList
               data={contribution}
@@ -767,7 +809,12 @@ export default function MeleeRankScreen() {
                     `contribution-${index}`,
                 )
               }
-              contentContainerStyle={[styles.listContent, { paddingBottom: bottomInset }]}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[
+                styles.listContent,
+                stagePadH,
+                { paddingBottom: bottomInset },
+              ]}
               initialNumToRender={12}
               maxToRenderPerBatch={12}
               windowSize={7}
@@ -822,11 +869,13 @@ function WeekRail({
   weeks,
   selectedWeekId,
   latestWeekId,
+  stageInsets,
   onSelect,
 }: {
   weeks: WeekItem[];
   selectedWeekId: number;
   latestWeekId: number;
+  stageInsets: { left: number; right: number };
   onSelect: (week: WeekItem) => void;
 }) {
   const palette = usePalette();
@@ -834,6 +883,45 @@ function WeekRail({
   const renderWeek = ({ item }: { item: WeekItem }) => {
     const active = item.weekRankId === selectedWeekId;
     const latest = item.weekRankId === latestWeekId;
+    const cardInner = (
+      <>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.weekKicker,
+            { color: active ? 'rgba(255,255,255,0.86)' : palette.labelSecondary },
+          ]}
+        >
+          {latest ? t('最新周榜') : t('历史周榜')}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[styles.weekTitle, { color: active ? '#FFFFFF' : palette.label }]}
+        >
+          {item.weekRankName}
+        </Text>
+      </>
+    );
+    if (Platform.OS === 'ios') {
+      return (
+        <Pressable
+          onPress={() => onSelect(item)}
+          accessibilityRole="button"
+          accessibilityLabel={item.weekRankName}
+          accessibilityState={{ selected: active }}
+        >
+          <LiquidGlassView
+            variant="regular"
+            interactive
+            borderRadius={16}
+            tintColor={active ? palette.tint : undefined}
+            style={[styles.weekCard, styles.weekCardIos]}
+          >
+            {cardInner}
+          </LiquidGlassView>
+        </Pressable>
+      );
+    }
     return (
       <Pressable
         onPress={() => onSelect(item)}
@@ -849,21 +937,7 @@ function WeekRail({
           },
         ]}
       >
-        <Text
-          numberOfLines={1}
-          style={[
-            styles.weekKicker,
-            { color: active ? 'rgba(255,255,255,0.82)' : palette.labelSecondary },
-          ]}
-        >
-          {latest ? t('最新周榜') : t('历史周榜')}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={[styles.weekTitle, { color: active ? '#FFFFFF' : palette.label }]}
-        >
-          {item.weekRankName}
-        </Text>
+        {cardInner}
       </Pressable>
     );
   };
@@ -874,8 +948,14 @@ function WeekRail({
       data={weeks}
       keyExtractor={(item: WeekItem) => String(item.weekRankId)}
       renderItem={renderWeek}
-      style={styles.weekRail}
-      contentContainerStyle={styles.weekRailContent}
+      style={[styles.weekRail, Platform.OS === 'ios' && styles.weekRailIos]}
+      contentContainerStyle={[
+        styles.weekRailContent,
+        Platform.OS === 'ios' && {
+          paddingLeft: Math.max(18, 16 + stageInsets.left),
+          paddingRight: Math.max(18, 16 + stageInsets.right),
+        },
+      ]}
       showsHorizontalScrollIndicator={false}
       removeClippedSubviews={false}
       initialNumToRender={10}
@@ -948,7 +1028,7 @@ const Podium = React.memo(function Podium({
       radius={radiiAlias.card}
       role="card"
       frostedOnly
-      tintColor={palette.surface}
+      tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
       style={[styles.podiumCard, { borderColor: palette.innerStroke }]}
     >
       <View style={styles.podiumHead}>
@@ -1067,7 +1147,7 @@ const RankRow = React.memo(function RankRow({
       radius={radiiAlias.card}
       role="card"
       frostedOnly
-      tintColor={palette.surface}
+      tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
       style={[styles.rankCard, { borderColor: palette.innerStroke }]}
     >
       <View style={styles.rankTopRow}>
@@ -1218,7 +1298,7 @@ function MemberScanHeader({
         radius={radiiAlias.card}
         role="card"
         frostedOnly
-        tintColor={palette.surface}
+        tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
         style={[styles.summaryCard, { borderColor: palette.innerStroke }]}
       >
         <MemberIdentity member={member} />
@@ -1238,7 +1318,7 @@ function MemberScanHeader({
           radius={radiiAlias.cardCompact}
           role="card"
           frostedOnly
-          tintColor={palette.surface}
+          tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
           style={[styles.progressCard, { borderColor: palette.innerStroke }]}
         >
           <View style={styles.progressHead}>
@@ -1306,7 +1386,7 @@ const ScanHitRow = React.memo(function ScanHitRow({ hit }: { hit: ScanHit }) {
       radius={radiiAlias.cardCompact}
       role="card"
       frostedOnly
-      tintColor={palette.surface}
+      tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
       style={[styles.hitRow, { borderColor: palette.innerStroke }]}
     >
       <Text style={[styles.hitWeekText, { color: palette.label }]} numberOfLines={1}>
@@ -1343,7 +1423,7 @@ function ContributionSummary({
       radius={radiiAlias.card}
       role="card"
       frostedOnly
-      tintColor={palette.surface}
+      tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
       style={[styles.summaryCard, { borderColor: palette.innerStroke }]}
     >
       <MemberIdentity member={member} />
@@ -1381,7 +1461,7 @@ const ContributionRow = React.memo(function ContributionRow({
       radius={radiiAlias.card}
       role="card"
       frostedOnly
-      tintColor={palette.surface}
+      tintColor={Platform.OS === 'ios' ? undefined : palette.surface}
       style={[styles.rankCard, { borderColor: palette.innerStroke }]}
     >
       <View style={styles.rankTopRow}>
@@ -1517,8 +1597,8 @@ function SkeletonRankList() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: 'transparent' },
-  flex: { flex: 1 },
+  container: { flex: 1, backgroundColor: 'transparent', overflow: 'visible' },
+  flex: { flex: 1, overflow: 'visible' },
   modeRow: { paddingHorizontal: 16, marginBottom: 8 },
   modeHint: {
     fontSize: 11,
@@ -1529,7 +1609,13 @@ const styles = StyleSheet.create({
   },
 
   weekRail: { height: 66, marginBottom: 8, flexGrow: 0 },
-  weekRailContent: { paddingHorizontal: 16, alignItems: 'center', gap: 8 },
+  weekRailIos: {
+    height: 82,
+    marginTop: -8,
+    marginBottom: 0,
+    overflow: 'visible',
+  },
+  weekRailContent: { paddingHorizontal: 16, paddingVertical: 8, alignItems: 'center', gap: 8 },
   weekCard: {
     width: 140,
     height: 58,
@@ -1539,6 +1625,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     justifyContent: 'center',
+  },
+  weekCardIos: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
   },
   weekKicker: { fontSize: 10, lineHeight: 13, fontWeight: '700' },
   weekTitle: { fontSize: 12, lineHeight: 16, fontWeight: '700', marginTop: 2 },

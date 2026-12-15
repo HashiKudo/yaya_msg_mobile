@@ -134,7 +134,7 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
       resolve(false)
       return
     }
-    DispatchQueue.global(qos: .default).async {
+    DispatchQueue.global(qos: .userInitiated).async {
       resolve(active.subscribeServer(sid))
     }
   }
@@ -157,7 +157,7 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
       resolve(false)
       return
     }
-    DispatchQueue.global(qos: .default).async {
+    DispatchQueue.global(qos: .userInitiated).async {
       resolve(active.subscribeServers(ids))
     }
   }
@@ -178,7 +178,7 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
       reject("E_STATE", "成员房间尚未连接", nil)
       return
     }
-    DispatchQueue.global(qos: .default).async {
+    DispatchQueue.global(qos: .userInitiated).async {
       do {
         let id = try active.sendText(serverId: serverId, channelId: channelId, text: text, extJson: extJson)
         resolve(id)
@@ -204,7 +204,7 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
       reject("E_STATE", "成员房间尚未连接", nil)
       return
     }
-    DispatchQueue.global(qos: .default).async {
+    DispatchQueue.global(qos: .userInitiated).async {
       do {
         let id = try active.sendCustom(serverId: serverId, channelId: channelId, attachment: attachment, extJson: extJson)
         resolve(id)
@@ -417,7 +417,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       reject("E_STATE", "聊天室尚未连接", nil)
       return
     }
-    DispatchQueue.global(qos: .default).async { [weak self] in
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       guard let self else { return }
       var registeredId: String?
       do {

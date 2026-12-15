@@ -6,12 +6,14 @@ import {
   Animated,
   AppState,
   Easing,
+  Platform,
   RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { resetDefaultOrientation } from '../utils/orientation';
 import { useIsFocused, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useSettingsStore } from '../store';
@@ -79,12 +81,15 @@ function StatusDot({
     return () => loop.stop();
   }, [live, active, pulse]);
 
-  return (
-    <View style={styles.statusWrap}>
+  const content = (
+    <>
       <Animated.View
         style={[
           styles.statusHalo,
-          { backgroundColor: live ? palette.success : 'transparent', opacity: live ? pulse : 1 },
+          {
+            backgroundColor: live ? 'rgba(52,199,89,0.22)' : 'transparent',
+            opacity: live ? pulse : 1,
+          },
         ]}
       >
         <View
@@ -95,11 +100,38 @@ function StatusDot({
         />
       </Animated.View>
       <Text
-        style={[styles.statusLabel, { color: live ? palette.success : palette.labelTertiary }]}
+        style={[styles.statusLabel, { color: live ? palette.success : palette.labelSecondary }]}
         numberOfLines={1}
       >
         {label}
       </Text>
+    </>
+  );
+
+  if (Platform.OS === 'ios') {
+    return (
+      <LiquidGlassView
+        variant="regular"
+        interactive={false}
+        borderRadius={13}
+        style={styles.statusGlassPill}
+      >
+        {content}
+      </LiquidGlassView>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.statusWrap,
+        {
+          backgroundColor: live ? 'rgba(52,199,89,0.12)' : palette.fill2,
+          borderColor: palette.innerStroke,
+        },
+      ]}
+    >
+      {content}
     </View>
   );
 }
@@ -788,16 +820,41 @@ const styles = StyleSheet.create({
   roomInfo: { flex: 1, minWidth: 0 },
   roomName: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700', lineHeight: 20 },
   roomId: { fontSize: 11, marginTop: 4 },
-  statusWrap: { alignItems: 'flex-end', gap: 4, marginLeft: 8, minWidth: 44 },
+  statusGlassPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    height: 26,
+    paddingHorizontal: 10,
+    marginLeft: 10,
+  },
+  statusWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    height: 26,
+    paddingHorizontal: 10,
+    marginLeft: 10,
+    borderRadius: 13,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
   statusHalo: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
   statusDot: { width: 8, height: 8, borderRadius: 4, borderCurve: 'continuous' },
-  statusLabel: { fontSize: 10, fontFamily: fontFamily.system, fontWeight: '700' },
+  statusLabel: {
+    fontSize: 11.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
   list: { padding: 8 },
 });

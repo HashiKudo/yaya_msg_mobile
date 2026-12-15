@@ -2201,4 +2201,10 @@ export const en: Record<string, string> = {
   该小房间需要验证权限后才能收听连麦: 'This small room requires verification before listening',
   暗号: 'Passcode',
   验证: 'Verify',
+  消息类型: 'Message Type',
+  时间范围: 'Time Range',
+  分团: 'Group',
+  队伍: 'Team',
+  翻牌明细: 'Reply Details',
+  '共 {count} 条': '{count} total',
 };

@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { DeviceEventEmitter, Platform, StyleSheet, useWindowDimensions } from 'react-native';
+import { DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
 import Video, { ViewType } from 'react-native-video';
 import { PlayerSource } from '../types';
 import { logInfo } from '../../utils/runtimeLog';
@@ -84,12 +84,9 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
   ref,
 ) {
   const videoRef = useRef<any>(null);
-  const window = useWindowDimensions();
   const pipAuto = useSettingsStore((s) => !!s.settings.pip_auto);
   const tabletopFill = usePlayerStore((s) => s.tabletopFill);
-  const [videoSize, setVideoSize] = useState<{ url: string; width: number; height: number } | null>(
-    null,
-  );
+  const videoFillMode = usePlayerStore((s) => s.videoFillMode);
   const [inPip, setInPip] = useState(false);
   const [focusDisabled, setFocusDisabled] = useState(false);
 
@@ -98,6 +95,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
   const focusDisabledRef = useRef(focusDisabled);
   focusDisabledRef.current = focusDisabled;
   const loadedRef = useRef(false);
+  const endedRef = useRef(false);
   const nativePlayingRef = useRef(false);
   const bufferingRef = useRef(false);
   const seekingRef = useRef(false);
@@ -180,6 +178,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
 
   useEffect(() => {
     loadedRef.current = false;
+    endedRef.current = false;
     nativePlayingRef.current = false;
     bufferingRef.current = false;
     seekingRef.current = false;
@@ -200,7 +199,14 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
     if (!paused && wasPaused) {
       retriedResumeRef.current = false;
       try {
-        videoRef.current?.resume?.();
+        if (endedRef.current) {
+          // On iOS AVPlayer, calling play() at end-of-stream is a no-op; seek(0) rewinds
+          // and RCTVideo's seek completion automatically resumes because _paused is false.
+          endedRef.current = false;
+          videoRef.current?.seek?.(0);
+        } else {
+          videoRef.current?.resume?.();
+        }
       } catch {}
       scheduleStallCheck();
     } else if (paused) {
@@ -234,13 +240,9 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
     }),
     [isLocalFile],
   );
-  const cover =
-    !!source.coverPortrait &&
-    window.width < window.height &&
-    videoSize?.url === source.url &&
-    videoSize.width < videoSize.height;
   useImperativeHandle(ref, () => ({
     seek: (t: number) => {
+      endedRef.current = false;
       try {
         videoRef.current?.seek?.(t);
       } catch {}
@@ -252,7 +254,11 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       key={source.url}
       source={videoSource}
       bufferConfig={bufferConfig}
-      style={StyleSheet.absoluteFill}
+      style={
+        Platform.OS === 'ios' && !inPip
+          ? styles.iosVideoOverscan
+          : StyleSheet.absoluteFill
+      }
       {...(Platform.OS === 'android' ? { viewType: ViewType.TEXTURE } : null)}
       {...(Platform.OS === 'ios' && !source.audioOnly
         ? {
@@ -276,9 +282,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
             ? tabletopFill
               ? 'cover'
               : 'contain'
-            : cover
-              ? 'cover'
-              : 'contain'
+            : videoFillMode
       }
       paused={paused}
       disableFocus={focusDisabled}
@@ -294,10 +298,8 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
           logInfo(`[vod] NativeKernel onLoad dur=${Math.round(dur)}`, 'player.native');
         } catch {}
         loadedRef.current = true;
+        endedRef.current = false;
         const ns = e?.naturalSize;
-        if (ns && Number(ns.width) > 0 && Number(ns.height) > 0) {
-          setVideoSize({ url: source.url, width: Number(ns.width), height: Number(ns.height) });
-        }
         onLoad(
           dur,
           ns && Number(ns.width) > 0 && Number(ns.height) > 0
@@ -313,10 +315,16 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       }}
       onProgress={(e) => {
         const cur = Number(e?.currentTime) || 0;
-        if (cur > 0 && !pausedRef.current) startedPlayingRef.current = true;
+        if (cur > 0 && !pausedRef.current) {
+          startedPlayingRef.current = true;
+          endedRef.current = false;
+        }
         onProgress(cur);
       }}
-      onEnd={onEnd}
+      onEnd={() => {
+        endedRef.current = true;
+        onEnd();
+      }}
       onPlaybackStateChanged={(e) => {
         nativePlayingRef.current = !!e?.isPlaying;
         seekingRef.current = !!e?.isSeeking;
@@ -372,6 +380,16 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       }}
     />
   );
+});
+
+const styles = StyleSheet.create({
+  iosVideoOverscan: {
+    position: 'absolute',
+    top: -1.5,
+    right: -1.5,
+    bottom: -1.5,
+    left: -1.5,
+  },
 });
 
 export default NativeKernel;

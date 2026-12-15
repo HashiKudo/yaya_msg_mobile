@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Pill } from './Pill';
 
 export function FilterChips({
@@ -8,12 +8,14 @@ export function FilterChips({
   onSelect,
   wrap = false,
   style,
+  contentContainerStyle,
 }: {
   items: { key: string; label: string }[];
   value: string;
   onSelect: (key: string) => void;
   wrap?: boolean;
   style?: StyleProp<ViewStyle>;
+  contentContainerStyle?: StyleProp<ViewStyle>;
 }) {
   if (wrap) {
     return (
@@ -35,7 +37,12 @@ export function FilterChips({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        style={Platform.OS === 'ios' ? styles.iosScroll : undefined}
+        contentContainerStyle={[
+          styles.scrollContent,
+          Platform.OS === 'ios' ? styles.iosScrollContent : null,
+          contentContainerStyle,
+        ]}
       >
         {items.map((item) => (
           <Pill
@@ -51,7 +58,9 @@ export function FilterChips({
 }
 
 const styles = StyleSheet.create({
-  rowWrap: { position: 'relative' },
-  scrollContent: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
+  rowWrap: { position: 'relative', overflow: 'visible' },
+  iosScroll: { marginVertical: -8, overflow: 'visible' },
+  iosScrollContent: { paddingVertical: 8 },
+  scrollContent: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 2, paddingRight: 8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

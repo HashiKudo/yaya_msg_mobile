@@ -15,6 +15,7 @@ type NativeVideoSnapshot = {
     filenameHint: string,
     saveToGallery: boolean,
   ): Promise<SnapshotResult>;
+  generateVideoThumbnail?(videoUri: string): Promise<string>;
 };
 
 const native: NativeVideoSnapshot | undefined =
@@ -23,6 +24,36 @@ const native: NativeVideoSnapshot | undefined =
     : undefined;
 
 export const isVideoSnapshotAvailable = !!native;
+
+const videoThumbMemoryCache = new Map<string, string>();
+const videoThumbInFlight = new Map<string, Promise<string>>();
+
+export function getCachedVideoThumbnail(videoUri: string): string {
+  const key = String(videoUri || '').trim();
+  return key ? videoThumbMemoryCache.get(key) || '' : '';
+}
+
+export async function generateVideoThumbnail(videoUri: string): Promise<string> {
+  const key = String(videoUri || '').trim();
+  if (!key || !native?.generateVideoThumbnail) return '';
+  const hit = videoThumbMemoryCache.get(key);
+  if (hit) return hit;
+  const inflight = videoThumbInFlight.get(key);
+  if (inflight) return inflight;
+  const promise = native
+    .generateVideoThumbnail(key)
+    .then((res) => {
+      const uri = String(res || '').trim();
+      if (uri) videoThumbMemoryCache.set(key, uri);
+      return uri;
+    })
+    .catch(() => '')
+    .finally(() => {
+      videoThumbInFlight.delete(key);
+    });
+  videoThumbInFlight.set(key, promise);
+  return promise;
+}
 
 export async function captureVideoFrame(
   viewTag = 0,

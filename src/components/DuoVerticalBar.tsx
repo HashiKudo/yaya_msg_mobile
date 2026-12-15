@@ -10,7 +10,7 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassSurface } from './GlassSurface';
 import {
   type BottomDockState,
@@ -26,6 +26,23 @@ import { usePalette } from '../theme';
 const BAR_PAD = 4;
 const PILL_TIMING = { duration: 170, easing: Easing.out(Easing.cubic) } as const;
 const LENS_SPRING = { damping: 24, stiffness: 460, mass: 0.7 } as const;
+const MORPH_SPRING = { damping: 22, stiffness: 340, mass: 0.72 } as const;
+
+function countActionElements(node: React.ReactNode): number {
+  if (node == null || typeof node === 'boolean') return 0;
+  if (Array.isArray(node)) {
+    let total = 0;
+    for (const child of node) total += countActionElements(child);
+    return total;
+  }
+  if (React.isValidElement(node)) {
+    if (node.type === React.Fragment) {
+      return countActionElements((node.props as { children?: React.ReactNode }).children);
+    }
+    return 1;
+  }
+  return 0;
+}
 
 const VerticalTabCell = React.memo(function VerticalTabCell({
   item,
@@ -121,44 +138,89 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   const barTop = Math.max(verticalBar.y, topBarInsets.top + 8);
   const barHeight = Math.max(120, verticalBar.height - (barTop - verticalBar.y));
   const innerSize = barWidth - BAR_PAD * 2;
-  // Reserve space for the bottom native/RN tab capsule (and its system bottom inset on Duo outer
-  // landscape) so the top back circle + toolbar capsule NEVER collide with the 4-tab bar.
+  const toolbarCount = hasToolbar ? Math.max(1, countActionElements(activeToolbar?.node)) : 0;
+  const baseBtnSize = Math.min(innerSize, 42);
+  // Reserve actual bottom tab capsule height so expanded Dynamic Island only compresses gaps
+  // when space is genuinely insufficient — NEVER shrink Back or squash 1-icon pills into ovals.
   const tabCapsuleReserve =
     !hiddenTabs && items.length > 0
       ? duo.isCompact && duo.isLandscape
-        ? 258
-        : items.length * 52 + 20
+        ? 236
+        : items.length * 48 + 16
       : 0;
-  const availForTopGroup = Math.max(110, barHeight - tabCapsuleReserve - 10);
-  const availForToolbar = availForTopGroup - (backAction ? 44 : 0);
-  // Only compress toolbar buttons when backAction + toolbar share a tight rail (e.g., outer portrait).
-  // On outer landscape, the Back button moves inline next to the header title so the 3-button capsule
-  // keeps its full original size & spacing without colliding with the bottom 4-tab bar.
-  const ultraTightTopRail = hasToolbar && availForToolbar < 128;
-  const compactTopRail = !ultraTightTopRail && hasToolbar && availForToolbar < 148;
-  const backButtonSize = ultraTightTopRail
-    ? Math.min(barWidth, 38)
-    : compactTopRail
-      ? Math.min(barWidth, 44)
-      : barWidth;
+  const availableTopSpace = Math.max(88, barHeight - tabCapsuleReserve - 8);
+  const topGroupCount = (backAction ? 1 : 0) + (hasModeAction ? 1 : 0) + (hasToolbar ? 1 : 0);
+  const backButtonSize = barWidth;
+  const modeButtonHeight = hasModeAction ? barWidth : 0;
+
+  const fullToolbarH = hasToolbar
+    ? Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 4 + BAR_PAD * 2)
+    : 0;
+  const neededFullH =
+    (backAction ? backButtonSize : 0) +
+    modeButtonHeight +
+    fullToolbarH +
+    Math.max(0, topGroupCount - 1) * 14;
+
+  const tightToolbarH = hasToolbar
+    ? Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 2 + 6)
+    : 0;
+  const neededTightH =
+    (backAction ? backButtonSize : 0) +
+    modeButtonHeight +
+    tightToolbarH +
+    Math.max(0, topGroupCount - 1) * 8;
+
+  const needsGapCompression = neededFullH > availableTopSpace;
+  const needsExtremeFit = hasToolbar && toolbarCount > 1 && neededTightH > availableTopSpace;
+  const topGroupGap = needsExtremeFit ? 6 : needsGapCompression ? 8 : 14;
+  const toolbarItemGap = needsExtremeFit ? 1 : needsGapCompression ? 2 : 4;
+  const toolbarPadV = needsExtremeFit ? 2 : needsGapCompression ? 3 : BAR_PAD;
+
+  const availForToolbarBody = Math.max(
+    barWidth,
+    availableTopSpace -
+      (backAction ? backButtonSize : 0) -
+      modeButtonHeight -
+      Math.max(0, topGroupCount - 1) * topGroupGap,
+  );
+  const resolvedBtnSize = needsExtremeFit
+    ? Math.min(
+        baseBtnSize,
+        Math.max(
+          34,
+          Math.floor(
+            (availForToolbarBody - toolbarPadV * 2 - Math.max(0, toolbarCount - 1) * toolbarItemGap) /
+              toolbarCount,
+          ),
+        ),
+      )
+    : baseBtnSize;
+
   const actionMetrics = useMemo(
     () => ({
-      size: ultraTightTopRail
-        ? Math.min(innerSize, 32)
-        : compactTopRail
-          ? Math.min(innerSize, 38)
-          : Math.min(innerSize, 42),
-      iconSize: ultraTightTopRail ? 22 : compactTopRail ? 23 : 24,
+      size: resolvedBtnSize,
+      iconSize: resolvedBtnSize <= 36 ? 22 : 24,
     }),
-    [ultraTightTopRail, compactTopRail, innerSize],
+    [resolvedBtnSize],
   );
+
+  const targetToolbarH = hasToolbar
+    ? Math.max(
+        barWidth,
+        toolbarCount * actionMetrics.size +
+          Math.max(0, toolbarCount - 1) * toolbarItemGap +
+          toolbarPadV * 2,
+      )
+    : 0;
+
   // Adapt tab cell height if vertical space is tight (e.g., short landscape outer screen).
   const availForTabs = Math.max(
     140,
     barHeight -
-      (hasToolbar ? (ultraTightTopRail ? 116 : compactTopRail ? 148 : 164) : 0) -
-      (backAction ? backButtonSize + (ultraTightTopRail ? 6 : 8) : 0) -
-      (hasModeAction ? barWidth + 10 : 0) -
+      targetToolbarH -
+      (backAction ? backButtonSize + topGroupGap : 0) -
+      (hasModeAction ? barWidth + topGroupGap : 0) -
       BAR_PAD * 2,
   );
   const cellSize = Math.min(
@@ -371,26 +433,48 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
     transform: [{ scale: 0.92 + tabVisSV.value * 0.08 }],
   }));
 
-  // Smoothly cross-fade toolbar icons when switching screens without using Reanimated
-  // entering/exiting LayoutAnimations (which interfere with iOS 26 UIGlassEffect mounting).
+  // GPU-composited inner icon transition when switching between screens/tabs with different
+  // toolbar action counts; avoid animating layout height on LiquidGlassView inside
+  // LiquidGlassContainer so iOS 26/27 UIGlassEffect never reallocates backdrop passes at 120Hz.
   const toolbarFadeSV = useSharedValue(1);
+  const toolbarScaleSV = useSharedValue(1);
+  const toolbarShiftYSV = useSharedValue(0);
   const activeToolbarId = activeToolbar?.id ?? '';
   const prevToolbarIdRef = useRef(activeToolbarId);
+  const prevToolbarCountRef = useRef(toolbarCount);
+
   useEffect(() => {
-    if (prevToolbarIdRef.current && activeToolbarId && prevToolbarIdRef.current !== activeToolbarId) {
-      toolbarFadeSV.value = 0.25;
+    const idChanged =
+      Boolean(prevToolbarIdRef.current) &&
+      Boolean(activeToolbarId) &&
+      prevToolbarIdRef.current !== activeToolbarId;
+    const countChanged =
+      prevToolbarCountRef.current > 0 &&
+      toolbarCount > 0 &&
+      prevToolbarCountRef.current !== toolbarCount;
+    if (idChanged || countChanged) {
+      const growing = toolbarCount >= prevToolbarCountRef.current;
+      toolbarFadeSV.value = 0.18;
       toolbarFadeSV.value = withTiming(1, {
-        duration: 150,
+        duration: 185,
         easing: Easing.out(Easing.cubic),
       });
+      toolbarScaleSV.value = 0.86;
+      toolbarScaleSV.value = withSpring(1, MORPH_SPRING);
+      toolbarShiftYSV.value = growing ? 6 : -6;
+      toolbarShiftYSV.value = withSpring(0, MORPH_SPRING);
     } else {
       toolbarFadeSV.value = 1;
+      toolbarScaleSV.value = 1;
+      toolbarShiftYSV.value = 0;
     }
     prevToolbarIdRef.current = activeToolbarId;
-  }, [activeToolbarId, toolbarFadeSV]);
+    prevToolbarCountRef.current = toolbarCount;
+  }, [activeToolbarId, toolbarCount, toolbarFadeSV, toolbarScaleSV, toolbarShiftYSV]);
 
   const toolbarFadeStyle = useAnimatedStyle(() => ({
     opacity: toolbarFadeSV.value,
+    transform: [{ translateY: toolbarShiftYSV.value }, { scale: toolbarScaleSV.value }],
   }));
 
   if (railPlacement === 'bottom' || verticalBar.width <= 0 || verticalBar.height <= 0) {
@@ -406,8 +490,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
       <Reanimated.View
         style={[
           styles.toolbarStack,
-          compactTopRail && styles.toolbarStackCompact,
-          ultraTightTopRail && styles.toolbarStackTight,
+          { gap: toolbarItemGap },
           toolbarFadeStyle,
         ]}
       >
@@ -478,126 +561,158 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
         },
       ]}
     >
-      {/* Top group: Standalone Back circle + optional standalone Mode capsule + toolbar capsule.
-          Never mount LiquidGlassView inside an initial opacity:0 wrapper (Reanimated FadeIn) because
-          iOS 26 UIGlassEffect skips its initial backdrop pass when mounted at alpha=0. */}
-      <View
-        pointerEvents="box-none"
-        style={[
-          styles.topGroup,
-          compactTopRail && styles.topGroupCompact,
-          ultraTightTopRail && styles.topGroupTight,
-        ]}
-      >
-        {backAction ? (
-          useNativeLiquidGlass ? (
-            <Pressable
-              onPress={() => {
-                triggerDuoSelectionHaptic();
-                backAction.onPress();
-              }}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              accessibilityRole="button"
-              accessibilityLabel={backAction.accessibilityLabel}
-            >
-              <View style={[styles.capsuleShadow, { borderRadius: backButtonSize / 2 }]}>
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={backButtonSize / 2}
+      {/* Top group: Standalone Back circle + optional standalone Mode capsule + morphing toolbar capsule.
+          Wrap in LiquidGlassContainer on iOS 26+ so adjacent glass pills fuse organically. */}
+      {(() => {
+        const topGroupChildren = (
+          <>
+            {backAction ? (
+              useNativeLiquidGlass ? (
+                <Pressable
+                  onPress={() => {
+                    triggerDuoSelectionHaptic();
+                    backAction.onPress();
+                  }}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={backAction.accessibilityLabel}
+                >
+                  <View style={[styles.capsuleShadow, { borderRadius: backButtonSize / 2 }]}>
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={backButtonSize / 2}
+                      style={[
+                        styles.backCircle,
+                        { width: backButtonSize, height: backButtonSize, overflow: 'visible' },
+                      ]}
+                    >
+                      <MaterialCommunityIcons
+                        name={backAction.icon || 'chevron-left'}
+                        size={24}
+                        color={backAction.iconColor || palette.label}
+                      />
+                    </LiquidGlassView>
+                  </View>
+                </Pressable>
+              ) : (
+                <ScalePressable
+                  onPress={() => {
+                    triggerDuoSelectionHaptic();
+                    backAction.onPress();
+                  }}
+                  pressedScale={0.92}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={backAction.accessibilityLabel}
+                >
+                  <GlassSurface
+                    role="bar"
+                    radius={capsuleRadius}
+                    style={[
+                      styles.backCircle,
+                      styles.capsuleShadow,
+                      { width: barWidth, height: barWidth },
+                    ]}
+                  >
+                    <MaterialCommunityIcons
+                      name={backAction.icon || 'chevron-left'}
+                      size={24}
+                      color={backAction.iconColor || palette.label}
+                    />
+                  </GlassSurface>
+                </ScalePressable>
+              )
+            ) : null}
+
+            {hasModeAction ? (
+              useNativeLiquidGlass ? (
+                <View style={[styles.capsuleShadow, { borderRadius: capsuleRadius }]}>
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={capsuleRadius}
+                    style={[
+                      styles.liquidCapsule,
+                      { width: barWidth, minHeight: barWidth, justifyContent: 'center', overflow: 'visible' },
+                    ]}
+                  >
+                    {modeAction}
+                  </LiquidGlassView>
+                </View>
+              ) : (
+                <GlassSurface
+                  role="bar"
+                  radius={capsuleRadius}
+                  style={[styles.capsule, styles.capsuleShadow, { width: barWidth }]}
+                >
+                  {modeAction}
+                </GlassSurface>
+              )
+            ) : null}
+
+            {hasToolbar ? (
+              useNativeLiquidGlass ? (
+                <View
                   style={[
-                    styles.backCircle,
-                    { width: backButtonSize, height: backButtonSize, overflow: 'visible' },
+                    styles.capsuleShadow,
+                    styles.toolbarMorphShell,
+                    {
+                      width: barWidth,
+                      height: targetToolbarH > 0 ? targetToolbarH : barWidth,
+                      borderRadius: capsuleRadius,
+                    },
                   ]}
                 >
-                  <MaterialCommunityIcons
-                    name={backAction.icon || 'chevron-left'}
-                    size={ultraTightTopRail ? 21 : compactTopRail ? 23 : 24}
-                    color={backAction.iconColor || palette.label}
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={capsuleRadius}
+                    style={StyleSheet.absoluteFill}
                   />
-                </LiquidGlassView>
-              </View>
-            </Pressable>
-          ) : (
-            <ScalePressable
-              onPress={() => {
-                triggerDuoSelectionHaptic();
-                backAction.onPress();
-              }}
-              pressedScale={0.92}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              accessibilityRole="button"
-              accessibilityLabel={backAction.accessibilityLabel}
-            >
-              <GlassSurface
-                role="bar"
-                radius={capsuleRadius}
-                style={[
-                  styles.backCircle,
-                  styles.capsuleShadow,
-                  { width: barWidth, height: barWidth },
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={backAction.icon || 'chevron-left'}
-                  size={24}
-                  color={backAction.iconColor || palette.label}
-                />
-              </GlassSurface>
-            </ScalePressable>
-          )
-        ) : null}
+                  <View
+                    style={[
+                      styles.toolbarMorphClip,
+                      {
+                        borderRadius: capsuleRadius,
+                        paddingVertical: toolbarPadV,
+                        paddingHorizontal: BAR_PAD,
+                      },
+                    ]}
+                  >
+                    {toolbarContent}
+                  </View>
+                </View>
+              ) : (
+                <GlassSurface
+                  role="bar"
+                  radius={capsuleRadius}
+                  style={[styles.capsule, styles.capsuleShadow, { width: barWidth }]}
+                >
+                  {toolbarContent}
+                </GlassSurface>
+              )
+            ) : null}
+          </>
+        );
 
-        {hasModeAction ? (
-          useNativeLiquidGlass ? (
-            <View style={[styles.capsuleShadow, { borderRadius: capsuleRadius }]}>
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={capsuleRadius}
-                style={[styles.liquidCapsule, { width: barWidth, overflow: 'visible' }]}
-              >
-                {modeAction}
-              </LiquidGlassView>
-            </View>
-          ) : (
-            <GlassSurface
-              role="bar"
-              radius={capsuleRadius}
-              style={[styles.capsule, styles.capsuleShadow, { width: barWidth }]}
+        if (useNativeLiquidGlass) {
+          return (
+            <LiquidGlassContainer
+              spacing={12}
+              pointerEvents="box-none"
+              style={[styles.topGroup, { gap: topGroupGap }]}
             >
-              {modeAction}
-            </GlassSurface>
-          )
-        ) : null}
-
-        {hasToolbar ? (
-          useNativeLiquidGlass ? (
-            <View style={[styles.capsuleShadow, { borderRadius: capsuleRadius }]}>
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={capsuleRadius}
-                style={[
-                  styles.liquidCapsule,
-                  ultraTightTopRail && styles.liquidCapsuleTight,
-                  { width: barWidth, overflow: 'visible' },
-                ]}
-              >
-                {toolbarContent}
-              </LiquidGlassView>
-            </View>
-          ) : (
-            <GlassSurface
-              role="bar"
-              radius={capsuleRadius}
-              style={[styles.capsule, styles.capsuleShadow, { width: barWidth }]}
-            >
-              {toolbarContent}
-            </GlassSurface>
-          )
-        ) : null}
-      </View>
+              {topGroupChildren}
+            </LiquidGlassContainer>
+          );
+        }
+        return (
+          <View pointerEvents="box-none" style={[styles.topGroup, { gap: topGroupGap }]}>
+            {topGroupChildren}
+          </View>
+        );
+      })()}
 
       {/* Flexible spacer between top toolbar actions & bottom tab bar (Apple HIG) */}
       <View pointerEvents="none" style={styles.spacer} />
@@ -661,11 +776,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
   },
-  topGroupCompact: {
-    gap: 10,
+  toolbarMorphShell: {
+    overflow: 'visible',
   },
-  topGroupTight: {
-    gap: 5,
+  toolbarMorphClip: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
   backCircle: {
     alignItems: 'center',
@@ -687,9 +805,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: BAR_PAD,
     paddingHorizontal: BAR_PAD,
-  },
-  liquidCapsuleTight: {
-    paddingVertical: 2,
   },
   tabOuterOverflow: {
     overflow: 'visible',
@@ -715,13 +830,7 @@ const styles = StyleSheet.create({
   toolbarStack: {
     flexDirection: 'column',
     alignItems: 'center',
-    gap: 6,
-  },
-  toolbarStackCompact: {
-    gap: 2,
-  },
-  toolbarStackTight: {
-    gap: 0,
+    gap: 4,
   },
   activePill: {
     position: 'absolute',

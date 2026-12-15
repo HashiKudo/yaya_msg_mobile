@@ -1,6 +1,5 @@
-import React, { useCallback, useState } from 'react';
+import React from 'react';
 import {
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -8,13 +7,12 @@ import {
   Text,
   TouchableOpacity,
   View,
-  type LayoutChangeEvent,
 } from 'react-native';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NativeSheetDetent } from '../native/NativeSheetDetent';
-import { fontFamily } from '../theme';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { ScalePressable } from './Motion';
+import { IosLiquidSheet } from './IosLiquidSheet';
+import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 
 export interface LiveAnnouncementSheetProps {
@@ -37,93 +35,75 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
   rightOffset = 12,
 }: LiveAnnouncementSheetProps) {
   const { t } = useI18n();
-  const insets = useSafeAreaInsets();
-  const [sheetHeight, setSheetHeight] = useState(260);
-
-  const handleLayout = useCallback((e: LayoutChangeEvent) => {
-    const h = Math.ceil(e.nativeEvent.layout.height);
-    if (h >= 180) {
-      setSheetHeight((prev) => (Math.abs(prev - h) > 3 ? Math.min(480, h) : prev));
-    }
-  }, []);
+  const palette = usePalette();
+  const isDark = palette.name === 'dark';
 
   if (!visible || !announcement) return null;
 
   if (Platform.OS === 'ios') {
     return (
-      <Modal
-        visible
-        transparent={false}
-        presentationStyle="formSheet"
-        allowSwipeDismissal
-        animationType="slide"
-        supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-        onRequestClose={onClose}
-      >
-        <View style={styles.iosRoot}>
-          <NativeSheetDetent detentHeight={sheetHeight} theme="dark" grabberVisible />
-          <ScrollView
-            bounces={false}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.iosScroll}
-          >
-            <View
-              onLayout={handleLayout}
-              style={[styles.iosInner, { paddingBottom: Math.max(24, insets.bottom + 14) }]}
-            >
-              <View style={styles.iosHeader}>
-                <View style={styles.iosTitleRow}>
-                  <MaterialCommunityIcons name="bullhorn" size={18} color="#FFFFFF" />
-                  <Text style={styles.iosTitle} numberOfLines={1}>
-                    {t('公告')}
+      <IosLiquidSheet visible onClose={onClose}>
+        <View style={styles.iosHeader}>
+          <View style={styles.iosTitleRow}>
+            <MaterialCommunityIcons name="bullhorn" size={18} color={palette.label} />
+            <Text style={[styles.iosTitle, { color: palette.label }]} numberOfLines={1}>
+              {t('公告')}
+            </Text>
+          </View>
+          <View style={styles.iosHeaderBtns}>
+            {onRefresh ? (
+              <ScalePressable
+                onPress={onRefresh}
+                pressedScale={0.94}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                accessibilityRole="button"
+                accessibilityLabel={t('刷新')}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={18}
+                  style={styles.iosRefreshPill}
+                >
+                  <MaterialCommunityIcons name="refresh" size={15} color={palette.label} />
+                  <Text style={[styles.iosRefreshText, { color: palette.label }]}>
+                    {t('刷新')}
                   </Text>
-                </View>
-                <View style={styles.iosHeaderBtns}>
-                  {onRefresh ? (
-                    <Pressable
-                      onPress={onRefresh}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('刷新')}
-                    >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={18}
-                        style={styles.iosRefreshPill}
-                      >
-                        <MaterialCommunityIcons name="refresh" size={15} color="#FFFFFF" />
-                        <Text style={styles.iosRefreshText}>{t('刷新')}</Text>
-                      </LiquidGlassView>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={onClose}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('关闭')}
-                  >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={18}
-                      style={styles.iosCloseBtn}
-                    >
-                      <MaterialCommunityIcons name="close" size={18} color="#FFFFFF" />
-                    </LiquidGlassView>
-                  </Pressable>
-                </View>
-              </View>
-
-              <View style={styles.iosBodyCard}>
-                <Text style={styles.iosBodyText} selectable>
-                  {announcement}
-                </Text>
-              </View>
-            </View>
-          </ScrollView>
+                </LiquidGlassView>
+              </ScalePressable>
+            ) : null}
+            <ScalePressable
+              onPress={onClose}
+              pressedScale={0.92}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('关闭')}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={18}
+                style={styles.iosCloseBtn}
+              >
+                <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+              </LiquidGlassView>
+            </ScalePressable>
+          </View>
         </View>
-      </Modal>
+
+        <View
+          style={[
+            styles.iosBodyCard,
+            {
+              backgroundColor: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)',
+            },
+          ]}
+        >
+          <Text style={[styles.iosBodyText, { color: palette.label }]} selectable>
+            {announcement}
+          </Text>
+        </View>
+      </IosLiquidSheet>
     );
   }
 
@@ -170,9 +150,6 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
 });
 
 const styles = StyleSheet.create({
-  iosRoot: { flex: 1, backgroundColor: 'transparent' },
-  iosScroll: { flexGrow: 1 },
-  iosInner: { paddingHorizontal: 20, paddingTop: 22 },
   iosHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -189,7 +166,7 @@ const styles = StyleSheet.create({
   },
   iosTitle: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 21,
     fontFamily: fontFamily.system,
     fontWeight: '800',
   },

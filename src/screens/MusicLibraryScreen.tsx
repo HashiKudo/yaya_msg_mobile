@@ -48,6 +48,7 @@ import { useI18n } from '../i18n';
 import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { SearchBar } from '../components/SearchBar';
+import { IosGlassActionMenu } from '../components/IosGlassActionMenu';
 
 const TRACK_ROW_HEIGHT = 66;
 
@@ -1268,54 +1269,19 @@ export default function MusicLibraryScreen() {
       ) : null}
 
       {actionTrack ? (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          navigationBarTranslucent
-          onRequestClose={() => setActionTrack(null)}
-        >
-          <TouchableOpacity
-            style={styles.sheetMask}
-            activeOpacity={1}
-            onPress={() => setActionTrack(null)}
-          >
-            <View
-              style={[
-                styles.actionSheet,
-                {
-                  backgroundColor: palette.surfaceElevated,
-                  borderTopColor: palette.hairline,
-                  paddingBottom: Math.max(20, insets.bottom + 12),
-                },
-              ]}
-              onStartShouldSetResponder={() => true}
-            >
-              <View style={[styles.sheetHandle, { backgroundColor: palette.fill3 }]} />
-              <View style={styles.sheetHeader}>
-                <CoverArt
-                  uri={actionTrack.coverUrl || actionTrack.cover || undefined}
-                  title={actionTrack.title || '♪'}
-                  size={48}
-                  borderRadius={10}
-                  thumbnail={120}
-                />
-                <View style={styles.sheetHeaderMeta}>
-                  <Text numberOfLines={1} style={[styles.sheetTitle, { color: palette.label }]}>
-                    {actionTrack.title || t('未知')}
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.sheetSub, { color: palette.labelSecondary }]}
-                  >
-                    {formatTrackSubtitle(actionTrack) || t('官方音乐')}
-                  </Text>
-                </View>
-              </View>
-
-              <ScalePressable
-                onPress={() => {
+        Platform.OS === 'ios' ? (
+          <IosGlassActionMenu
+            visible
+            title={actionTrack.title || t('未知')}
+            subtitle={formatTrackSubtitle(actionTrack) || t('官方音乐')}
+            onClose={() => setActionTrack(null)}
+            items={[
+              {
+                key: 'next',
+                icon: 'playlist-play',
+                label: t('下一首播放'),
+                tint: true,
+                onPress: () => {
                   const tr = actionTrack;
                   setActionTrack(null);
                   const st = useMusicPlayerStore.getState();
@@ -1325,18 +1291,13 @@ export default function MusicLibraryScreen() {
                     st.insertNextInQueue(tr);
                     showToast(t('已设为下一首播放'));
                   }
-                }}
-                pressedScale={0.98}
-                style={styles.sheetActionItem}
-              >
-                <MaterialCommunityIcons name="playlist-play" size={22} color={palette.tint} />
-                <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
-                  {t('下一首播放')}
-                </Text>
-              </ScalePressable>
-
-              <ScalePressable
-                onPress={() => {
+                },
+              },
+              {
+                key: 'queue',
+                icon: 'playlist-plus',
+                label: t('加入播放队列'),
+                onPress: () => {
                   const tr = actionTrack;
                   setActionTrack(null);
                   const st = useMusicPlayerStore.getState();
@@ -1346,58 +1307,171 @@ export default function MusicLibraryScreen() {
                     st.addToQueue(tr);
                     showToast(t('已加入播放队列'));
                   }
-                }}
-                pressedScale={0.98}
-                style={styles.sheetActionItem}
+                },
+              },
+              ...(actionAlbum
+                ? [
+                    {
+                      key: 'album',
+                      icon: 'album',
+                      label: t('查看所属专辑'),
+                      onPress: () => {
+                        const tr = actionTrack;
+                        setActionTrack(null);
+                        setAlbumFilter({
+                          groupLabel: String(tr.groupLabel || ''),
+                          album: String(tr.album || ''),
+                          cover: String(tr.coverUrl || tr.cover || ''),
+                        });
+                      },
+                    },
+                  ]
+                : []),
+              {
+                key: 'fav',
+                icon: actionFav ? 'heart' : 'heart-outline',
+                label: actionFav ? t('取消收藏') : t('收藏'),
+                danger: actionFav,
+                onPress: () => {
+                  const tr = actionTrack;
+                  setActionTrack(null);
+                  handleToggleFav(tr);
+                },
+              },
+            ]}
+          />
+        ) : (
+          <Modal
+            visible
+            transparent
+            animationType="fade"
+            statusBarTranslucent
+            navigationBarTranslucent
+            onRequestClose={() => setActionTrack(null)}
+          >
+            <TouchableOpacity
+              style={styles.sheetMask}
+              activeOpacity={1}
+              onPress={() => setActionTrack(null)}
+            >
+              <View
+                style={[
+                  styles.actionSheet,
+                  {
+                    backgroundColor: palette.surfaceElevated,
+                    borderTopColor: palette.hairline,
+                    paddingBottom: Math.max(20, insets.bottom + 12),
+                  },
+                ]}
+                onStartShouldSetResponder={() => true}
               >
-                <MaterialCommunityIcons name="playlist-plus" size={22} color={palette.label} />
-                <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
-                  {t('加入播放队列')}
-                </Text>
-              </ScalePressable>
+                <View style={[styles.sheetHandle, { backgroundColor: palette.fill3 }]} />
+                <View style={styles.sheetHeader}>
+                  <CoverArt
+                    uri={actionTrack.coverUrl || actionTrack.cover || undefined}
+                    title={actionTrack.title || '♪'}
+                    size={48}
+                    borderRadius={10}
+                    thumbnail={120}
+                  />
+                  <View style={styles.sheetHeaderMeta}>
+                    <Text numberOfLines={1} style={[styles.sheetTitle, { color: palette.label }]}>
+                      {actionTrack.title || t('未知')}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.sheetSub, { color: palette.labelSecondary }]}
+                    >
+                      {formatTrackSubtitle(actionTrack) || t('官方音乐')}
+                    </Text>
+                  </View>
+                </View>
 
-              {actionAlbum ? (
                 <ScalePressable
                   onPress={() => {
                     const tr = actionTrack;
                     setActionTrack(null);
-                    setAlbumFilter({
-                      groupLabel: String(tr.groupLabel || ''),
-                      album: String(tr.album || ''),
-                      cover: String(tr.coverUrl || tr.cover || ''),
-                    });
+                    const st = useMusicPlayerStore.getState();
+                    if (!st.queue.length || st.playbackState === 'idle') {
+                      void MusicEngine.playTrack(tr, [tr]);
+                    } else {
+                      st.insertNextInQueue(tr);
+                      showToast(t('已设为下一首播放'));
+                    }
                   }}
                   pressedScale={0.98}
                   style={styles.sheetActionItem}
                 >
-                  <MaterialCommunityIcons name="album" size={21} color={palette.label} />
+                  <MaterialCommunityIcons name="playlist-play" size={22} color={palette.tint} />
                   <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
-                    {t('查看所属专辑')}
+                    {t('下一首播放')}
                   </Text>
                 </ScalePressable>
-              ) : null}
 
-              <ScalePressable
-                onPress={() => {
-                  const tr = actionTrack;
-                  setActionTrack(null);
-                  handleToggleFav(tr);
-                }}
-                pressedScale={0.98}
-                style={styles.sheetActionItem}
-              >
-                <MaterialCommunityIcons
-                  name={actionFav ? 'heart' : 'heart-outline'}
-                  size={21}
-                  color={actionFav ? palette.danger : palette.label}
-                />
-                <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
-                  {actionFav ? t('取消收藏') : t('收藏')}
-                </Text>
-              </ScalePressable>
-            </View>
-          </TouchableOpacity>
-        </Modal>
+                <ScalePressable
+                  onPress={() => {
+                    const tr = actionTrack;
+                    setActionTrack(null);
+                    const st = useMusicPlayerStore.getState();
+                    if (!st.queue.length || st.playbackState === 'idle') {
+                      void MusicEngine.playTrack(tr, [tr]);
+                    } else {
+                      st.addToQueue(tr);
+                      showToast(t('已加入播放队列'));
+                    }
+                  }}
+                  pressedScale={0.98}
+                  style={styles.sheetActionItem}
+                >
+                  <MaterialCommunityIcons name="playlist-plus" size={22} color={palette.label} />
+                  <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
+                    {t('加入播放队列')}
+                  </Text>
+                </ScalePressable>
+
+                {actionAlbum ? (
+                  <ScalePressable
+                    onPress={() => {
+                      const tr = actionTrack;
+                      setActionTrack(null);
+                      setAlbumFilter({
+                        groupLabel: String(tr.groupLabel || ''),
+                        album: String(tr.album || ''),
+                        cover: String(tr.coverUrl || tr.cover || ''),
+                      });
+                    }}
+                    pressedScale={0.98}
+                    style={styles.sheetActionItem}
+                  >
+                    <MaterialCommunityIcons name="album" size={21} color={palette.label} />
+                    <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
+                      {t('查看所属专辑')}
+                    </Text>
+                  </ScalePressable>
+                ) : null}
+
+                <ScalePressable
+                  onPress={() => {
+                    const tr = actionTrack;
+                    setActionTrack(null);
+                    handleToggleFav(tr);
+                  }}
+                  pressedScale={0.98}
+                  style={styles.sheetActionItem}
+                >
+                  <MaterialCommunityIcons
+                    name={actionFav ? 'heart' : 'heart-outline'}
+                    size={21}
+                    color={actionFav ? palette.danger : palette.label}
+                  />
+                  <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
+                    {actionFav ? t('取消收藏') : t('收藏')}
+                  </Text>
+                </ScalePressable>
+              </View>
+            </TouchableOpacity>
+          </Modal>
+        )
       ) : null}
     </View>
   );

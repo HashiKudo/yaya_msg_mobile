@@ -1,5 +1,6 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { FadeInView, ScalePressable } from '../../components/Motion';
 import { SectionTitle } from '../../components/SectionTitle';
@@ -31,14 +32,64 @@ export default React.memo(function QuickModule({
     <View style={styles.sectionOuter}>
       <SectionTitle icon="view-grid-outline" title={t('快捷入口')} />
       <View style={styles.quickRow}>
-        {quick.map((item) => (
-          <FadeInView
-            key={item.title}
-            delay={0}
-            duration={160}
-            distance={8}
-            style={[styles.quickCell, { width: quickCellW }]}
-          >
+        {quick.map((item) => {
+          const badgeNode =
+            item.route === 'PrivateMessagesScreen' && pmUnread > 0 && showPmBadge ? (
+              <View
+                style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  minWidth: 17,
+                  height: 17,
+                  borderRadius: 9,
+                  borderCurve: 'continuous',
+                  backgroundColor: palette.danger,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingHorizontal: 4,
+                }}
+              >
+                <Text
+                  style={{
+                    color: '#FFFFFF',
+                    fontSize: 10,
+                    fontFamily: fontFamily.system,
+                    fontWeight: '800',
+                  }}
+                >
+                  {pmUnread > 99 ? '99+' : String(pmUnread)}
+                </Text>
+              </View>
+            ) : null;
+          if (Platform.OS === 'ios') {
+            return (
+              <View key={item.title} style={[styles.quickCell, { width: quickCellW }]}>
+                <Pressable
+                  onPress={() => onPressItem(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.title}
+                  style={styles.quickCellInner}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={radii.lg}
+                    style={styles.iosLiquidChip}
+                  >
+                    <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
+                      <MaterialCommunityIcons name={item.icon} color={palette.tint} size={17} />
+                    </View>
+                    <Text style={[styles.chipText, { color: palette.label }]} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                  </LiquidGlassView>
+                  {badgeNode}
+                </Pressable>
+              </View>
+            );
+          }
+          const cellBody = (
             <ScalePressable
               onPress={() => onPressItem(item)}
               pressedScale={0.94}
@@ -65,38 +116,21 @@ export default React.memo(function QuickModule({
                   {item.title}
                 </Text>
               </GlassSurface>
-
-              {item.route === 'PrivateMessagesScreen' && pmUnread > 0 && showPmBadge ? (
-                <View
-                  style={{
-                    position: 'absolute',
-                    top: -4,
-                    right: -4,
-                    minWidth: 17,
-                    height: 17,
-                    borderRadius: 9,
-                    borderCurve: 'continuous',
-                    backgroundColor: palette.danger,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    paddingHorizontal: 4,
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: '#FFFFFF',
-                      fontSize: 10,
-                      fontFamily: fontFamily.system,
-                      fontWeight: '800',
-                    }}
-                  >
-                    {pmUnread > 99 ? '99+' : String(pmUnread)}
-                  </Text>
-                </View>
-              ) : null}
+              {badgeNode}
             </ScalePressable>
-          </FadeInView>
-        ))}
+          );
+          return (
+            <FadeInView
+              key={item.title}
+              delay={0}
+              duration={160}
+              distance={8}
+              style={[styles.quickCell, { width: quickCellW }]}
+            >
+              {cellBody}
+            </FadeInView>
+          );
+        })}
       </View>
     </View>
   );

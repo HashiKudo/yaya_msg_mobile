@@ -1,4 +1,10 @@
 import { generatePaViaWebView, getWebViewSignerError, isWebViewSignerReady } from './webviewSigner';
+import {
+  generatePaViaNativeSigner,
+  getNativeWasmSignerError,
+  isNativeWasmSignerAvailable,
+  isNativeWasmSignerReady,
+} from './nativeSigner';
 import { verifyWasm, wasmBase64MatchesPin, base64ToBytes } from './wasmHash';
 import wasmBase64 from './wasmBase64';
 
@@ -32,11 +38,12 @@ function logPaFailure(message: string) {
 }
 
 export function getWasmError(): string {
+  if (isNativeWasmSignerReady()) return '';
   if (_nativeSucceeded && !isWebViewSignerReady())
-    return getWebViewSignerError() || _lastError || '';
+    return getWebViewSignerError() || getNativeWasmSignerError() || _lastError || '';
   if (isWebViewSignerReady()) return '';
 
-  return getWebViewSignerError() || _lastError || '';
+  return getWebViewSignerError() || getNativeWasmSignerError() || _lastError || '';
 }
 function hasFreshCachedPa(): boolean {
   if (!_cachedPa) return false;
@@ -50,7 +57,12 @@ export function invalidatePaCache(): void {
 }
 
 export function isWasmReady(): boolean {
-  return (WASM_READY && _paGen !== null) || isWebViewSignerReady() || hasFreshCachedPa();
+  return (
+    (WASM_READY && _paGen !== null) ||
+    isNativeWasmSignerReady() ||
+    isWebViewSignerReady() ||
+    hasFreshCachedPa()
+  );
 }
 
 let _initPromise: Promise<void> | null = null;
@@ -59,6 +71,10 @@ let _nativeUnavailable = false;
 
 export function initWasm(): Promise<void> {
   if (WASM_READY && _paGen) return Promise.resolve();
+  if (isNativeWasmSignerAvailable()) {
+    _nativeUnavailable = true;
+    return Promise.resolve();
+  }
   if (_nativeUnavailable) return Promise.resolve();
   if (_initPromise) return _initPromise;
   _initPromise = (async () => {
@@ -194,6 +210,21 @@ export async function generatePaAsync(options?: { fresh?: boolean }): Promise<st
     _cachedPaAt = Date.now();
     dbg('[generatePaAsync] Native PA generated successfully');
     return localPa;
+  }
+  if (isNativeWasmSignerAvailable()) {
+    const nativePa = await generatePaViaNativeSigner();
+    if (nativePa) {
+      _cachedPa = nativePa;
+      _cachedPaAt = Date.now();
+      dbg('[generatePaAsync] Native JSC WASM PA generated successfully');
+      return nativePa;
+    }
+    const nativeErr = getNativeWasmSignerError();
+    if (nativeErr.includes('完整性校验')) {
+      _lastError = nativeErr;
+      logPaFailure(_lastError);
+      return null;
+    }
   }
   dbg('[generatePaAsync] Native PA unavailable, trying WebView...');
   dbg(

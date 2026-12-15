@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets, type SafeAreaInsets } from './useSafeAreaInsets';
 import {
@@ -97,6 +97,21 @@ export function useDuoLayout(): DuoLayoutInfo {
   const rnInsets = useSafeAreaInsets();
   const native = useSyncExternalStore(subscribeMetrics, getMetricsSnapshot, getMetricsSnapshot);
 
+  // Outer screen on iPhone Duo is ~450x660 (min=450) in both portrait and landscape;
+  // unfolded 7.6" inner screen is ~754x1080 (min=754). Use min(width, height) so
+  // rotating the outer screen to landscape stays in single-pane outer mode.
+  const isUnfolded = Math.min(width, height) >= 600;
+  const isCompact = !isUnfolded;
+  const isLandscape = width > height;
+  const aspectRatio = width / (height || 1);
+  const verticalBarEdge: DuoVerticalBarEdge = native?.verticalBarEdge ?? 'none';
+  const hingeStatus: DuoHingeStatus = native?.hingeStatus ?? 'unknown';
+  // Standard slab iPhones have no verticalBarEdge and min(width, height) < 600.
+  // Keep their stage & bar horizontal insets strictly equal to standard safeInsets
+  // (0 in portrait) so every screen matches the native bottom UITabBar width without
+  // affecting any iPhone Duo posture (outer verticalBarEdge or unfolded inner screen).
+  const isSlabIphone = Platform.OS === 'ios' && !isUnfolded && verticalBarEdge === 'none';
+
   const safeInsets: SafeAreaInsets =
     Platform.OS === 'ios' && native
       ? {
@@ -108,7 +123,7 @@ export function useDuoLayout(): DuoLayoutInfo {
       : rnInsets;
 
   const contentSafeInsets: SafeAreaInsets =
-    Platform.OS === 'ios' && native?.contentSafeArea
+    Platform.OS === 'ios' && !isSlabIphone && native?.contentSafeArea
       ? {
           top: Math.max(safeInsets.top, native.contentSafeArea.top),
           bottom: Math.max(safeInsets.bottom, native.contentSafeArea.bottom),
@@ -118,7 +133,7 @@ export function useDuoLayout(): DuoLayoutInfo {
       : safeInsets;
 
   const topBarInsets =
-    Platform.OS === 'ios' && native
+    Platform.OS === 'ios' && !isSlabIphone && native
       ? {
           top: native.topBar.top,
           left: Math.max(safeInsets.left, native.topBar.left),
@@ -131,7 +146,7 @@ export function useDuoLayout(): DuoLayoutInfo {
         };
 
   const bottomBarInsets =
-    Platform.OS === 'ios' && native
+    Platform.OS === 'ios' && !isSlabIphone && native
       ? {
           bottom: Math.max(safeInsets.bottom, native.bottomBar.bottom),
           left: Math.max(safeInsets.left, native.bottomBar.left),
@@ -142,16 +157,6 @@ export function useDuoLayout(): DuoLayoutInfo {
           left: safeInsets.left,
           right: safeInsets.right,
         };
-
-  // Outer screen on iPhone Duo is ~450x660 (min=450) in both portrait and landscape;
-  // unfolded 7.6" inner screen is ~754x1080 (min=754). Use min(width, height) so
-  // rotating the outer screen to landscape stays in single-pane outer mode.
-  const isUnfolded = Math.min(width, height) >= 600;
-  const isCompact = !isUnfolded;
-  const isLandscape = width > height;
-  const aspectRatio = width / (height || 1);
-  const verticalBarEdge: DuoVerticalBarEdge = native?.verticalBarEdge ?? 'none';
-  const hingeStatus: DuoHingeStatus = native?.hingeStatus ?? 'unknown';
 
   // Strictly follow Apple's UITraitCollection.verticalBarEdge (iOS 27.1+ HIG).
   const railPlacement: DuoRailPlacement =
@@ -209,6 +214,32 @@ export function computeDuoStageInsets(
   };
 }
 
+/**
+ * Computes the minimum top Y coordinate a bottom sheet should stay below so its
+ * header & close button are never covered by an active Dynamic Island / Live Activity
+ * occlusion overlapping the sheet's horizontal span `[sheetLeft, layout.width - sheetRight]`.
+ */
+export function computeSheetOcclusionTop(
+  layout: DuoLayoutInfo,
+  sheetLeft: number,
+  sheetRight: number,
+): number {
+  if (Platform.OS !== 'ios' || layout.width <= 0 || layout.height <= 0) return 0;
+  const spanLeft = Math.max(0, sheetLeft);
+  const spanRight = Math.max(spanLeft, layout.width - Math.max(0, sheetRight));
+  let maxBottom = 0;
+  for (const occ of layout.occlusions) {
+    if (!occ || occ.width <= 0 || occ.height <= 0) continue;
+    if (occ.y >= layout.height * 0.55) continue;
+    const occLeft = occ.x;
+    const occRight = occ.x + occ.width;
+    if (occRight > spanLeft + 2 && occLeft < spanRight - 2) {
+      maxBottom = Math.max(maxBottom, Math.ceil(occ.y + occ.height + 10));
+    }
+  }
+  return maxBottom;
+}
+
 export interface TabletopLayoutInfo {
   isTabletop: boolean;
   topHeight: number;
@@ -229,11 +260,17 @@ const INACTIVE_TABLETOP: TabletopLayoutInfo = {
 
 /**
  * Pure helper to compute Tabletop Pose (Flex Mode) split geometry from Duo layout metrics.
- * Active on iOS when the device is half-folded (`hingeStatus === 'partiallyOpen'`) or when
- * UIKit reports an explicit horizontal hinge division (`reservedRegions(kind: .division)`).
+ * Active on iOS ONLY when the inner screen is unfolded in PORTRAIT (`isUnfolded && !isLandscape`)
+ * AND the device is half-folded (`hingeStatus === 'partiallyOpen'` with a tabletop hinge angle)
+ * or UIKit reports an explicit horizontal hinge division (`reservedRegions(kind: .division)`).
  */
 export function computeTabletopLayout(layout: DuoLayoutInfo): TabletopLayoutInfo {
-  if (Platform.OS !== 'ios' || layout.height < 360) {
+  if (
+    Platform.OS !== 'ios' ||
+    !layout.isUnfolded ||
+    layout.isLandscape ||
+    layout.height < 360
+  ) {
     return INACTIVE_TABLETOP;
   }
 
@@ -244,14 +281,10 @@ export function computeTabletopLayout(layout: DuoLayoutInfo): TabletopLayoutInfo
       d.y + d.height <= layout.height - 120,
   );
 
-  const isHalfOpen = layout.hingeStatus === 'partiallyOpen';
+  const angle = layout.hingeAngle;
+  const angleInTabletopBand = angle <= 0 || (angle >= 40 && angle <= 155);
+  const isHalfOpen = layout.hingeStatus === 'partiallyOpen' && angleInTabletopBand;
   if (!horizontalDivision && !isHalfOpen) {
-    return INACTIVE_TABLETOP;
-  }
-
-  // Only enter Tabletop Pose when the hinge is physically horizontal (landscape/square unfolded)
-  // or UIKit explicitly gave us a horizontal division rect.
-  if (!horizontalDivision && layout.width < 520) {
     return INACTIVE_TABLETOP;
   }
 
@@ -272,7 +305,53 @@ export function computeTabletopLayout(layout: DuoLayoutInfo): TabletopLayoutInfo
   };
 }
 
+const TABLETOP_ENTER_SETTLE_MS = 520;
+
 export function useTabletopLayout(): TabletopLayoutInfo {
   const layout = useDuoLayout();
-  return computeTabletopLayout(layout);
+  const raw = computeTabletopLayout(layout);
+  const [settled, setSettled] = useState<TabletopLayoutInfo>(INACTIVE_TABLETOP);
+  const activeRef = useRef(false);
+  const latestRawRef = useRef(raw);
+  latestRawRef.current = raw;
+
+  useEffect(() => {
+    if (!raw.isTabletop) {
+      activeRef.current = false;
+      setSettled((prev) => (prev.isTabletop ? INACTIVE_TABLETOP : prev));
+      return;
+    }
+    if (activeRef.current) return;
+    // Wait briefly before entering Tabletop Mode so normal fold/unfold gestures
+    // passing through intermediate hinge angles never flicker or jump the UI.
+    const timer = setTimeout(() => {
+      activeRef.current = true;
+      setSettled(latestRawRef.current);
+    }, TABLETOP_ENTER_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [raw.isTabletop]);
+
+  useEffect(() => {
+    if (!raw.isTabletop || !activeRef.current) return;
+    setSettled((prev) =>
+      prev.isTabletop &&
+      prev.topHeight === raw.topHeight &&
+      prev.creaseHeight === raw.creaseHeight &&
+      prev.bottomTop === raw.bottomTop &&
+      prev.bottomHeight === raw.bottomHeight &&
+      Math.round(prev.hingeAngle) === Math.round(raw.hingeAngle)
+        ? prev
+        : raw,
+    );
+  }, [
+    raw.isTabletop,
+    raw.topHeight,
+    raw.creaseHeight,
+    raw.bottomTop,
+    raw.bottomHeight,
+    raw.hingeAngle,
+    raw,
+  ]);
+
+  return raw.isTabletop ? settled : INACTIVE_TABLETOP;
 }

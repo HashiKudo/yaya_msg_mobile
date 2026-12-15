@@ -600,7 +600,16 @@ export default function RoomAlbumScreen() {
       <View style={styles.playerPage}>
         <PlayerScreen
           source={{ kind: 'vod', url: playing.url, headers: buildPocketHeaders() }}
-          meta={{ title: playing.title || t('房间视频') }}
+          meta={(() => {
+            const roomLabel = String(resolvedRouteMember?.ownerName || '').trim();
+            const base = String(playing.title || '').trim();
+            const title = roomLabel
+              ? base && !base.includes(roomLabel)
+                ? `${roomLabel} · ${base}`
+                : `${roomLabel} · ${t('视频')}`
+              : base || t('房间视频');
+            return { title, downloadName: title, cover: playing.coverUrl };
+          })()}
           features={{ kernelSwitch: true }}
           onClose={() => setPlaying(null)}
           persistent

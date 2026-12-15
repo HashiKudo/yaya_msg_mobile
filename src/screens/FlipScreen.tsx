@@ -15,6 +15,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Reanimated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming,
+} from 'react-native-reanimated';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { LinearGradient } from 'expo-linear-gradient';
 import PlayerScreen, { buildPocketHeaders } from '../player';
 import { RouteProp, useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
@@ -99,6 +108,9 @@ import {
 } from '../services/pocketSharedData';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useDockInset } from '../hooks/useDockInset';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
+import { IosLiquidSheet } from '../components/IosLiquidSheet';
 import { usePalette, radii, radiiAlias, fontFamily } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
@@ -365,6 +377,81 @@ function formatFlipCountSummary(
   return parts.join(' · ');
 }
 
+function FlipAnimatedBar({
+  pct,
+  color,
+  delay = 0,
+}: {
+  pct: number;
+  color: string;
+  delay?: number;
+}) {
+  const widthPct = useSharedValue(0);
+  useEffect(() => {
+    widthPct.value = 0;
+    widthPct.value = withDelay(
+      delay,
+      withTiming(Math.max(4, Math.min(100, pct)), {
+        duration: 540,
+        easing: Easing.out(Easing.cubic),
+      }),
+    );
+  }, [pct, delay, widthPct]);
+  const barStyle = useAnimatedStyle(() => ({
+    width: `${widthPct.value}%`,
+  }));
+  return <Reanimated.View style={[styles.rankBarFill, { backgroundColor: color }, barStyle]} />;
+}
+
+function FlipAnimatedDistBar({
+  textCount,
+  audioCount,
+  videoCount,
+  tintColor,
+  successColor,
+  trackColor,
+}: {
+  textCount: number;
+  audioCount: number;
+  videoCount: number;
+  tintColor: string;
+  successColor: string;
+  trackColor: string;
+}) {
+  const reveal = useSharedValue(0);
+  const total = textCount + audioCount + videoCount;
+  useEffect(() => {
+    if (total <= 0) {
+      reveal.value = 0;
+      return;
+    }
+    reveal.value = 0;
+    reveal.value = withTiming(100, { duration: 600, easing: Easing.out(Easing.cubic) });
+  }, [textCount, audioCount, videoCount, total, reveal]);
+  const sweepStyle = useAnimatedStyle(() => ({
+    width: `${reveal.value}%`,
+  }));
+  return (
+    <View style={[styles.distTrack, { backgroundColor: trackColor }]}>
+      {total > 0 ? (
+        <Reanimated.View style={[{ flexDirection: 'row', height: '100%', gap: 2 }, sweepStyle]}>
+          {textCount > 0 ? (
+            <View style={[styles.distSegment, { flex: textCount, backgroundColor: tintColor }]} />
+          ) : null}
+          {audioCount > 0 ? (
+            <View style={[styles.distSegment, { flex: audioCount, backgroundColor: '#8B7CF6' }]} />
+          ) : null}
+          {videoCount > 0 ? (
+            <View
+              style={[styles.distSegment, { flex: videoCount, backgroundColor: successColor }]}
+            />
+          ) : null}
+        </Reanimated.View>
+      ) : null}
+    </View>
+  );
+}
+
 export default function FlipScreen() {
   const navigation = useNavigation<FlipNavProp>();
   const route = useRoute<FlipRouteProp>();
@@ -461,6 +548,24 @@ export default function FlipScreen() {
   const [draftRestoredMemberId, setDraftRestoredMemberId] = useState('');
   const reminderSigRef = useRef('');
   const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const headerStageStyle =
+    stageInsets.left > 0 || stageInsets.right > 0
+      ? {
+          paddingLeft: Math.max(
+            12,
+            duo.topBarInsets.left > 0 ? duo.topBarInsets.left + 8 : 12,
+            stageInsets.left > 0 ? stageInsets.left + 12 : 12,
+          ),
+          paddingRight: Math.max(
+            12,
+            duo.topBarInsets.right > 0 ? duo.topBarInsets.right + 8 : 12,
+            stageInsets.right > 0 ? stageInsets.right + 12 : 12,
+          ),
+        }
+      : undefined;
   const listBottomInset = useDockInset(24, false, 'FlipScreen');
   const [playingAnswerUrl, setPlayingAnswerUrl] = useState('');
   const [operatingFlipId, setOperatingFlipId] = useState('');
@@ -1580,45 +1685,14 @@ export default function FlipScreen() {
         <View style={[styles.distDivider, { backgroundColor: palette.hairline }]} />
 
         <View style={styles.distSection}>
-          <View style={[styles.distTrack, { backgroundColor: palette.fill2 }]}>
-            {flipStatsView.typeTotal > 0 ? (
-              <>
-                {flipStatsView.typeStats.text > 0 ? (
-                  <View
-                    style={[
-                      styles.distSegment,
-                      {
-                        flex: flipStatsView.typeStats.text,
-                        backgroundColor: palette.tint,
-                      },
-                    ]}
-                  />
-                ) : null}
-                {flipStatsView.typeStats.audio > 0 ? (
-                  <View
-                    style={[
-                      styles.distSegment,
-                      {
-                        flex: flipStatsView.typeStats.audio,
-                        backgroundColor: '#8B7CF6',
-                      },
-                    ]}
-                  />
-                ) : null}
-                {flipStatsView.typeStats.video > 0 ? (
-                  <View
-                    style={[
-                      styles.distSegment,
-                      {
-                        flex: flipStatsView.typeStats.video,
-                        backgroundColor: palette.success,
-                      },
-                    ]}
-                  />
-                ) : null}
-              </>
-            ) : null}
-          </View>
+          <FlipAnimatedDistBar
+            textCount={flipStatsView.typeStats.text}
+            audioCount={flipStatsView.typeStats.audio}
+            videoCount={flipStatsView.typeStats.video}
+            tintColor={palette.tint}
+            successColor={palette.success}
+            trackColor={palette.fill2}
+          />
           <View style={styles.distLegendRow}>
             {(
               [
@@ -1803,12 +1877,7 @@ export default function FlipScreen() {
                     </Text>
                   </View>
                   <View style={[styles.rankBarTrack, { backgroundColor: palette.fill2 }]}>
-                    <View
-                      style={[
-                        styles.rankBarFill,
-                        { width: `${pct}%`, backgroundColor: palette.tint },
-                      ]}
-                    />
+                    <FlipAnimatedBar pct={pct} color={palette.tint} delay={idx * 50} />
                   </View>
                 </View>
               </ScalePressable>
@@ -1818,57 +1887,126 @@ export default function FlipScreen() {
       ) : null}
 
       <View style={styles.sectionHeaderRow}>
-        <Text style={[styles.sectionTitleText, { color: palette.labelSecondary }]}>
-          {t('翻牌明细 · 共 {count} 条', { count: flipStatsView.totalCount })}
-        </Text>
-        {flipMemberNames.length > 2 || memberFilter ? (
-          memberFilter ? (
-            <View
-              style={[
-                styles.memberFilterActiveWrap,
-                {
-                  backgroundColor: palette.tintSoft,
-                  borderColor: palette.tint,
-                },
-              ]}
-            >
-              <ScalePressable
-                pressedScale={0.96}
-                onPress={() => {
-                  setMemberSheetQuery('');
-                  setMemberSheetOpen(true);
-                }}
-                style={styles.memberFilterPickPart}
+        <Text style={[styles.detailSectionTitle, { color: palette.label }]}>{t('翻牌明细')}</Text>
+        {Platform.OS === 'ios' ? (
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={14}
+            style={styles.sectionCountBadgeIos}
+          >
+            <Text style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}>
+              {t('共 {count} 条', { count: flipStatsView.totalCount })}
+            </Text>
+          </LiquidGlassView>
+        ) : (
+          <Text style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}>
+            {t('共 {count} 条', { count: flipStatsView.totalCount })}
+          </Text>
+        )}
+      </View>
+
+      {flipMemberNames.length > 2 || memberFilter ? (
+        <View style={styles.memberFilterRow}>
+          {memberFilter ? (
+            Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={18}
+                tintColor={palette.tint}
+                style={[styles.memberFilterActiveWrap, styles.memberFilterActiveIos]}
               >
-                {activeMemberAvatar ? (
-                  <NetworkImage
-                    source={{ uri: activeMemberAvatar }}
-                    style={[styles.filterBtnAvatar, { backgroundColor: palette.fill2 }]}
-                    fallbackIcon="account"
-                    thumbnail={64}
-                  />
-                ) : (
-                  <View style={[styles.filterBtnAvatar, { backgroundColor: palette.fill2 }]}>
-                    <MaterialCommunityIcons name="account" size={12} color={palette.tint} />
-                  </View>
-                )}
-                <Text
-                  style={[styles.memberFilterBtnText, { color: palette.tint }]}
-                  numberOfLines={1}
+                <ScalePressable
+                  pressedScale={0.96}
+                  onPress={() => {
+                    setMemberSheetQuery('');
+                    setMemberSheetOpen(true);
+                  }}
+                  style={styles.memberFilterPickPart}
                 >
-                  {memberFilter}
-                </Text>
-              </ScalePressable>
-              <ScalePressable
-                pressedScale={0.9}
-                onPress={() => setMemberFilter('')}
-                hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
-                accessibilityLabel={t('清除')}
-                style={styles.memberFilterClearBtn}
+                  {activeMemberAvatar ? (
+                    <NetworkImage
+                      source={{ uri: activeMemberAvatar }}
+                      style={[styles.filterBtnAvatar, { backgroundColor: palette.fill2 }]}
+                      fallbackIcon="account"
+                      thumbnail={64}
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.filterBtnAvatar,
+                        { backgroundColor: 'rgba(255,255,255,0.22)' },
+                      ]}
+                    >
+                      <MaterialCommunityIcons name="account" size={12} color={palette.onTint} />
+                    </View>
+                  )}
+                  <Text
+                    style={[styles.memberFilterBtnText, { color: palette.onTint }]}
+                    numberOfLines={1}
+                  >
+                    {memberFilter}
+                  </Text>
+                </ScalePressable>
+                <ScalePressable
+                  pressedScale={0.9}
+                  onPress={() => setMemberFilter('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                  accessibilityLabel={t('清除')}
+                  style={styles.memberFilterClearBtn}
+                >
+                  <MaterialCommunityIcons name="close" size={14} color={palette.onTint} />
+                </ScalePressable>
+              </LiquidGlassView>
+            ) : (
+              <View
+                style={[
+                  styles.memberFilterActiveWrap,
+                  {
+                    backgroundColor: palette.tintSoft,
+                    borderColor: palette.tint,
+                  },
+                ]}
               >
-                <MaterialCommunityIcons name="close" size={14} color={palette.tint} />
-              </ScalePressable>
-            </View>
+                <ScalePressable
+                  pressedScale={0.96}
+                  onPress={() => {
+                    setMemberSheetQuery('');
+                    setMemberSheetOpen(true);
+                  }}
+                  style={styles.memberFilterPickPart}
+                >
+                  {activeMemberAvatar ? (
+                    <NetworkImage
+                      source={{ uri: activeMemberAvatar }}
+                      style={[styles.filterBtnAvatar, { backgroundColor: palette.fill2 }]}
+                      fallbackIcon="account"
+                      thumbnail={64}
+                    />
+                  ) : (
+                    <View style={[styles.filterBtnAvatar, { backgroundColor: palette.fill2 }]}>
+                      <MaterialCommunityIcons name="account" size={12} color={palette.tint} />
+                    </View>
+                  )}
+                  <Text
+                    style={[styles.memberFilterBtnText, { color: palette.tint }]}
+                    numberOfLines={1}
+                  >
+                    {memberFilter}
+                  </Text>
+                </ScalePressable>
+                <ScalePressable
+                  pressedScale={0.9}
+                  onPress={() => setMemberFilter('')}
+                  hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
+                  accessibilityLabel={t('清除')}
+                  style={styles.memberFilterClearBtn}
+                >
+                  <MaterialCommunityIcons name="close" size={14} color={palette.tint} />
+                </ScalePressable>
+              </View>
+            )
           ) : (
             <ScalePressable
               pressedScale={0.95}
@@ -1877,29 +2015,59 @@ export default function FlipScreen() {
                 setMemberSheetQuery('');
                 setMemberSheetOpen(true);
               }}
-              style={[
-                styles.memberFilterPill,
-                {
-                  backgroundColor: palette.surfaceGlassStrong,
-                  borderColor: palette.innerStroke,
-                },
-              ]}
+              style={
+                Platform.OS === 'ios'
+                  ? undefined
+                  : [
+                      styles.memberFilterPill,
+                      {
+                        backgroundColor: palette.surfaceGlassStrong,
+                        borderColor: palette.innerStroke,
+                      },
+                    ]
+              }
             >
-              <Text
-                style={[styles.memberFilterBtnText, { color: palette.label }]}
-                numberOfLines={1}
-              >
-                {t('全部成员')}
-              </Text>
-              <MaterialCommunityIcons
-                name="chevron-down"
-                size={15}
-                color={palette.labelSecondary}
-              />
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={18}
+                  style={[
+                    styles.memberFilterPill,
+                    { borderWidth: 0, backgroundColor: 'transparent', overflow: 'visible' },
+                  ]}
+                >
+                  <Text
+                    style={[styles.memberFilterBtnText, { color: palette.label }]}
+                    numberOfLines={1}
+                  >
+                    {t('全部成员')}
+                  </Text>
+                  <MaterialCommunityIcons
+                    name="chevron-down"
+                    size={15}
+                    color={palette.labelSecondary}
+                  />
+                </LiquidGlassView>
+              ) : (
+                <>
+                  <Text
+                    style={[styles.memberFilterBtnText, { color: palette.label }]}
+                    numberOfLines={1}
+                  >
+                    {t('全部成员')}
+                  </Text>
+                  <MaterialCommunityIcons
+                    name="chevron-down"
+                    size={15}
+                    color={palette.labelSecondary}
+                  />
+                </>
+              )}
             </ScalePressable>
-          )
-        ) : null}
-      </View>
+          )}
+        </View>
+      ) : null}
 
       {flips.length > 0 ? (
         <View style={styles.typeFilterRow}>
@@ -1927,19 +2095,8 @@ export default function FlipScreen() {
             ] as const
           ).map((opt) => {
             const active = typeFilter === opt.key;
-            return (
-              <ScalePressable
-                key={String(opt.key)}
-                pressedScale={0.95}
-                onPress={() => setTypeFilter(opt.key)}
-                style={[
-                  styles.typeFilterChip,
-                  {
-                    backgroundColor: active ? palette.tint : palette.surfaceGlassStrong,
-                    borderColor: active ? palette.tint : palette.innerStroke,
-                  },
-                ]}
-              >
+            const chipInner = (
+              <>
                 {opt.dot ? (
                   <View
                     style={[
@@ -1957,14 +2114,73 @@ export default function FlipScreen() {
                 >
                   {opt.label}
                 </Text>
-                <Text
+              </>
+            );
+            if (Platform.OS === 'ios') {
+              return (
+                <ScalePressable
+                  key={String(opt.key)}
+                  pressedScale={0.95}
+                  onPress={() => setTypeFilter(opt.key)}
+                  style={styles.typeFilterBtnWrap}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    tintColor={active ? palette.tint : undefined}
+                    style={[
+                      styles.typeFilterChip,
+                      { borderWidth: 0, backgroundColor: 'transparent', overflow: 'visible' },
+                    ]}
+                  >
+                    {chipInner}
+                  </LiquidGlassView>
+                  <View pointerEvents="none" style={styles.typeCountBadgeAnchor}>
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive={false}
+                      borderRadius={9}
+                      style={styles.typeCountBadgeIos}
+                    >
+                      <Text style={[styles.typeFilterCount, { color: palette.label }]}>
+                        {opt.count}
+                      </Text>
+                    </LiquidGlassView>
+                  </View>
+                </ScalePressable>
+              );
+            }
+            return (
+              <ScalePressable
+                key={String(opt.key)}
+                pressedScale={0.95}
+                onPress={() => setTypeFilter(opt.key)}
+                style={styles.typeFilterBtnWrap}
+              >
+                <View
                   style={[
-                    styles.typeFilterCount,
-                    { color: active ? palette.onTint : palette.labelSecondary },
+                    styles.typeFilterChip,
+                    {
+                      backgroundColor: active ? palette.tint : palette.surfaceGlassStrong,
+                      borderColor: active ? palette.tint : palette.innerStroke,
+                    },
                   ]}
                 >
-                  {opt.count}
-                </Text>
+                  {chipInner}
+                </View>
+                <View
+                  pointerEvents="none"
+                  style={[
+                    styles.typeCountBadgeAnchor,
+                    styles.typeCountBadgeAndroid,
+                    { backgroundColor: palette.surfaceElevated, borderColor: palette.hairline },
+                  ]}
+                >
+                  <Text style={[styles.typeFilterCount, { color: palette.labelSecondary }]}>
+                    {opt.count}
+                  </Text>
+                </View>
               </ScalePressable>
             );
           })}
@@ -1974,6 +2190,233 @@ export default function FlipScreen() {
   );
 
   if (mode === 'send') {
+    const isIos = Platform.OS === 'ios';
+    const sendPadLeft = 16 + stageInsets.left;
+    const sendPadRight = 16 + stageInsets.right;
+    const sendSectionPadding = { paddingLeft: sendPadLeft, paddingRight: sendPadRight };
+
+    const memberSectionInner = (
+      <>
+        <View style={styles.groupRowTop}>
+          <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
+            <MaterialCommunityIcons name="account-heart-outline" size={18} color={palette.tint} />
+          </View>
+          <Text style={[styles.groupLabel, { color: palette.label }]}>{t('选择成员')}</Text>
+        </View>
+        <MemberPicker
+          compact
+          showTeams
+          collapsible
+          bleedInsets={
+            isIos ? { left: stageInsets.left, right: stageInsets.right, sidePad: 16 } : undefined
+          }
+          quickMembers={quickMembers}
+          quickSections={quickSections}
+          selectedMember={selectedMember}
+          onSelect={selectMemberForPrice}
+        />
+      </>
+    );
+
+    const replyOptionPills = prices.map((item) => {
+      const active = answerType === item.answerType;
+      return (
+        <Pill
+          key={String(item.answerType)}
+          label={t('{type}翻牌', { type: t(answerTypeLabel(item.answerType)) })}
+          selected={active}
+          onPress={() => setAnswerType(item.answerType)}
+          style={styles.optionPill}
+        />
+      );
+    });
+
+    const replySectionInner = (
+      <>
+        <View style={styles.groupRowTop}>
+          <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
+            <MaterialCommunityIcons name="message-reply-outline" size={18} color={palette.tint} />
+          </View>
+          <Text style={[styles.groupLabel, { color: palette.label }]}>{t('回复形式')}</Text>
+        </View>
+        {prices.length > 0 ? (
+          <View style={styles.optionRow}>{replyOptionPills}</View>
+        ) : (
+          <Text style={[styles.hint, { color: palette.labelTertiary }]}>
+            {t('选择成员后显示可用的文字、语音、视频翻牌')}
+          </Text>
+        )}
+      </>
+    );
+
+    const privacyOptionPills = PRIVACY_OPTIONS.map((item) => {
+      const itemCost = priceFor(selectedPrice, item.value);
+      const active = privacyType === item.value;
+      const disabled = !!selectedPrice && itemCost <= 0;
+      return (
+        <Pill
+          key={item.value}
+          label={`${t(item.label)}${selectedPrice ? ` ${itemCost || t('未开放')}` : ''}`}
+          selected={!disabled && active}
+          onPress={disabled ? undefined : () => setPrivacyType(item.value)}
+          style={[styles.optionPill, disabled && styles.optionDisabled]}
+        />
+      );
+    });
+
+    const privacySectionInner = (
+      <>
+        <View style={styles.groupRowTop}>
+          <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
+            <MaterialCommunityIcons name="eye-outline" size={18} color={palette.tint} />
+          </View>
+          <Text style={[styles.groupLabel, { color: palette.label }]}>{t('公开设置')}</Text>
+        </View>
+        <View style={styles.optionRow}>{privacyOptionPills}</View>
+      </>
+    );
+
+    const contentSectionInner = (
+      <>
+        <View style={styles.groupRowTop}>
+          <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
+            <MaterialCommunityIcons name="pencil-outline" size={18} color={palette.tint} />
+          </View>
+          <Text style={[styles.groupLabel, { color: palette.label }]}>{t('翻牌内容')}</Text>
+          {selectedMember &&
+          draftRestoredMemberId === String(selectedMember.id) &&
+          content.trim() ? (
+            <View style={styles.draftRowRight}>
+              <View style={[styles.draftBadge, { backgroundColor: palette.tintSoft }]}>
+                <Text style={[styles.draftBadgeText, { color: palette.tint }]}>
+                  {t('已恢复草稿')}
+                </Text>
+              </View>
+              <ScalePressable
+                onPress={() => {
+                  setContent('');
+                  setDraftRestoredMemberId('');
+                  const tok = String(tokenRef.current || '').trim();
+                  if (tok && selectedMember?.id) {
+                    const next = removeFlipDraft(draftsRef.current, selectedMember.id);
+                    draftsRef.current = next;
+                    void saveFlipDrafts(tok, next);
+                  }
+                }}
+              >
+                <Text style={[styles.draftClearText, { color: palette.labelTertiary }]}>
+                  {t('清空草稿')}
+                </Text>
+              </ScalePressable>
+            </View>
+          ) : null}
+        </View>
+        {isIos ? (
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={18}
+            style={styles.iosTextAreaGlass}
+          >
+            <TextInput
+              style={[styles.textArea, styles.textAreaIos, { color: palette.label }]}
+              placeholder={t('输入你想提问的内容...')}
+              placeholderTextColor={palette.labelSecondary}
+              multiline
+              value={content}
+              onChangeText={setContent}
+              maxLength={200}
+              textAlignVertical="top"
+            />
+          </LiquidGlassView>
+        ) : (
+          <TextInput
+            style={[styles.textArea, { backgroundColor: palette.fill2, color: palette.label }]}
+            placeholder={t('输入你想提问的内容...')}
+            placeholderTextColor={palette.labelTertiary}
+            multiline
+            value={content}
+            onChangeText={setContent}
+            maxLength={200}
+            textAlignVertical="top"
+          />
+        )}
+        <View style={styles.inputMetaRow}>
+          <Text style={[styles.hint, { color: palette.labelTertiary }]}>
+            {t('{len}/200', { len: content.length })}
+          </Text>
+          {balance ? (
+            <Text style={[styles.balanceText, { color: palette.labelSecondary }]}>
+              {t('当前余额：{balance} 鸡腿', { balance })}
+            </Text>
+          ) : null}
+        </View>
+        {minCost ? (
+          isIos ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive={false}
+              borderRadius={16}
+              style={[styles.costRow, styles.iosCostRowGlass]}
+            >
+              <Text style={[styles.costLabel, { color: palette.tint }]}>{t('鸡腿数')}</Text>
+              <TextInput
+                style={[styles.costInput, { color: palette.label }]}
+                keyboardType="numeric"
+                value={cost}
+                onChangeText={setCost}
+                placeholder={minCost ? t('最低 {min}', { min: minCost }) : t('先选择翻牌配置')}
+                placeholderTextColor={palette.labelSecondary}
+              />
+              <ScalePressable
+                onPress={() => navigation.navigate('RechargeScreen')}
+                activeOpacity={0.85}
+                pressedScale={0.96}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={14}
+                  style={[styles.rechargeBtn, styles.iosRechargeBtnGlass]}
+                >
+                  <MaterialCommunityIcons
+                    name="credit-card-outline"
+                    size={16}
+                    color={palette.tint}
+                  />
+                  <Text style={[styles.rechargeText, { color: palette.tint }]}>{t('充值')}</Text>
+                </LiquidGlassView>
+              </ScalePressable>
+            </LiquidGlassView>
+          ) : (
+            <View style={[styles.costRow, { backgroundColor: palette.tintSoft }]}>
+              <Text style={[styles.costLabel, { color: palette.tint }]}>{t('鸡腿数')}</Text>
+              <TextInput
+                style={[styles.costInput, { color: palette.label }]}
+                keyboardType="numeric"
+                value={cost}
+                onChangeText={setCost}
+                placeholder={minCost ? t('最低 {min}', { min: minCost }) : t('先选择翻牌配置')}
+                placeholderTextColor={palette.labelTertiary}
+              />
+              <ScalePressable
+                style={styles.rechargeBtn}
+                onPress={() => navigation.navigate('RechargeScreen')}
+                activeOpacity={0.7}
+                pressedScale={0.97}
+              >
+                <MaterialCommunityIcons name="credit-card-outline" size={16} color={palette.tint} />
+                <Text style={[styles.rechargeText, { color: palette.tint }]}>{t('充值')}</Text>
+              </ScalePressable>
+            </View>
+          )
+        ) : null}
+        <Text style={[styles.costHint, { color: palette.labelTertiary }]}>
+          {t('当前最低：{min} 鸡腿', { min: minCost || 0 })}
+        </Text>
+      </>
+    );
+
     return (
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1984,278 +2427,242 @@ export default function FlipScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: listBottomInset }}
         >
-          <ScreenHeader title={t('发送翻牌')} />
+          <ScreenHeader title={t('发送翻牌')} style={headerStageStyle} />
 
-          <>
-            <GlassSurface
-              radius={22}
-              role="card"
-              frostedOnly
-              style={[
-                styles.sendGroup,
-                { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-              ]}
-            >
-              <View style={styles.groupRowTop}>
-                <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
-                  <MaterialCommunityIcons
-                    name="account-heart-outline"
-                    size={18}
-                    color={palette.tint}
-                  />
-                </View>
-                <Text style={[styles.groupLabel, { color: palette.label }]}>{t('选择成员')}</Text>
-              </View>
-              <MemberPicker
-                compact
-                showTeams
-                collapsible
-                quickMembers={quickMembers}
-                quickSections={quickSections}
-                selectedMember={selectedMember}
-                onSelect={selectMemberForPrice}
-              />
-            </GlassSurface>
-
-            <GlassSurface
-              radius={22}
-              role="card"
-              frostedOnly
-              style={[
-                styles.sendGroup,
-                { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-              ]}
-            >
-              <View style={styles.groupRowTop}>
-                <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
-                  <MaterialCommunityIcons
-                    name="message-reply-outline"
-                    size={18}
-                    color={palette.tint}
-                  />
-                </View>
-                <Text style={[styles.groupLabel, { color: palette.label }]}>{t('回复形式')}</Text>
-              </View>
-              <View style={styles.optionRow}>
-                {prices.map((item) => {
-                  const active = answerType === item.answerType;
-                  return (
-                    <Pill
-                      key={String(item.answerType)}
-                      label={t('{type}翻牌', { type: t(answerTypeLabel(item.answerType)) })}
-                      selected={active}
-                      onPress={() => setAnswerType(item.answerType)}
-                      style={styles.optionPill}
-                    />
-                  );
-                })}
-              </View>
-              {!prices.length ? (
-                <Text style={[styles.hint, { color: palette.labelTertiary }]}>
-                  {t('选择成员后显示可用的文字、语音、视频翻牌')}
-                </Text>
-              ) : null}
-            </GlassSurface>
-
-            <GlassSurface
-              radius={22}
-              role="card"
-              frostedOnly
-              style={[
-                styles.sendGroup,
-                { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-              ]}
-            >
-              <View style={styles.groupRowTop}>
-                <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
-                  <MaterialCommunityIcons name="eye-outline" size={18} color={palette.tint} />
-                </View>
-                <Text style={[styles.groupLabel, { color: palette.label }]}>{t('公开设置')}</Text>
-              </View>
-              <View style={styles.optionRow}>
-                {PRIVACY_OPTIONS.map((item) => {
-                  const itemCost = priceFor(selectedPrice, item.value);
-                  const active = privacyType === item.value;
-                  const disabled = !!selectedPrice && itemCost <= 0;
-                  return (
-                    <Pill
-                      key={item.value}
-                      label={`${t(item.label)}${selectedPrice ? ` ${itemCost || t('未开放')}` : ''}`}
-                      selected={!disabled && active}
-                      onPress={disabled ? undefined : () => setPrivacyType(item.value)}
-                      style={[styles.optionPill, disabled && styles.optionDisabled]}
-                    />
-                  );
-                })}
-              </View>
-            </GlassSurface>
-
-            <GlassSurface
-              radius={22}
-              role="card"
-              frostedOnly
-              style={[
-                styles.sendGroup,
-                { backgroundColor: 'transparent', borderColor: palette.innerStroke },
-              ]}
-            >
-              <View style={styles.groupRowTop}>
-                <View style={[styles.groupIcon, { backgroundColor: palette.tintSoft }]}>
-                  <MaterialCommunityIcons name="pencil-outline" size={18} color={palette.tint} />
-                </View>
-                <Text style={[styles.groupLabel, { color: palette.label }]}>{t('翻牌内容')}</Text>
-                {selectedMember &&
-                draftRestoredMemberId === String(selectedMember.id) &&
-                content.trim() ? (
-                  <View style={styles.draftRowRight}>
-                    <View style={[styles.draftBadge, { backgroundColor: palette.tintSoft }]}>
-                      <Text style={[styles.draftBadgeText, { color: palette.tint }]}>
-                        {t('已恢复草稿')}
-                      </Text>
-                    </View>
-                    <ScalePressable
-                      onPress={() => {
-                        setContent('');
-                        setDraftRestoredMemberId('');
-                        const tok = String(tokenRef.current || '').trim();
-                        if (tok && selectedMember?.id) {
-                          const next = removeFlipDraft(draftsRef.current, selectedMember.id);
-                          draftsRef.current = next;
-                          void saveFlipDrafts(tok, next);
-                        }
-                      }}
-                    >
-                      <Text style={[styles.draftClearText, { color: palette.labelTertiary }]}>
-                        {t('清空草稿')}
-                      </Text>
-                    </ScalePressable>
-                  </View>
-                ) : null}
-              </View>
-              <TextInput
-                style={[styles.textArea, { backgroundColor: palette.fill2, color: palette.label }]}
-                placeholder={t('输入你想提问的内容...')}
-                placeholderTextColor={palette.labelTertiary}
-                multiline
-                value={content}
-                onChangeText={setContent}
-                maxLength={200}
-                textAlignVertical="top"
-              />
-              <View style={styles.inputMetaRow}>
-                <Text style={[styles.hint, { color: palette.labelTertiary }]}>
-                  {t('{len}/200', { len: content.length })}
-                </Text>
-                {balance ? (
-                  <Text style={[styles.balanceText, { color: palette.labelSecondary }]}>
-                    {t('当前余额：{balance} 鸡腿', { balance })}
+          {isIos ? (
+            <>
+              <View style={[styles.sendSectionIos, sendSectionPadding]}>{memberSectionInner}</View>
+              <GlassSurface
+                radius={22}
+                role="card"
+                frostedOnly
+                style={[
+                  styles.sendGroup,
+                  styles.sendGroupIos,
+                  { marginLeft: sendPadLeft, marginRight: sendPadRight },
+                ]}
+              >
+                {replySectionInner}
+              </GlassSurface>
+              <GlassSurface
+                radius={22}
+                role="card"
+                frostedOnly
+                style={[
+                  styles.sendGroup,
+                  styles.sendGroupIos,
+                  { marginLeft: sendPadLeft, marginRight: sendPadRight },
+                ]}
+              >
+                {privacySectionInner}
+              </GlassSurface>
+              <View style={[styles.sendSectionIos, sendSectionPadding]}>{contentSectionInner}</View>
+              <View style={[styles.sendFooter, styles.sendFooterIos, sendSectionPadding]}>
+                <Button
+                  title={t('发送翻牌')}
+                  variant="filled"
+                  size="lg"
+                  onPress={sendFlip}
+                  disabled={loading}
+                  loading={loading}
+                  fullWidth
+                />
+                {status ? (
+                  <Text
+                    style={[
+                      styles.statusText,
+                      { color: statusError ? palette.danger : palette.tint },
+                    ]}
+                  >
+                    {status}
                   </Text>
                 ) : null}
               </View>
-              {minCost ? (
-                <View style={[styles.costRow, { backgroundColor: palette.tintSoft }]}>
-                  <Text style={[styles.costLabel, { color: palette.tint }]}>{t('鸡腿数')}</Text>
-                  <TextInput
-                    style={[styles.costInput, { color: palette.label }]}
-                    keyboardType="numeric"
-                    value={cost}
-                    onChangeText={setCost}
-                    placeholder={minCost ? t('最低 {min}', { min: minCost }) : t('先选择翻牌配置')}
-                    placeholderTextColor={palette.labelTertiary}
-                  />
-                  <ScalePressable
-                    style={styles.rechargeBtn}
-                    onPress={() => navigation.navigate('RechargeScreen')}
-                    activeOpacity={0.7}
-                    pressedScale={0.97}
-                  >
-                    <MaterialCommunityIcons
-                      name="credit-card-outline"
-                      size={16}
-                      color={palette.tint}
-                    />
-                    <Text style={[styles.rechargeText, { color: palette.tint }]}>{t('充值')}</Text>
-                  </ScalePressable>
-                </View>
-              ) : null}
-              <Text style={[styles.costHint, { color: palette.labelTertiary }]}>
-                {t('当前最低：{min} 鸡腿', { min: minCost || 0 })}
-              </Text>
-            </GlassSurface>
+            </>
+          ) : (
+            <View style={{ paddingLeft: stageInsets.left, paddingRight: stageInsets.right }}>
+              <GlassSurface
+                radius={22}
+                role="card"
+                frostedOnly
+                style={[
+                  styles.sendGroup,
+                  { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+                ]}
+              >
+                {memberSectionInner}
+              </GlassSurface>
 
-            <View style={styles.sendFooter}>
-              <Button
-                title={t('发送翻牌')}
-                variant="filled"
-                size="lg"
-                onPress={sendFlip}
-                disabled={loading}
-                loading={loading}
-                fullWidth
-              />
-              {status ? (
-                <Text
-                  style={[
-                    styles.statusText,
-                    { color: statusError ? palette.danger : palette.tint },
-                  ]}
-                >
-                  {status}
-                </Text>
-              ) : null}
+              <GlassSurface
+                radius={22}
+                role="card"
+                frostedOnly
+                style={[
+                  styles.sendGroup,
+                  { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+                ]}
+              >
+                {replySectionInner}
+              </GlassSurface>
+
+              <GlassSurface
+                radius={22}
+                role="card"
+                frostedOnly
+                style={[
+                  styles.sendGroup,
+                  { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+                ]}
+              >
+                {privacySectionInner}
+              </GlassSurface>
+
+              <GlassSurface
+                radius={22}
+                role="card"
+                frostedOnly
+                style={[
+                  styles.sendGroup,
+                  { backgroundColor: 'transparent', borderColor: palette.innerStroke },
+                ]}
+              >
+                {contentSectionInner}
+              </GlassSurface>
+
+              <View style={styles.sendFooter}>
+                <Button
+                  title={t('发送翻牌')}
+                  variant="filled"
+                  size="lg"
+                  onPress={sendFlip}
+                  disabled={loading}
+                  loading={loading}
+                  fullWidth
+                />
+                {status ? (
+                  <Text
+                    style={[
+                      styles.statusText,
+                      { color: statusError ? palette.danger : palette.tint },
+                    ]}
+                  >
+                    {status}
+                  </Text>
+                ) : null}
+              </View>
             </View>
-          </>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
     );
   }
 
+  const isIosStats = Platform.OS === 'ios';
+  const statsHeaderOverlayHeight = duo.topBarInsets.top + 60;
+  const statsFadeBase = palette.name === 'dark' ? '15,16,22' : '244,241,250';
+  const statsHeaderFadeColors = [
+    `rgba(${statsFadeBase},0.88)`,
+    `rgba(${statsFadeBase},0.56)`,
+    `rgba(${statsFadeBase},0)`,
+  ] as const;
+
+  const statsStatusBanner =
+    status || statusError ? (
+      <View style={styles.statsStatusWrap}>
+        {status ? (
+          <Text
+            style={[styles.statusText, { color: statusError ? palette.danger : palette.tint }]}
+          >
+            {status}
+          </Text>
+        ) : null}
+        {statusError ? (
+          <View style={styles.retryWrap}>
+            <Button
+              title={t('重试')}
+              variant="filled"
+              size="sm"
+              onPress={() => {
+                pageRef.current = 1;
+                nextOffsetRef.current = 0;
+                void loadFlips(1, true);
+              }}
+            />
+          </View>
+        ) : null}
+      </View>
+    ) : null;
+
   return (
     <View style={pageStyle}>
-      <ScreenHeader
-        title={t('翻牌统计')}
-        right={
-          Platform.OS === 'ios' ? (
-            <FloatingHeaderAction
-              icon="send-outline"
-              iconColor={palette.tint}
-              accessibilityLabel={t('发送翻牌')}
-              onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
-            />
-          ) : (
-            <HeaderAction
-              label={t('发送翻牌')}
-              onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
-            />
-          )
-        }
-      />
-      {status ? (
-        <Text style={[styles.statusText, { color: statusError ? palette.danger : palette.tint }]}>
-          {status}
-        </Text>
-      ) : null}
-      {statusError ? (
-        <View style={styles.retryWrap}>
-          <Button
-            title={t('重试')}
-            variant="filled"
-            size="sm"
-            onPress={() => {
-              pageRef.current = 1;
-              nextOffsetRef.current = 0;
-              void loadFlips(1, true);
-            }}
+      {!isIosStats ? (
+        <>
+          <ScreenHeader
+            title={t('翻牌统计')}
+            style={headerStageStyle}
+            right={
+              <HeaderAction
+                label={t('发送翻牌')}
+                onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
+              />
+            }
           />
-        </View>
+          {status ? (
+            <Text
+              style={[
+                styles.statusText,
+                {
+                  color: statusError ? palette.danger : palette.tint,
+                  paddingLeft: stageInsets.left,
+                  paddingRight: stageInsets.right,
+                },
+              ]}
+            >
+              {status}
+            </Text>
+          ) : null}
+          {statusError ? (
+            <View
+              style={[
+                styles.retryWrap,
+                { paddingLeft: stageInsets.left, paddingRight: stageInsets.right },
+              ]}
+            >
+              <Button
+                title={t('重试')}
+                variant="filled"
+                size="sm"
+                onPress={() => {
+                  pageRef.current = 1;
+                  nextOffsetRef.current = 0;
+                  void loadFlips(1, true);
+                }}
+              />
+            </View>
+          ) : null}
+        </>
       ) : null}
       <View style={{ flex: 1 }}>
         <PerfFlatList
           data={flipRows}
           keyExtractor={(row) => row.key}
-          ListHeaderComponent={statsHeader}
-
-          contentContainerStyle={{ paddingBottom: listBottomInset }}
+          ListHeaderComponent={
+            isIosStats ? (
+              <>
+                {statsStatusBanner}
+                {statsHeader}
+              </>
+            ) : (
+              statsHeader
+            )
+          }
+          progressViewOffset={isIosStats ? statsHeaderOverlayHeight : 0}
+          contentContainerStyle={{
+            paddingTop: isIosStats ? statsHeaderOverlayHeight : 0,
+            paddingBottom: listBottomInset,
+            paddingLeft: stageInsets.left,
+            paddingRight: stageInsets.right,
+          }}
           keyboardDismissMode="on-drag"
           initialNumToRender={12}
           maxToRenderPerBatch={12}
@@ -2841,46 +3248,56 @@ export default function FlipScreen() {
         />
       </View>
 
-      {memberSheetOpen ? (
-        <Modal
-          visible
-          transparent
-          animationType="slide"
-          statusBarTranslucent
-          navigationBarTranslucent
-          onRequestClose={() => setMemberSheetOpen(false)}
-        >
-          <View style={styles.sheetShade}>
-            <Pressable style={StyleSheet.absoluteFill} onPress={() => setMemberSheetOpen(false)} />
-            <View
-              style={[
-                styles.sheetPanel,
-                {
-                  backgroundColor: palette.surface,
-                  borderColor: palette.hairline,
-                  paddingBottom: Math.max(20, insets.bottom + 10),
-                },
-              ]}
-            >
-              <View
-                style={{
-                  width: 38,
-                  height: 4,
-                  borderRadius: 2,
-                  borderCurve: 'continuous',
-                  backgroundColor: palette.fill3,
-                  alignSelf: 'center',
-                  marginBottom: 10,
-                }}
+      {isIosStats ? (
+        <View pointerEvents="box-none" style={styles.statsHeaderOverlay}>
+          <LinearGradient
+            pointerEvents="none"
+            colors={statsHeaderFadeColors}
+            locations={[0, 0.56, 1]}
+            style={[styles.statsHeaderGradient, { height: statsHeaderOverlayHeight + 22 }]}
+          />
+          <ScreenHeader
+            title={t('翻牌统计')}
+            style={headerStageStyle}
+            right={
+              <FloatingHeaderAction
+                icon="send-outline"
+                iconColor={palette.tint}
+                accessibilityLabel={t('发送翻牌')}
+                onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
               />
+            }
+          />
+        </View>
+      ) : null}
+
+      {memberSheetOpen ? (
+        Platform.OS === 'ios' ? (
+          <IosLiquidSheet
+            visible
+            onClose={() => setMemberSheetOpen(false)}
+            maxWidth={560}
+            maxHeightRatio={0.78}
+            scrollable={false}
+            contentStyle={styles.sheetIosContentZero}
+          >
+            <View style={styles.sheetIosBody}>
               <View style={styles.sheetHead}>
-                <Text style={[styles.groupLabel, { color: palette.label }]}>{t('筛选成员')}</Text>
+                <Text style={[styles.sheetTitleIos, { color: palette.label }]}>
+                  {t('筛选成员')}
+                </Text>
                 <ScalePressable
-                  pressedScale={0.94}
+                  pressedScale={0.92}
                   onPress={() => setMemberSheetOpen(false)}
-                  style={[styles.sheetCloseBtn, { backgroundColor: palette.fill2 }]}
                 >
-                  <MaterialCommunityIcons name="close" size={18} color={palette.labelSecondary} />
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    style={styles.sheetCloseBtnIos}
+                  >
+                    <MaterialCommunityIcons name="close" size={18} color={palette.label} />
+                  </LiquidGlassView>
                 </ScalePressable>
               </View>
               <SearchBar
@@ -2892,8 +3309,13 @@ export default function FlipScreen() {
               <ScrollView
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
-                overScrollMode="always"
-                style={styles.sheetList}
+                showsVerticalScrollIndicator={false}
+                style={[
+                  styles.sheetList,
+                  styles.sheetListIos,
+                  { maxHeight: Math.max(180, Math.round(duo.height * 0.78 - 170)) },
+                ]}
+                contentContainerStyle={styles.sheetListContentIos}
               >
                 {sheetMemberRows.map((name) => {
                   const isAll = name === '全部成员';
@@ -2906,58 +3328,201 @@ export default function FlipScreen() {
                   return (
                     <ScalePressable
                       key={name}
-                      pressedScale={0.98}
-                      activeOpacity={0.8}
+                      pressedScale={0.97}
+                      activeOpacity={0.9}
                       onPress={() => {
                         setMemberFilter(isAll ? '' : name);
                         setMemberSheetOpen(false);
                       }}
-                      style={[
-                        styles.sheetRow,
-                        {
-                          backgroundColor: active ? palette.tintSoft : 'transparent',
-                          borderBottomColor: palette.hairline,
-                        },
-                      ]}
                     >
-                      {avatarUri ? (
-                        <NetworkImage
-                          source={{ uri: avatarUri }}
-                          style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}
-                          fallbackIcon="account"
-                          thumbnail={96}
-                        />
-                      ) : (
-                        <View style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}>
-                          <MaterialCommunityIcons
-                            name={isAll ? 'account-group-outline' : 'account'}
-                            size={16}
-                            color={active ? palette.tint : palette.labelTertiary}
-                          />
-                        </View>
-                      )}
-                      <Text
-                        style={[
-                          styles.sheetRowName,
-                          { color: active ? palette.tint : palette.label },
-                        ]}
-                        numberOfLines={1}
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={16}
+                        tintColor={active ? palette.tint : undefined}
+                        style={[styles.sheetRow, styles.sheetRowIos]}
                       >
-                        {isAll ? t(name) : name}
-                      </Text>
-                      <Text style={[styles.sheetRowCount, { color: palette.labelTertiary }]}>
-                        {t('{cost} 鸡腿 · {count} 次', { cost: memberCost, count })}
-                      </Text>
-                      {active ? (
-                        <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
-                      ) : null}
+                        {avatarUri ? (
+                          <NetworkImage
+                            source={{ uri: avatarUri }}
+                            style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}
+                            fallbackIcon="account"
+                            thumbnail={96}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.sheetAvatar,
+                              {
+                                backgroundColor: active
+                                  ? 'rgba(255,255,255,0.22)'
+                                  : palette.fill2,
+                              },
+                            ]}
+                          >
+                            <MaterialCommunityIcons
+                              name={isAll ? 'account-group-outline' : 'account'}
+                              size={16}
+                              color={active ? palette.onTint : palette.labelSecondary}
+                            />
+                          </View>
+                        )}
+                        <Text
+                          style={[
+                            styles.sheetRowName,
+                            { color: active ? palette.onTint : palette.label },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {isAll ? t(name) : name}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.sheetRowCount,
+                            {
+                              color: active ? 'rgba(255,255,255,0.88)' : palette.labelSecondary,
+                            },
+                          ]}
+                        >
+                          {t('{cost} 鸡腿 · {count} 次', { cost: memberCost, count })}
+                        </Text>
+                        {active ? (
+                          <MaterialCommunityIcons name="check" size={18} color={palette.onTint} />
+                        ) : null}
+                      </LiquidGlassView>
                     </ScalePressable>
                   );
                 })}
               </ScrollView>
             </View>
-          </View>
-        </Modal>
+          </IosLiquidSheet>
+        ) : (
+          <Modal
+            visible
+            transparent
+            animationType="slide"
+            statusBarTranslucent
+            navigationBarTranslucent
+            onRequestClose={() => setMemberSheetOpen(false)}
+          >
+            <View style={styles.sheetShade}>
+              <Pressable
+                style={StyleSheet.absoluteFill}
+                onPress={() => setMemberSheetOpen(false)}
+              />
+              <View
+                style={[
+                  styles.sheetPanel,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    paddingBottom: Math.max(20, insets.bottom + 10),
+                  },
+                ]}
+              >
+                <View
+                  style={{
+                    width: 38,
+                    height: 4,
+                    borderRadius: 2,
+                    borderCurve: 'continuous',
+                    backgroundColor: palette.fill3,
+                    alignSelf: 'center',
+                    marginBottom: 10,
+                  }}
+                />
+                <View style={styles.sheetHead}>
+                  <Text style={[styles.groupLabel, { color: palette.label }]}>
+                    {t('筛选成员')}
+                  </Text>
+                  <ScalePressable
+                    pressedScale={0.94}
+                    onPress={() => setMemberSheetOpen(false)}
+                    style={[styles.sheetCloseBtn, { backgroundColor: palette.fill2 }]}
+                  >
+                    <MaterialCommunityIcons
+                      name="close"
+                      size={18}
+                      color={palette.labelSecondary}
+                    />
+                  </ScalePressable>
+                </View>
+                <SearchBar
+                  value={memberSheetQuery}
+                  onChangeText={setMemberSheetQuery}
+                  placeholder={t('搜索成员...')}
+                  style={styles.sheetSearch}
+                />
+                <ScrollView
+                  nestedScrollEnabled
+                  keyboardShouldPersistTaps="handled"
+                  overScrollMode="always"
+                  style={styles.sheetList}
+                >
+                  {sheetMemberRows.map((name) => {
+                    const isAll = name === '全部成员';
+                    const active = isAll ? !memberFilter : memberFilter === name;
+                    const count = isAll ? typeScopedFlips.length : flipMemberCounts.get(name) || 0;
+                    const memberCost = isAll
+                      ? flipStatsView.memberRank.reduce((acc, m) => acc + m.cost, 0)
+                      : flipStatsView.memberCostByName.get(name) || 0;
+                    const avatarUri = isAll ? '' : resolveFlipMemberAvatar(name);
+                    return (
+                      <ScalePressable
+                        key={name}
+                        pressedScale={0.98}
+                        activeOpacity={0.8}
+                        onPress={() => {
+                          setMemberFilter(isAll ? '' : name);
+                          setMemberSheetOpen(false);
+                        }}
+                        style={[
+                          styles.sheetRow,
+                          {
+                            backgroundColor: active ? palette.tintSoft : 'transparent',
+                            borderBottomColor: palette.hairline,
+                          },
+                        ]}
+                      >
+                        {avatarUri ? (
+                          <NetworkImage
+                            source={{ uri: avatarUri }}
+                            style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}
+                            fallbackIcon="account"
+                            thumbnail={96}
+                          />
+                        ) : (
+                          <View style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}>
+                            <MaterialCommunityIcons
+                              name={isAll ? 'account-group-outline' : 'account'}
+                              size={16}
+                              color={active ? palette.tint : palette.labelTertiary}
+                            />
+                          </View>
+                        )}
+                        <Text
+                          style={[
+                            styles.sheetRowName,
+                            { color: active ? palette.tint : palette.label },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {isAll ? t(name) : name}
+                        </Text>
+                        <Text style={[styles.sheetRowCount, { color: palette.labelTertiary }]}>
+                          {t('{cost} 鸡腿 · {count} 次', { cost: memberCost, count })}
+                        </Text>
+                        {active ? (
+                          <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
+                        ) : null}
+                      </ScalePressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
+        )
       ) : null}
 
       <FlipFunReportModal
@@ -2986,6 +3551,50 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  sendGroupIos: {
+    marginHorizontal: 0,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    overflow: 'visible',
+  },
+  sendSectionIos: {
+    paddingVertical: 10,
+  },
+  statsHeaderOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 12,
+  },
+  statsHeaderGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+  },
+  statsStatusWrap: {
+    paddingBottom: 4,
+  },
+  iosTextAreaGlass: {
+    overflow: 'visible',
+  },
+  textAreaIos: {
+    backgroundColor: 'transparent',
+  },
+  iosCostRowGlass: {
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  iosRechargeBtnGlass: {
+    minHeight: 36,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    overflow: 'visible',
+  },
+  sendFooterIos: {
+    marginHorizontal: 0,
   },
   groupRowTop: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
   groupIcon: {
@@ -3168,26 +3777,60 @@ const styles = StyleSheet.create({
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     gap: 10,
     marginHorizontal: 16,
-    marginTop: 10,
-    marginBottom: 6,
+    marginTop: 12,
+    marginBottom: 8,
+  },
+  detailSectionTitle: {
+    fontSize: 25,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    lineHeight: 30,
+    letterSpacing: -0.3,
+    includeFontPadding: false,
+  },
+  sectionCountBadgeIos: {
+    height: 28,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  sectionCountBadgeText: {
+    fontSize: 13,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  memberFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 8,
   },
   typeFilterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 12,
+    paddingTop: 6,
     marginHorizontal: 16,
-    marginBottom: 6,
+    marginBottom: 8,
+    overflow: 'visible',
+  },
+  typeFilterBtnWrap: {
+    position: 'relative',
+    overflow: 'visible',
   },
   typeFilterChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 30,
-    paddingHorizontal: 11,
+    height: 32,
+    paddingHorizontal: 14,
     borderRadius: radii.pill,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -3199,25 +3842,48 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   typeFilterText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontFamily: fontFamily.system,
     fontWeight: '700',
     includeFontPadding: false,
   },
+  typeCountBadgeAnchor: {
+    position: 'absolute',
+    top: -7,
+    right: -7,
+    zIndex: 3,
+  },
+  typeCountBadgeIos: {
+    minWidth: 20,
+    height: 18,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  typeCountBadgeAndroid: {
+    minWidth: 20,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   typeFilterCount: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontFamily: fontFamily.system,
-    fontWeight: '600',
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
   },
-  sectionTitleText: { fontSize: 12, fontFamily: fontFamily.system, fontWeight: '600' },
   memberFilterPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    height: 32,
-    paddingHorizontal: 12,
+    height: 34,
+    paddingHorizontal: 13,
     borderRadius: radii.pill,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
@@ -3225,12 +3891,17 @@ const styles = StyleSheet.create({
   memberFilterActiveWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 32,
-    maxWidth: 184,
+    height: 34,
+    maxWidth: 200,
     borderRadius: radii.pill,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+  },
+  memberFilterActiveIos: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
   },
   memberFilterPickPart: {
     flexDirection: 'row',
@@ -3291,8 +3962,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  sheetIosContentZero: {
+    paddingHorizontal: 0,
+    paddingTop: 0,
+    paddingBottom: 0,
+  },
+  sheetIosBody: {
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+  },
+  sheetTitleIos: {
+    fontSize: 21,
+    fontFamily: fontFamily.system,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  sheetCloseBtnIos: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
   sheetSearch: { marginHorizontal: 0, marginBottom: 8 },
   sheetList: { maxHeight: 400, flexShrink: 1, flexGrow: 0 },
+  sheetListIos: {
+    marginHorizontal: -12,
+    overflow: 'hidden',
+  },
+  sheetListContentIos: {
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+  },
   sheetRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -3302,6 +4004,13 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderCurve: 'continuous',
     borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sheetRowIos: {
+    borderBottomWidth: 0,
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    overflow: 'visible',
   },
   sheetAvatar: {
     width: 34,

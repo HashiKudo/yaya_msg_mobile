@@ -5,6 +5,7 @@ import {
   FlatList,
   Modal,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDuoLayout } from '../hooks/useDuoLayout';
 import AppToast from './AppToast';
@@ -501,26 +503,37 @@ function ZoomImageModal({
   initialIndex = 0,
   onClose,
   onDownload,
+  downloadLabel,
+  downloadIcon,
   onShare,
+  onDelete,
 }: {
   url: string;
   images?: string[];
   initialIndex?: number;
   onClose: () => void;
   onDownload?: (activeUrl: string) => void | Promise<unknown>;
+  downloadLabel?: string;
+  downloadIcon?: string;
   onShare?: (activeUrl: string) => void;
+  onDelete?: (activeUrl: string) => void;
 }) {
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
-  const { topBarInsets } = useDuoLayout();
+  const duo = useDuoLayout();
+  const { topBarInsets } = duo;
   const { width: winW } = useWindowDimensions();
+  const [measuredW, setMeasuredW] = useState(0);
+  const pageW = measuredW > 0 ? measuredW : winW;
   const shadeOpacity = useRef(new Animated.Value(1)).current;
   const chromeOpacity = useRef(new Animated.Value(1)).current;
   const listRef = useRef<FlatList<string> | null>(null);
   const thumbListRef = useRef<FlatList<string> | null>(null);
   const thumbViewportWRef = useRef(0);
-  const winWRef = useRef(winW);
-  winWRef.current = winW;
+  const pageWRef = useRef(pageW);
+  pageWRef.current = pageW;
+  const prevPageWRef = useRef(pageW);
+  const resizingRef = useRef(false);
 
   const gallery = useMemo(() => {
     if (!url) return [];
@@ -576,7 +589,7 @@ function ZoomImageModal({
   const syncThumbToIndex = useCallback((idx: number, animated: boolean) => {
     const count = galleryLenRef.current;
     if (count <= 1) return;
-    const viewportW = thumbViewportWRef.current || winWRef.current || 0;
+    const viewportW = thumbViewportWRef.current || pageWRef.current || 0;
     if (viewportW <= 0) return;
     const totalW = THUMB_PADDING_H * 2 + count * THUMB_STRIDE;
     const maxOffset = Math.max(0, totalW - viewportW);
@@ -610,10 +623,10 @@ function ZoomImageModal({
     setDownloadedUrl('');
     if (gallery.length > 1) {
       requestAnimationFrame(() => {
-        if (winWRef.current > 0) {
+        if (pageWRef.current > 0) {
           try {
             listRef.current?.scrollToOffset({
-              offset: startIndex * winWRef.current,
+              offset: startIndex * pageWRef.current,
               animated: false,
             });
           } catch {}
@@ -631,6 +644,49 @@ function ZoomImageModal({
     clearProgrammaticTarget,
   ]);
 
+  // Keep the active photo strictly aligned when folding/unfolding iPhone Duo or rotating.
+  useEffect(() => {
+    if (gallery.length <= 1 || pageW <= 0) {
+      prevPageWRef.current = pageW;
+      return;
+    }
+    if (Math.abs(prevPageWRef.current - pageW) < 1) return;
+    prevPageWRef.current = pageW;
+    const targetIdx = clamp(activeIndexRef.current, 0, gallery.length - 1);
+    resizingRef.current = true;
+    clearProgrammaticTarget();
+    programmaticTargetRef.current = targetIdx;
+    const snapToCurrent = () => {
+      try {
+        listRef.current?.scrollToOffset({
+          offset: targetIdx * pageW,
+          animated: false,
+        });
+      } catch {}
+      syncThumbToIndex(targetIdx, false);
+    };
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      snapToCurrent();
+      raf2 = requestAnimationFrame(snapToCurrent);
+    });
+    const timer1 = setTimeout(snapToCurrent, 90);
+    const timer2 = setTimeout(() => {
+      snapToCurrent();
+      resizingRef.current = false;
+      if (programmaticTargetRef.current === targetIdx) {
+        programmaticTargetRef.current = null;
+      }
+    }, 280);
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      resizingRef.current = false;
+    };
+  }, [pageW, gallery.length, syncThumbToIndex, clearProgrammaticTarget]);
+
   const toggleChrome = useCallback(() => {
     setChromeVisible((prev) => {
       const next = !prev;
@@ -647,8 +703,10 @@ function ZoomImageModal({
 
   const handleScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-      if (!winW || gallery.length <= 1) return;
-      const idx = clamp(Math.round(e.nativeEvent.contentOffset.x / winW), 0, gallery.length - 1);
+      if (!pageW || gallery.length <= 1 || resizingRef.current) return;
+      const layoutW = e.nativeEvent.layoutMeasurement?.width || 0;
+      if (layoutW > 0 && Math.abs(layoutW - pageW) > 2) return;
+      const idx = clamp(Math.round(e.nativeEvent.contentOffset.x / pageW), 0, gallery.length - 1);
       if (programmaticTargetRef.current !== null) {
         if (idx === programmaticTargetRef.current) {
           clearProgrammaticTarget();
@@ -661,14 +719,25 @@ function ZoomImageModal({
         syncThumbToIndex(idx, true);
       }
     },
-    [winW, gallery.length, syncThumbToIndex, clearProgrammaticTarget],
+    [pageW, gallery.length, syncThumbToIndex, clearProgrammaticTarget],
   );
 
   const handleMomentumEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (resizingRef.current) {
+        const targetIdx = clamp(activeIndexRef.current, 0, Math.max(0, gallery.length - 1));
+        if (pageW > 0) {
+          try {
+            listRef.current?.scrollToOffset({ offset: targetIdx * pageW, animated: false });
+          } catch {}
+        }
+        return;
+      }
       clearProgrammaticTarget();
-      if (!winW) return;
-      const idx = clamp(Math.round(e.nativeEvent.contentOffset.x / winW), 0, gallery.length - 1);
+      if (!pageW) return;
+      const layoutW = e.nativeEvent.layoutMeasurement?.width || 0;
+      if (layoutW > 0 && Math.abs(layoutW - pageW) > 2) return;
+      const idx = clamp(Math.round(e.nativeEvent.contentOffset.x / pageW), 0, gallery.length - 1);
       if (idx !== activeIndexRef.current) {
         activeIndexRef.current = idx;
         setActiveIndex(idx);
@@ -676,7 +745,7 @@ function ZoomImageModal({
       }
       setIsZoomed(false);
     },
-    [winW, gallery.length, syncThumbToIndex, clearProgrammaticTarget],
+    [pageW, gallery.length, syncThumbToIndex, clearProgrammaticTarget],
   );
 
   const handleSelectThumb = useCallback(
@@ -688,19 +757,19 @@ function ZoomImageModal({
       activeIndexRef.current = index;
       setActiveIndex(index);
       const smooth = Math.abs(index - prevIdx) === 1;
-      if (winW > 0) {
+      if (pageW > 0) {
         programmaticTargetRef.current = index;
         programmaticTimerRef.current = setTimeout(() => {
           programmaticTargetRef.current = null;
           programmaticTimerRef.current = null;
         }, 420);
         try {
-          listRef.current?.scrollToOffset({ offset: index * winW, animated: smooth });
+          listRef.current?.scrollToOffset({ offset: index * pageW, animated: smooth });
         } catch {}
       }
       syncThumbToIndex(index, true);
     },
-    [winW, syncThumbToIndex, clearProgrammaticTarget],
+    [pageW, syncThumbToIndex, clearProgrammaticTarget],
   );
 
   const handleDownloadPress = useCallback(async () => {
@@ -727,11 +796,11 @@ function ZoomImageModal({
 
   const getItemLayout = useCallback(
     (_data: ArrayLike<string> | null | undefined, index: number) => ({
-      length: winW,
-      offset: winW * index,
+      length: pageW,
+      offset: pageW * index,
       index,
     }),
-    [winW],
+    [pageW],
   );
 
   const getThumbLayout = useCallback(
@@ -744,26 +813,40 @@ function ZoomImageModal({
   );
 
   const isMulti = gallery.length > 1;
-  const hasActions = Boolean(onDownload || onShare);
+  const hasActions = Boolean(onDownload || onShare || onDelete);
   const isDownloadingActive = Boolean(activeUrl && downloadingUrl === activeUrl);
   const isDownloadedActive = Boolean(activeUrl && downloadedUrl === activeUrl);
+  const resolvedDownloadLabel = downloadLabel || t('下载');
+  const resolvedDownloadIcon = downloadIcon || 'download-outline';
 
   return (
     <Modal
       visible={gallery.length > 0}
       transparent
+      presentationStyle="overFullScreen"
       animationType="fade"
       statusBarTranslucent
       navigationBarTranslucent
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
       <View style={styles.modalRoot}>
-        <Animated.View style={[styles.shade, { opacity: shadeOpacity }]}>
+        <Animated.View
+          onLayout={(e) => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0) setMeasuredW((prev) => (Math.abs(prev - w) < 1 ? prev : w));
+          }}
+          style={[
+            styles.shade,
+            { opacity: shadeOpacity },
+          ]}
+        >
           {gallery.length > 0 ? <StatusBar style="light" /> : null}
           {isMulti ? (
             <FlatList
               ref={listRef}
               data={gallery}
+              extraData={pageW}
               horizontal
               pagingEnabled
               scrollEnabled={!isZoomed}
@@ -775,6 +858,17 @@ function ZoomImageModal({
               maxToRenderPerBatch={3}
               windowSize={5}
               scrollEventThrottle={32}
+              onContentSizeChange={(contentW) => {
+                if (resizingRef.current && pageW > 0 && contentW >= gallery.length * pageW - 2) {
+                  const targetIdx = clamp(activeIndexRef.current, 0, gallery.length - 1);
+                  try {
+                    listRef.current?.scrollToOffset({
+                      offset: targetIdx * pageW,
+                      animated: false,
+                    });
+                  } catch {}
+                }
+              }}
               onScrollBeginDrag={clearProgrammaticTarget}
               onScroll={handleScroll}
               onMomentumScrollEnd={handleMomentumEnd}
@@ -782,7 +876,7 @@ function ZoomImageModal({
               renderItem={({ item, index }) => (
                 <ZoomSlide
                   uri={item}
-                  slideWidth={winW}
+                  slideWidth={pageW}
                   isGallery
                   isActive={index === activeIndex}
                   resetZoomSeq={resetZoomSeq}
@@ -825,7 +919,7 @@ function ZoomImageModal({
             style={[
               styles.bottomGrad,
               {
-                height: (isMulti ? 156 : 108) + Math.max(insets.bottom, 16),
+                height: (isMulti ? 196 : 108) + Math.max(insets.bottom, 16),
                 opacity: chromeOpacity,
               },
             ]}
@@ -836,53 +930,178 @@ function ZoomImageModal({
             />
           </Animated.View>
 
-          <Animated.View
-            style={[
-              styles.topBar,
-              {
-                top: topBarInsets.top + 10,
-                paddingLeft: Math.max(16, topBarInsets.left + 8),
-                paddingRight: Math.max(16, topBarInsets.right + 8),
-                opacity: chromeOpacity,
-              },
-            ]}
-            pointerEvents={chromeVisible ? 'box-none' : 'none'}
-          >
-            <TouchableOpacity
-              style={styles.iconCircleBtn}
-              onPress={onClose}
-              activeOpacity={0.78}
-              accessibilityRole="button"
-              accessibilityLabel={t('关闭')}
+          {Platform.OS === 'ios' ? (
+            (() => {
+              // Unified iOS Duo controls placement:
+              // - Outer screen & inner landscape (vertical status bar): stack close & 1× buttons
+              //   vertically directly below the vertical status bar, centered on its axis.
+              // - Inner portrait & standard iPhone (horizontal top status bar): place 1× & close
+              //   buttons horizontally directly to the left of the top horizontal status bar.
+              const useIosVerticalRail = duo.railPlacement !== 'bottom';
+              const rawBarW = duo.verticalBar.width || 52;
+              const stackW = Math.max(Math.round(rawBarW), 48);
+              const barCenterX =
+                duo.verticalBar.width > 0
+                  ? duo.verticalBar.x + rawBarW / 2
+                  : duo.railPlacement === 'left'
+                    ? Math.max(stackW / 2 + 6, insets.left / 2)
+                    : pageW - Math.max(stackW / 2 + 6, insets.right / 2);
+              const verticalStackLeft = clamp(
+                barCenterX - stackW / 2,
+                4,
+                Math.max(4, pageW - stackW - 4),
+              );
+              const verticalStackTop = Math.max(duo.verticalBar.y, topBarInsets.top + 8);
+
+              const closeBtnNode = (
+                <TouchableOpacity
+                  onPress={onClose}
+                  activeOpacity={0.82}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('关闭')}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={24}
+                    style={styles.iosCircleGlass}
+                  >
+                    <MaterialCommunityIcons name="close" size={24} color="#fff" />
+                  </LiquidGlassView>
+                </TouchableOpacity>
+              );
+
+              const zoomResetBtnNode = isZoomed ? (
+                <TouchableOpacity
+                  onPress={() => setResetZoomSeq((k) => k + 1)}
+                  activeOpacity={0.82}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('还原')}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={24}
+                    style={styles.iosCircleGlass}
+                  >
+                    <MaterialCommunityIcons name="magnify-minus-outline" size={22} color="#fff" />
+                  </LiquidGlassView>
+                </TouchableOpacity>
+              ) : null;
+
+              const isUnfoldedPortrait = duo.isUnfolded && !duo.isLandscape && !useIosVerticalRail;
+              const horizontalTop = Math.max(14, topBarInsets.top + 6);
+              const horizontalRight = Math.max(16, topBarInsets.right + 8);
+              const unfoldedLeft = Math.max(24, topBarInsets.top + 12);
+
+              if (isUnfoldedPortrait) {
+                // Inner screen portrait only: close button at top-left, zoom reset button
+                // directly to the left of the top horizontal status bar (old close spot).
+                return (
+                  <>
+                    <Animated.View
+                      style={[
+                        styles.iosHorizontalControls,
+                        { top: horizontalTop, left: unfoldedLeft, opacity: chromeOpacity },
+                      ]}
+                      pointerEvents={chromeVisible ? 'box-none' : 'none'}
+                    >
+                      {closeBtnNode}
+                    </Animated.View>
+                    {zoomResetBtnNode ? (
+                      <Animated.View
+                        style={[
+                          styles.iosHorizontalControls,
+                          { top: horizontalTop, right: horizontalRight, opacity: chromeOpacity },
+                        ]}
+                        pointerEvents={chromeVisible ? 'box-none' : 'none'}
+                      >
+                        {zoomResetBtnNode}
+                      </Animated.View>
+                    ) : null}
+                  </>
+                );
+              }
+
+              return (
+                <Animated.View
+                  style={[
+                    useIosVerticalRail
+                      ? [
+                          styles.iosVerticalControls,
+                          {
+                            top: verticalStackTop,
+                            left: verticalStackLeft,
+                            width: stackW,
+                          },
+                        ]
+                      : [
+                          styles.iosHorizontalControls,
+                          {
+                            top: horizontalTop,
+                            right: horizontalRight,
+                          },
+                        ],
+                    { opacity: chromeOpacity },
+                  ]}
+                  pointerEvents={chromeVisible ? 'box-none' : 'none'}
+                >
+                  {useIosVerticalRail ? (
+                    <>
+                      {closeBtnNode}
+                      {zoomResetBtnNode}
+                    </>
+                  ) : (
+                    <>
+                      {zoomResetBtnNode}
+                      {closeBtnNode}
+                    </>
+                  )}
+                </Animated.View>
+              );
+            })()
+          ) : (
+            <Animated.View
+              style={[
+                styles.topBar,
+                {
+                  top: Math.max(insets.top + 10, topBarInsets.top + 12, 22),
+                  left: 0,
+                  right: 0,
+                  paddingLeft: Math.max(16, insets.left + 12),
+                  paddingRight: Math.max(16, insets.right + 12),
+                  opacity: chromeOpacity,
+                },
+              ]}
+              pointerEvents={chromeVisible ? 'box-none' : 'none'}
             >
-              <MaterialCommunityIcons name="close" size={20} color="#fff" />
-            </TouchableOpacity>
-
-            {isMulti ? (
-              <View style={styles.counterPill} pointerEvents="none">
-                <Text style={styles.counterText}>
-                  {activeIndex + 1} / {gallery.length}
-                </Text>
-              </View>
-            ) : (
-              <View />
-            )}
-
-            {isZoomed ? (
               <TouchableOpacity
-                style={styles.resetZoomPill}
-                onPress={() => setResetZoomSeq((k) => k + 1)}
-                activeOpacity={0.78}
+                style={styles.iconCircleBtn}
+                onPress={onClose}
+                activeOpacity={0.82}
                 accessibilityRole="button"
-                accessibilityLabel={t('还原')}
+                accessibilityLabel={t('关闭')}
               >
-                <MaterialCommunityIcons name="magnify-minus-outline" size={16} color="#fff" />
-                <Text style={styles.resetZoomText}>1×</Text>
+                <MaterialCommunityIcons name="close" size={22} color="#fff" />
               </TouchableOpacity>
-            ) : (
-              <View style={styles.topBarPlaceholder} />
-            )}
-          </Animated.View>
+
+              <View />
+
+              {isZoomed ? (
+                <TouchableOpacity
+                  style={styles.iconCircleBtn}
+                  onPress={() => setResetZoomSeq((k) => k + 1)}
+                  activeOpacity={0.82}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('还原')}
+                >
+                  <MaterialCommunityIcons name="magnify-minus-outline" size={21} color="#fff" />
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.topBarPlaceholder} />
+              )}
+            </Animated.View>
+          )}
 
           {isMulti || hasActions ? (
             <Animated.View
@@ -892,6 +1111,28 @@ function ZoomImageModal({
               ]}
               pointerEvents={chromeVisible ? 'box-none' : 'none'}
             >
+              {isMulti ? (
+                Platform.OS === 'ios' ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive={false}
+                    borderRadius={18}
+                    style={[styles.counterPill, styles.iosGlassPill]}
+                    pointerEvents="none"
+                  >
+                    <Text style={styles.counterText}>
+                      {activeIndex + 1} / {gallery.length}
+                    </Text>
+                  </LiquidGlassView>
+                ) : (
+                  <View style={styles.counterPill} pointerEvents="none">
+                    <Text style={styles.counterText}>
+                      {activeIndex + 1} / {gallery.length}
+                    </Text>
+                  </View>
+                )
+              ) : null}
+
               {isMulti ? (
                 <FlatList
                   ref={thumbListRef}
@@ -918,64 +1159,187 @@ function ZoomImageModal({
               ) : null}
 
               {hasActions ? (
-                <View style={styles.dockOuter}>
-                  {onDownload ? (
-                    <TouchableOpacity
-                      style={styles.dockBtn}
-                      onPress={() => void handleDownloadPress()}
-                      disabled={isDownloadingActive}
-                      activeOpacity={0.78}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        isDownloadedActive
-                          ? t('下载完成')
-                          : isDownloadingActive
-                            ? t('下载中')
-                            : t('下载')
-                      }
-                    >
-                      {isDownloadingActive ? (
-                        <ActivityIndicator size="small" color="#fff" />
-                      ) : (
-                        <MaterialCommunityIcons
-                          name={isDownloadedActive ? 'check' : 'download-outline'}
-                          size={19}
-                          color={isDownloadedActive ? '#34C759' : '#fff'}
-                        />
-                      )}
-                      <Text
-                        style={[
-                          styles.dockBtnText,
-                          isDownloadedActive ? { color: '#34C759' } : undefined,
-                        ]}
+                Platform.OS === 'ios' ? (
+                  <View style={styles.iosDockRow}>
+                    {onDownload ? (
+                      <TouchableOpacity
+                        onPress={() => void handleDownloadPress()}
+                        disabled={isDownloadingActive}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          isDownloadedActive
+                            ? t('下载完成')
+                            : isDownloadingActive
+                              ? t('下载中')
+                              : resolvedDownloadLabel
+                        }
                       >
-                        {isDownloadedActive
-                          ? t('下载完成')
-                          : isDownloadingActive
-                            ? t('下载中')
-                            : t('下载')}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {onDownload && onShare ? <View style={styles.dockDivider} /> : null}
-                  {onShare ? (
-                    <TouchableOpacity
-                      style={styles.dockBtn}
-                      onPress={() => onShare(activeUrl)}
-                      activeOpacity={0.78}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('分享')}
-                    >
-                      <MaterialCommunityIcons name="share-variant-outline" size={18} color="#fff" />
-                      <Text style={styles.dockBtnText}>{t('分享')}</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive={!isDownloadingActive}
+                          borderRadius={22}
+                          style={[styles.dockBtn, styles.iosGlassPill]}
+                        >
+                          {isDownloadingActive ? (
+                            <ActivityIndicator size="small" color="#fff" />
+                          ) : (
+                            <MaterialCommunityIcons
+                              name={isDownloadedActive ? 'check' : (resolvedDownloadIcon as any)}
+                              size={19}
+                              color={isDownloadedActive ? '#34C759' : '#fff'}
+                            />
+                          )}
+                          <Text
+                            style={[
+                              styles.dockBtnText,
+                              isDownloadedActive ? { color: '#34C759' } : undefined,
+                            ]}
+                          >
+                            {isDownloadedActive
+                              ? t('下载完成')
+                              : isDownloadingActive
+                                ? t('下载中')
+                                : resolvedDownloadLabel}
+                          </Text>
+                        </LiquidGlassView>
+                      </TouchableOpacity>
+                    ) : null}
+                    {onShare ? (
+                      <TouchableOpacity
+                        onPress={() => onShare(activeUrl)}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('分享')}
+                      >
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={22}
+                          style={[styles.dockBtn, styles.iosGlassPill]}
+                        >
+                          <MaterialCommunityIcons
+                            name="share-variant-outline"
+                            size={18}
+                            color="#fff"
+                          />
+                          <Text style={styles.dockBtnText}>{t('分享')}</Text>
+                        </LiquidGlassView>
+                      </TouchableOpacity>
+                    ) : null}
+                    {onDelete ? (
+                      <TouchableOpacity
+                        onPress={() => onDelete(activeUrl)}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('删除')}
+                      >
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={22}
+                          style={[styles.dockBtn, styles.iosGlassPill]}
+                        >
+                          <MaterialCommunityIcons
+                            name="delete-outline"
+                            size={19}
+                            color="#FF6B6B"
+                          />
+                          <Text style={[styles.dockBtnText, { color: '#FF6B6B' }]}>
+                            {t('删除')}
+                          </Text>
+                        </LiquidGlassView>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View style={styles.dockOuter}>
+                    {onDownload ? (
+                      <TouchableOpacity
+                        style={styles.dockBtn}
+                        onPress={() => void handleDownloadPress()}
+                        disabled={isDownloadingActive}
+                        activeOpacity={0.78}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          isDownloadedActive
+                            ? t('下载完成')
+                            : isDownloadingActive
+                              ? t('下载中')
+                              : resolvedDownloadLabel
+                        }
+                      >
+                        {isDownloadingActive ? (
+                          <ActivityIndicator size="small" color="#fff" />
+                        ) : (
+                          <MaterialCommunityIcons
+                            name={isDownloadedActive ? 'check' : (resolvedDownloadIcon as any)}
+                            size={19}
+                            color={isDownloadedActive ? '#34C759' : '#fff'}
+                          />
+                        )}
+                        <Text
+                          style={[
+                            styles.dockBtnText,
+                            isDownloadedActive ? { color: '#34C759' } : undefined,
+                          ]}
+                        >
+                          {isDownloadedActive
+                            ? t('下载完成')
+                            : isDownloadingActive
+                              ? t('下载中')
+                              : resolvedDownloadLabel}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {onDownload && onShare ? <View style={styles.dockDivider} /> : null}
+                    {onShare ? (
+                      <TouchableOpacity
+                        style={styles.dockBtn}
+                        onPress={() => onShare(activeUrl)}
+                        activeOpacity={0.78}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('分享')}
+                      >
+                        <MaterialCommunityIcons
+                          name="share-variant-outline"
+                          size={18}
+                          color="#fff"
+                        />
+                        <Text style={styles.dockBtnText}>{t('分享')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {(onDownload || onShare) && onDelete ? <View style={styles.dockDivider} /> : null}
+                    {onDelete ? (
+                      <TouchableOpacity
+                        style={styles.dockBtn}
+                        onPress={() => onDelete(activeUrl)}
+                        activeOpacity={0.78}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('删除')}
+                      >
+                        <MaterialCommunityIcons
+                          name="delete-outline"
+                          size={19}
+                          color="#FF6B6B"
+                        />
+                        <Text style={[styles.dockBtnText, { color: '#FF6B6B' }]}>
+                          {t('删除')}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )
               ) : null}
             </Animated.View>
           ) : null}
         </Animated.View>
-        {gallery.length > 0 ? <AppToast passive /> : null}
+        {gallery.length > 0 ? (
+          <AppToast
+            passive
+            bottomOffset={Math.max(insets.bottom, 16) + (isMulti ? 176 : 92)}
+          />
+        ) : null}
       </View>
     </Modal>
   );
@@ -1006,11 +1370,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  topBarPlaceholder: { width: 38, height: 38 },
+  iosVerticalControls: {
+    position: 'absolute',
+    zIndex: 3,
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 12,
+  },
+  iosHorizontalControls: {
+    position: 'absolute',
+    zIndex: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  topBarPlaceholder: { width: 44, height: 44 },
   iconCircleBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1030,26 +1408,6 @@ const styles = StyleSheet.create({
   counterText: {
     color: '#fff',
     fontSize: 13,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    includeFontPadding: false,
-  },
-  resetZoomPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    height: 34,
-    paddingHorizontal: 10,
-    borderRadius: 17,
-    borderCurve: 'continuous',
-    backgroundColor: 'rgba(26,27,34,0.78)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.2)',
-  },
-  resetZoomText: {
-    color: '#fff',
-    fontSize: 12,
     fontFamily: fontFamily.system,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1142,5 +1500,23 @@ const styles = StyleSheet.create({
     width: StyleSheet.hairlineWidth,
     height: 18,
     backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  iosCircleGlass: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosGlassPill: {
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    overflow: 'visible',
+  },
+  iosDockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
   },
 });

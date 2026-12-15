@@ -139,6 +139,12 @@ export function mutateFollowedIdShared(
   return list;
 }
 
+export function peekLiveListShared(maxAgeMs = 60_000): any | null {
+  if (!liveCacheData || liveCacheAt <= 0) return null;
+  if (Date.now() - liveCacheAt > maxAgeMs) return null;
+  return liveCacheData;
+}
+
 export async function fetchLiveListShared(opts?: {
   force?: boolean;
   ttlMs?: number;

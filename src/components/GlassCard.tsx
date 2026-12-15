@@ -19,13 +19,13 @@ export interface GlassCardProps {
 
 export function GlassCard({
   children,
-  strong = false,
+  strong: _strong = false,
   padding = spacing.md,
   radius = radiiAlias.card,
   style,
 }: GlassCardProps) {
   return (
-    <GlassSurface role={strong ? 'card' : 'chip'} radius={radius} style={style}>
+    <GlassSurface role="card" radius={radius} style={style}>
       <View style={{ padding }}>{children}</View>
     </GlassSurface>
   );

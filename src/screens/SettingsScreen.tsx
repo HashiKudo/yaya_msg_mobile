@@ -28,7 +28,8 @@ import {
   getFloatingHeaderOffset,
 } from '../components/FloatingTabHeader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useDuoLayout } from '../hooks/useDuoLayout';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 import { usePocketAccountSummary } from '../hooks/usePocketAccountSummary';
 import { ScalePressable } from '../components/Motion';
 import RuntimeLogViewer from '../components/RuntimeLogViewer';
@@ -47,7 +48,6 @@ import { sniffImageBase64Mime } from '../utils/dataUri';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { MAX_CUSTOM_APP_NAME_LENGTH, sanitizeCustomAppName } from '../utils/appBrand';
-import { runManualUpdateCheck } from '../utils/appUpdateAction';
 
 type SettingsNavProp = CompositeNavigationProp<
   BottomTabNavigationProp<TabParamList, 'Settings'>,
@@ -70,7 +70,11 @@ function Section({
         <View style={styles.sectionTitleRow}>
           {icon ? (
             <View style={[styles.sectionIcon, { backgroundColor: palette.tintSoft }]}>
-              <MaterialCommunityIcons name={icon} size={11} color={palette.tint} />
+              <MaterialCommunityIcons
+                name={icon}
+                size={Platform.OS === 'ios' ? 16 : 11}
+                color={palette.tint}
+              />
             </View>
           ) : null}
           <Text style={[styles.sectionTitle, { color: palette.label }]}>{title}</Text>
@@ -206,6 +210,8 @@ export default function SettingsScreen() {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
   const settings = useSettingsStore((state) => state.settings);
   const setSettings = useSettingsStore((state) => state.setSettings);
@@ -216,15 +222,8 @@ export default function SettingsScreen() {
   const latestVersion = useUpdateStore((s) => s.latestVersion);
   const latestUrl = useUpdateStore((s) => s.latestUrl);
   const releaseNotes = useUpdateStore((s) => s.releaseNotes);
-  const updateCheckStatus = useUpdateStore((s) => s.checkStatus);
   const showUpdateBadge = hasUpdate && !IS_PLUS_BUILD;
-  const displayLatestVersion = latestVersion
-    ? latestVersion.startsWith('v') || latestVersion.startsWith('V')
-      ? `v${latestVersion.slice(1)}`
-      : `v${latestVersion}`
-    : '';
   const [updateVisible, setUpdateVisible] = useState(false);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [meta, setMeta] = useState<MemberDataMeta | null>(null);
   const [logVisible, setLogVisible] = useState(false);
   const [memberSyncing, setMemberSyncing] = useState(false);
@@ -317,24 +316,6 @@ export default function SettingsScreen() {
     void update('customAppName', next);
   };
 
-  const handleCheckUpdate = useCallback(() => {
-    if (checkingUpdate || !mountedRef.current) return;
-    setCheckingUpdate(true);
-    void runManualUpdateCheck({
-      onOpenInstaller: () => {
-        if (mountedRef.current) setUpdateVisible(true);
-      },
-      onAlreadyLatest: () => {
-        if (mountedRef.current) showToast(t('已是最新版本'));
-      },
-      onError: () => {
-        if (mountedRef.current) showToast(t('检查更新失败，请稍后重试'));
-      },
-    }).finally(() => {
-      if (mountedRef.current) setCheckingUpdate(false);
-    });
-  }, [checkingUpdate, showToast, t]);
-
   const pickBg = async () => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -401,7 +382,14 @@ export default function SettingsScreen() {
         <FloatingTabHeader left={headerLeft} right={headerRight} />
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={[styles.content, { paddingTop: headerOffset }]}
+          contentContainerStyle={[
+            styles.content,
+            {
+              paddingTop: headerOffset,
+              paddingLeft: 16 + stageInsets.left,
+              paddingRight: 16 + stageInsets.right,
+            },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           {showUpdateBadge ? (
@@ -429,13 +417,15 @@ export default function SettingsScreen() {
                   latestVersion ? t('发现新版本 {v}', { v: latestVersion }) : t('有新版本')
                 }
               >
-                <LinearGradient
-                  colors={[palette.tintSoft, 'transparent']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFillObject}
-                  pointerEvents="none"
-                />
+                {Platform.OS !== 'ios' ? (
+                  <LinearGradient
+                    colors={[palette.tintSoft, 'transparent']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFillObject}
+                    pointerEvents="none"
+                  />
+                ) : null}
                 <View style={[styles.updateBannerIcon, { backgroundColor: palette.tintSoft }]}>
                   <MaterialCommunityIcons
                     name="cellphone-arrow-down"
@@ -483,13 +473,15 @@ export default function SettingsScreen() {
               accessibilityRole="button"
               accessibilityLabel={t('账号与资料')}
             >
-              <LinearGradient
-                colors={[palette.tintSoft, 'transparent']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFillObject}
-                pointerEvents="none"
-              />
+              {Platform.OS !== 'ios' ? (
+                <LinearGradient
+                  colors={[palette.tintSoft, 'transparent']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFillObject}
+                  pointerEvents="none"
+                />
+              ) : null}
               <SquircleView
                 radius={16}
                 style={[
@@ -534,7 +526,12 @@ export default function SettingsScreen() {
 
           <Section title={t('外观与显示')} icon="palette-outline">
             <View style={styles.innerPad}>
-              <Text style={[styles.rowLabel, { color: palette.labelSecondary }]}>{t('主题')}</Text>
+              <View style={styles.themeRowHeader}>
+                <View style={[styles.rowIcon, { backgroundColor: palette.tintSoft }]}>
+                  <MaterialCommunityIcons name="theme-light-dark" size={16} color={palette.tint} />
+                </View>
+                <Text style={[styles.rowTitle, { color: palette.label }]}>{t('主题')}</Text>
+              </View>
               <ChipRow
                 options={THEME_OPTIONS}
                 value={settings.theme}
@@ -638,32 +635,6 @@ export default function SettingsScreen() {
           </Section>
 
           <Section title={t('其他')} icon="dots-horizontal">
-            {!IS_PLUS_BUILD ? (
-              <>
-                <Row
-                  icon="cellphone-arrow-down"
-                  title={t('版本更新')}
-                  badge={
-                    showUpdateBadge
-                      ? displayLatestVersion
-                        ? t('有新版本 {version}', { version: displayLatestVersion })
-                        : t('发现新版本')
-                      : undefined
-                  }
-                  value={
-                    checkingUpdate || updateCheckStatus === 'checking'
-                      ? t('正在自动检测更新…')
-                      : showUpdateBadge
-                        ? undefined
-                        : updateCheckStatus === 'done'
-                          ? t('当前已经是最新版本')
-                          : t('当前 v{v} · 点击检查更新', { v: APP_VERSION })
-                  }
-                  onPress={handleCheckUpdate}
-                />
-                <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
-              </>
-            ) : null}
             <Row
               icon="information-outline"
               title={t('关于软件')}
@@ -893,24 +864,24 @@ const styles = StyleSheet.create({
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    marginTop: 20,
-    marginBottom: 8,
+    gap: Platform.OS === 'ios' ? 9 : 7,
+    marginTop: 22,
+    marginBottom: Platform.OS === 'ios' ? 10 : 8,
     paddingHorizontal: 4,
   },
   sectionIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: 7,
+    width: Platform.OS === 'ios' ? 28 : 20,
+    height: Platform.OS === 'ios' ? 28 : 20,
+    borderRadius: Platform.OS === 'ios' ? 9 : 7,
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sectionTitle: {
-    fontSize: 13,
+    fontSize: Platform.OS === 'ios' ? 18 : 13,
     fontFamily: fontFamily.system,
-    fontWeight: '600',
-    letterSpacing: 0.3,
+    fontWeight: Platform.OS === 'ios' ? '800' : '600',
+    letterSpacing: Platform.OS === 'ios' ? -0.2 : 0.3,
   },
   footer: {
     fontSize: 11,
@@ -1028,7 +999,11 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },
-  rowLabel: { fontSize: 12, fontFamily: fontFamily.system, lineHeight: 18, marginBottom: 6 },
+  themeRowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: Platform.OS === 'ios' ? 12 : 8,
+  },
   divider: { height: StyleSheet.hairlineWidth, marginLeft: 54 },
 
   accountCard: {

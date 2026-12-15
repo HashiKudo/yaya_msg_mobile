@@ -18,6 +18,7 @@ import Reanimated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 
 export const EASE_OUT = Easing.out(Easing.cubic);
 
@@ -77,7 +78,28 @@ interface ScalePressableProps extends Omit<TouchableOpacityProps, 'style'> {
   children: React.ReactNode;
 }
 
-export function ScalePressable({
+function hasInteractiveLiquidGlassChild(children: React.ReactNode, depth = 0): boolean {
+  if (depth > 2 || children == null) return false;
+  let found = false;
+  React.Children.forEach(children, (child) => {
+    if (found || !React.isValidElement(child)) return;
+    if (child.type === LiquidGlassView) {
+      if ((child.props as { interactive?: boolean })?.interactive) {
+        found = true;
+      }
+      return;
+    }
+    if (child.type === React.Fragment) {
+      const nested = (child.props as { children?: React.ReactNode })?.children;
+      if (hasInteractiveLiquidGlassChild(nested, depth + 1)) {
+        found = true;
+      }
+    }
+  });
+  return found;
+}
+
+function AnimatedScalePressable({
   pressedScale = Platform.OS === 'ios' ? 0.97 : 0.97,
   activeOpacity = Platform.OS === 'ios' ? 1 : 0.9,
   onPressIn,
@@ -129,6 +151,29 @@ export function ScalePressable({
       {children}
     </AnimatedPressable>
   );
+}
+
+export function ScalePressable(props: ScalePressableProps) {
+  // On iOS 26/27, UIGlassEffect(interactive: true) already owns native liquid press feedback
+  // in UIKit. Nesting it inside a Reanimated scale spring fights the native touch transform,
+  // breaks backdrop sampling (flashing dark gray), and pumps ShadowTree::tryCommit frames
+  // right as button taps trigger navigation.
+  if (Platform.OS === 'ios' && hasInteractiveLiquidGlassChild(props.children)) {
+    const {
+      pressedScale: _pressedScale,
+      activeOpacity: _activeOpacity,
+      style,
+      children,
+      disabled,
+      ...rest
+    } = props;
+    return (
+      <Pressable {...(rest as PressableProps)} disabled={disabled} style={style}>
+        {children}
+      </Pressable>
+    );
+  }
+  return <AnimatedScalePressable {...props} />;
 }
 
 export function MotionIcon({

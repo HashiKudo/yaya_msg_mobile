@@ -104,6 +104,8 @@ private final class DuoLayoutObserverView: UIView {
   private var hingeStatus: String = "unknown"
   private var hingeAngle: Double = 0
   private var traitRegistration: AnyObject?
+  private var lastLayoutBounds: CGRect = .zero
+  private var lastLayoutSafeArea: UIEdgeInsets = .zero
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -179,11 +181,18 @@ private final class DuoLayoutObserverView: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if bounds.equalTo(lastLayoutBounds) && safeAreaInsets == lastLayoutSafeArea {
+      return
+    }
+    lastLayoutBounds = bounds
+    lastLayoutSafeArea = safeAreaInsets
     refreshNow()
   }
 
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
+    lastLayoutBounds = bounds
+    lastLayoutSafeArea = safeAreaInsets
     refreshNow()
   }
 
@@ -405,76 +414,82 @@ private final class DuoLayoutObserverView: UIView {
           bottomBarLeft = max(bottomBarLeft, oppLeft)
         }
       } else {
-        // Horizontal bars mode (inner display portrait / regular iPhone):
-        // check corner-adapted safe area and live top occlusions (status bar / Live Activity / camera).
-        let cornerH = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
-        let isUnfoldedPortrait = bounds.width >= 600
-        let minSideCorner: CGFloat = isUnfoldedPortrait ? 8 : 0
-        contentLeft = max(contentLeft, cornerH.left, minSideCorner)
-        contentRight = max(contentRight, cornerH.right, minSideCorner)
-        topBarLeft = max(topBarLeft, cornerH.left, minSideCorner)
-        topBarRight = max(topBarRight, cornerH.right, minSideCorner)
-        bottomBarLeft = max(bottomBarLeft, cornerH.left, minSideCorner)
-        bottomBarRight = max(bottomBarRight, cornerH.right, minSideCorner)
+        // Horizontal bars mode:
+        // Only unfolded iPhone Duo inner screen (min(width, height) >= 600) needs corner-adapted
+        // side insets and top-right status indicator clearance. Standard slab iPhones use their
+        // native safeAreaInsets directly (0 on left/right in portrait) so every screen's built-in
+        // horizontal padding matches the bottom native UITabBar width without extra outer margins.
+        let isUnfoldedInner = min(bounds.width, bounds.height) >= 600
+        let isUnfoldedPortrait = isUnfoldedInner && bounds.width >= 600
+        if isUnfoldedInner {
+          let cornerH = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+          let minSideCorner: CGFloat = isUnfoldedPortrait ? 8 : 0
+          contentLeft = max(contentLeft, cornerH.left, minSideCorner)
+          contentRight = max(contentRight, cornerH.right, minSideCorner)
+          topBarLeft = max(topBarLeft, cornerH.left, minSideCorner)
+          topBarRight = max(topBarRight, cornerH.right, minSideCorner)
+          bottomBarLeft = max(bottomBarLeft, cornerH.left, minSideCorner)
+          bottomBarRight = max(bottomBarRight, cornerH.right, minSideCorner)
 
-        // Query Apple's official .bar(onEdge: .top) region for real-time status bar + Live Activity clearance.
-        let topBarRegion: UIEdgeInsets
-        if #available(iOS 27.2, *) {
-          topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top))
-        } else {
-          topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: 44))
-        }
-
-        let topBandScanLimit = max(safe.top, 84) + 24
-        var rightStatusClearance: CGFloat = 0
-        var leftStatusClearance: CGFloat = 0
-        var hasCenterTopOcclusion = false
-
-        for region in allOcclusions {
-          let f = region.frame
-          guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
-          guard f.minY < topBandScanLimit && f.maxY > 0 else { continue }
-          guard region.isActive || f.maxY <= topBandScanLimit else { continue }
-
-          if f.minX >= bounds.width * 0.32 {
-            rightStatusClearance = max(rightStatusClearance, bounds.width - f.minX + 10)
-          } else if f.maxX <= bounds.width * 0.68 {
-            leftStatusClearance = max(leftStatusClearance, f.maxX + 10)
+          // Query Apple's official .bar(onEdge: .top) region for real-time status bar + Live Activity clearance.
+          let topBarRegion: UIEdgeInsets
+          if #available(iOS 27.2, *) {
+            topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top))
           } else {
-            hasCenterTopOcclusion = true
-            topBarTop = max(topBarTop, f.maxY)
+            topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: 44))
           }
-        }
 
-        if let win = window, let rawSb = win.windowScene?.statusBarManager?.statusBarFrame, !rawSb.isEmpty {
-          let sb = win.convert(rawSb, to: self)
-          if sb.minY < topBandScanLimit && sb.height > 0 && sb.height <= 96 {
-            if sb.minX >= bounds.width * 0.32 && sb.width < bounds.width * 0.68 {
-              rightStatusClearance = max(rightStatusClearance, bounds.width - sb.minX + 10)
-            } else if sb.maxX <= bounds.width * 0.68 && sb.width < bounds.width * 0.68 {
-              leftStatusClearance = max(leftStatusClearance, sb.maxX + 10)
+          let topBandScanLimit = max(safe.top, 84) + 24
+          var rightStatusClearance: CGFloat = 0
+          var leftStatusClearance: CGFloat = 0
+          var hasCenterTopOcclusion = false
+
+          for region in allOcclusions {
+            let f = region.frame
+            guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
+            guard f.minY < topBandScanLimit && f.maxY > 0 else { continue }
+            guard region.isActive || f.maxY <= topBandScanLimit else { continue }
+
+            if f.minX >= bounds.width * 0.32 {
+              rightStatusClearance = max(rightStatusClearance, bounds.width - f.minX + 10)
+            } else if f.maxX <= bounds.width * 0.68 {
+              leftStatusClearance = max(leftStatusClearance, f.maxX + 10)
+            } else {
+              hasCenterTopOcclusion = true
+              topBarTop = max(topBarTop, f.maxY)
             }
           }
-        }
 
-        if topBarRegion.right > 0 && topBarRegion.right < bounds.width * 0.65 {
-          rightStatusClearance = max(rightStatusClearance, topBarRegion.right + 8)
-        }
-        if topBarRegion.left > 0 && topBarRegion.left < bounds.width * 0.45 {
-          leftStatusClearance = max(leftStatusClearance, topBarRegion.left + 8)
-        }
+          if let win = window, let rawSb = win.windowScene?.statusBarManager?.statusBarFrame, !rawSb.isEmpty {
+            let sb = win.convert(rawSb, to: self)
+            if sb.minY < topBandScanLimit && sb.height > 0 && sb.height <= 96 {
+              if sb.minX >= bounds.width * 0.32 && sb.width < bounds.width * 0.68 {
+                rightStatusClearance = max(rightStatusClearance, bounds.width - sb.minX + 10)
+              } else if sb.maxX <= bounds.width * 0.68 && sb.width < bounds.width * 0.68 {
+                leftStatusClearance = max(leftStatusClearance, sb.maxX + 10)
+              }
+            }
+          }
 
-        topBarLeft = max(topBarLeft, leftStatusClearance)
-        topBarRight = max(topBarRight, rightStatusClearance)
+          if topBarRegion.right > 0 && topBarRegion.right < bounds.width * 0.65 {
+            rightStatusClearance = max(rightStatusClearance, topBarRegion.right + 8)
+          }
+          if topBarRegion.left > 0 && topBarRegion.left < bounds.width * 0.45 {
+            leftStatusClearance = max(leftStatusClearance, topBarRegion.left + 8)
+          }
 
-        // iPhone Duo unfolded inner display in portrait:
-        // Place the 44pt floating bar vertically centered inside the top horizontal status band,
-        // automatically reserving trailing clearance for the status indicator & any active Live Activity.
-        if isUnfoldedPortrait && safe.top >= 44 && !hasCenterTopOcclusion {
-          let bandH = safe.top
-          let pillTop = max(10, ((bandH - 44) / 2).rounded() + 4)
-          topBarTop = max(2, pillTop - 8)
-          topBarRight = max(topBarRight, 144)
+          topBarLeft = max(topBarLeft, leftStatusClearance)
+          topBarRight = max(topBarRight, rightStatusClearance)
+
+          // iPhone Duo unfolded inner display in portrait:
+          // Place the 44pt floating bar vertically centered inside the top horizontal status band,
+          // automatically reserving trailing clearance for the status indicator & any active Live Activity.
+          if isUnfoldedPortrait && safe.top >= 44 && !hasCenterTopOcclusion {
+            let bandH = safe.top
+            let pillTop = max(10, ((bandH - 44) / 2).rounded() + 4)
+            topBarTop = max(2, pillTop - 8)
+            topBarRight = max(topBarRight, 144)
+          }
         }
       }
     }

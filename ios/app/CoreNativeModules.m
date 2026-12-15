@@ -1,3 +1,7 @@
+#import <ImageIO/ImageIO.h>
+#import <UIKit/UIKit.h>
+#import <math.h>
+#import <objc/runtime.h>
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
 #import <React/RCTViewManager.h>
@@ -7,6 +11,14 @@ RCT_EXTERN_METHOD(encrypt:(NSString *)plain
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(decrypt:(NSString *)payload
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(NativeWasmSigner, NSObject)
+RCT_EXTERN_METHOD(generatePa:(NSString *)wasmBase64
+                  glueSource:(NSString *)glueSource
+                  expectedSha256:(NSString *)expectedSha256
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 @end
@@ -225,6 +237,9 @@ RCT_EXTERN_METHOD(captureViewBitmap:(nonnull NSNumber *)viewTag
                   saveToGallery:(BOOL)saveToGallery
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(generateVideoThumbnail:(NSString *)videoUri
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(LocalAsr, NSObject)
@@ -256,4 +271,138 @@ RCT_EXTERN_METHOD(transcribeLocal:(NSString *)modelId
                   options:(NSDictionary * _Nullable)options
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+// MARK: - RCTAnimatedImage thread-safety & iOS 26/27 CGImageGetImageSource crash fix
+//
+// Prebuilt React.framework's -[RCTAnimatedImage animatedImageFrameAtIndex:] accesses a shared
+// CGImageSourceRef without locking and returns a lazy ImageIO-backed CGImageRef with an
+// uninitialized _scale (0.0). Under concurrent prefetching (e.g. repeated GIF avatars/badges
+// in live barrage) or memory warnings, UIImage's -[_UIImageCGImageContent initWithCGImage:scale:]
+// calls CGImageGetImageSource -> CFDataGetBytes -> _platform_memmove(0x0) and crashes with
+// EXC_BAD_ACCESS. Serializing access per instance and materializing frames into a detached RGBA
+// bitmap eliminates both the data race and the ImageIO CFData dereference.
+
+static UIImage *(*sOrigAnimatedImageFrameAtIndex)(id, SEL, NSUInteger) = NULL;
+static void (*sOrigAnimatedImageMemoryWarning)(id, SEL, NSNotification *) = NULL;
+static ptrdiff_t sAnimatedImageSourceOffset = -1;
+
+static UIImage *yaya_safeAnimatedImageFrameAtIndex(UIImage *self, SEL _cmd, NSUInteger index) {
+  @autoreleasepool {
+    @synchronized(self) {
+      if (sAnimatedImageSourceOffset < 0) {
+        return sOrigAnimatedImageFrameAtIndex ? sOrigAnimatedImageFrameAtIndex(self, _cmd, index) : nil;
+      }
+
+      SEL countSel = NSSelectorFromString(@"animatedImageFrameCount");
+      if ([self respondsToSelector:countSel]) {
+        NSUInteger (*countFn)(id, SEL) = (NSUInteger (*)(id, SEL))[self methodForSelector:countSel];
+        NSUInteger frameCount = countFn(self, countSel);
+        if (index >= frameCount) {
+          return nil;
+        }
+      }
+
+      CGImageSourceRef imageSource =
+          *(CGImageSourceRef *)((const uint8_t *)(__bridge const void *)self + sAnimatedImageSourceOffset);
+      if (imageSource == NULL) {
+        return nil;
+      }
+
+      NSDictionary *options = @{
+        (__bridge id)kCGImageSourceShouldCache : @NO,
+        (__bridge id)kCGImageSourceShouldCacheImmediately : @NO,
+      };
+      CGImageRef rawImage =
+          CGImageSourceCreateImageAtIndex(imageSource, index, (__bridge CFDictionaryRef)options);
+      if (rawImage == NULL) {
+        return nil;
+      }
+
+      size_t width = CGImageGetWidth(rawImage);
+      size_t height = CGImageGetHeight(rawImage);
+      if (width == 0 || height == 0) {
+        CGImageRelease(rawImage);
+        return nil;
+      }
+
+      // Guard against huge animated frames causing OOM during bitmap materialization.
+      const size_t maxDim = 1536;
+      size_t outW = width;
+      size_t outH = height;
+      if (outW > maxDim || outH > maxDim) {
+        double ratio = (double)maxDim / (double)(outW > outH ? outW : outH);
+        outW = (size_t)fmax(1.0, floor((double)outW * ratio));
+        outH = (size_t)fmax(1.0, floor((double)outH * ratio));
+      }
+
+      CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+      CGBitmapInfo bitmapInfo =
+          kCGBitmapByteOrder32Host | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst;
+      CGContextRef ctx = CGBitmapContextCreate(NULL, outW, outH, 8, 0, colorSpace, bitmapInfo);
+      CGColorSpaceRelease(colorSpace);
+
+      CGImageRef detachedImage = NULL;
+      if (ctx != NULL) {
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)outW, (CGFloat)outH), rawImage);
+        detachedImage = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+      }
+      CGImageRelease(rawImage);
+
+      if (detachedImage == NULL) {
+        return nil;
+      }
+
+      CGFloat safeScale = self.scale > 0.0 ? self.scale : 1.0;
+      UIImage *image =
+          [[UIImage alloc] initWithCGImage:detachedImage scale:safeScale orientation:UIImageOrientationUp];
+      CGImageRelease(detachedImage);
+      return image;
+    }
+  }
+}
+
+static void yaya_safeAnimatedImageMemoryWarning(id self, SEL _cmd, NSNotification *notification) {
+  @synchronized(self) {
+    if (sOrigAnimatedImageMemoryWarning) {
+      sOrigAnimatedImageMemoryWarning(self, _cmd, notification);
+    }
+  }
+}
+
+@interface YayaRCTAnimatedImageSafetyPatch : NSObject
+@end
+
+@implementation YayaRCTAnimatedImageSafetyPatch
+
++ (void)load {
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    Class cls = NSClassFromString(@"RCTAnimatedImage");
+    if (!cls) {
+      return;
+    }
+    Ivar ivar = class_getInstanceVariable(cls, "_imageSource");
+    if (ivar != NULL) {
+      sAnimatedImageSourceOffset = ivar_getOffset(ivar);
+    }
+    SEL frameSel = NSSelectorFromString(@"animatedImageFrameAtIndex:");
+    Method frameMethod = class_getInstanceMethod(cls, frameSel);
+    if (frameMethod != NULL) {
+      sOrigAnimatedImageFrameAtIndex =
+          (UIImage *(*)(id, SEL, NSUInteger))method_setImplementation(
+              frameMethod, (IMP)yaya_safeAnimatedImageFrameAtIndex);
+    }
+    SEL memWarnSel = NSSelectorFromString(@"didReceiveMemoryWarning:");
+    Method memWarnMethod = class_getInstanceMethod(cls, memWarnSel);
+    if (memWarnMethod != NULL) {
+      sOrigAnimatedImageMemoryWarning =
+          (void (*)(id, SEL, NSNotification *))method_setImplementation(
+              memWarnMethod, (IMP)yaya_safeAnimatedImageMemoryWarning);
+    }
+  });
+}
+
 @end
