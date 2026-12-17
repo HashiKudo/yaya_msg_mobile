@@ -15,7 +15,10 @@ import {
 import { useNavigation } from '@react-navigation/native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import ScreenHeader from '../components/ScreenHeader';
+import { getFloatingHeaderOffset } from '../components/FloatingTabHeader';
+import { useBottomDockVisible } from '../components/DockPortal';
 import { HeaderAction } from '../components/HeaderAction';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassSegmented } from '../components/GlassSegmented';
@@ -24,6 +27,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { EmptyState } from '../components/StateViews';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
 import { showDialog } from '../components/AppDialog';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useMemberStore, useSettingsStore, useUiStore } from '../store';
 import { usePalette, fontFamily, radii, spacing } from '../theme';
 import { useI18n } from '../i18n';
@@ -232,6 +236,17 @@ export default function GlobalFeedScreen() {
   const navigation = useNavigation<any>();
   const palette = usePalette();
   const isDark = palette.name === 'dark';
+  const isIos = Platform.OS === 'ios';
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
+  const stagePadLeft = stageInsets.left + spacing.md;
+  const stagePadRight = stageInsets.right + spacing.md;
+  const stagePadStyle = useMemo(
+    () => ({ paddingLeft: stagePadLeft, paddingRight: stagePadRight }),
+    [stagePadLeft, stagePadRight],
+  );
   const { t } = useI18n();
   const p48Token = useSettingsStore((s) => s.settings.p48Token);
   const roomCacheLimitMb = useSettingsStore((s) =>
@@ -831,7 +846,7 @@ export default function GlobalFeedScreen() {
     ({ item: row }: { item: FeedListRow }) => {
       if (row.kind === 'section') {
         return (
-          <View style={styles.sectionHeaderRow}>
+          <View style={[styles.sectionHeaderRow, stagePadStyle]}>
             <View
               style={[
                 styles.sectionChip,
@@ -872,7 +887,7 @@ export default function GlobalFeedScreen() {
         <Pressable
           onPress={() => handleOpenRoom(item)}
           onLongPress={() => handleCopyFeedItem(item)}
-          style={({ pressed }) => [styles.cardWrap, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.cardWrap, stagePadStyle, pressed && styles.pressed]}
         >
           <GlassSurface radius={18} role="card" frostedOnly style={styles.card}>
             <View style={styles.cardRow}>
@@ -979,14 +994,23 @@ export default function GlobalFeedScreen() {
         </Pressable>
       );
     },
-    [followedSet, handleCopyFeedItem, handleOpenProfile, handleOpenRoom, isDark, palette, t],
+    [
+      followedSet,
+      handleCopyFeedItem,
+      handleOpenProfile,
+      handleOpenRoom,
+      isDark,
+      palette,
+      stagePadStyle,
+      t,
+    ],
   );
 
   const headerComponent = useMemo(
     () => (
       <View style={styles.listHeader}>
         {snapshot.status !== 'connected' ? (
-          <View style={styles.statusStrip}>
+          <View style={[styles.statusStrip, stagePadStyle]}>
             <View style={styles.statusLeft}>
               <View style={[styles.statusDot, { backgroundColor: statusMeta.dot }]} />
               <Text
@@ -1002,21 +1026,55 @@ export default function GlobalFeedScreen() {
           </View>
         ) : null}
 
-        <GlassSegmented
-          options={scopeOptions}
-          value={scope}
-          onChange={setScope}
-          height={36}
-          frostedOnly
-        />
+        <View style={stagePadStyle}>
+          <GlassSegmented
+            options={scopeOptions}
+            value={scope}
+            onChange={setScope}
+            height={36}
+            frostedOnly={!isIos}
+          />
+        </View>
 
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
+          style={styles.bleedScroll}
+          contentContainerStyle={[styles.chipRow, stagePadStyle]}
         >
           {['ALL', ...groupTabs].map((tab) => {
             const active = selectedTab === tab;
+            const label = tab === 'ALL' ? t('全部') : tab;
+            if (isIos) {
+              return (
+                <Pressable
+                  key={tab}
+                  onPress={() => setSelectedTab(tab)}
+                  accessibilityRole="button"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: active }}
+                  style={styles.iosGlassChipWrap}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    tintColor={active ? palette.tint : undefined}
+                    style={styles.iosGlassChip}
+                  >
+                    <Text
+                      style={[
+                        styles.iosGlassChipText,
+                        { color: active ? palette.onTint : palette.label },
+                        active && styles.iosGlassChipTextActive,
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </LiquidGlassView>
+                </Pressable>
+              );
+            }
             return (
               <Pressable
                 key={tab}
@@ -1035,30 +1093,68 @@ export default function GlobalFeedScreen() {
                     { color: active ? '#FFFFFF' : palette.labelSecondary },
                   ]}
                 >
-                  {tab === 'ALL' ? t('全部') : tab}
+                  {label}
                 </Text>
               </Pressable>
             );
           })}
         </ScrollView>
 
-        <SearchBar
-          value={keyword}
-          onChangeText={setKeyword}
-          placeholder={t('搜索成员或动态内容')}
-        />
+        <View style={stagePadStyle}>
+          <SearchBar
+            value={keyword}
+            onChangeText={setKeyword}
+            placeholder={t('搜索成员或动态内容')}
+          />
+        </View>
 
         {roomGroups.length > 0 ? (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipRow}
+            style={styles.bleedScroll}
+            contentContainerStyle={[styles.chipRow, stagePadStyle]}
           >
             {[
               { id: 'ALL', name: t('全部分组') },
               ...roomGroups.map((g) => ({ id: g.id, name: g.name })),
             ].map((grp) => {
               const active = selectedRoomGroupId === grp.id;
+              if (isIos) {
+                return (
+                  <Pressable
+                    key={grp.id}
+                    onPress={() => setSelectedRoomGroupId(grp.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={grp.name}
+                    accessibilityState={{ selected: active }}
+                    style={styles.iosGlassChipWrap}
+                  >
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={18}
+                      tintColor={active ? palette.tint : undefined}
+                      style={styles.iosGlassTypeChip}
+                    >
+                      <MaterialCommunityIcons
+                        name="folder-account-outline"
+                        size={14}
+                        color={active ? palette.onTint : palette.labelSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.iosGlassChipText,
+                          { color: active ? palette.onTint : palette.label },
+                          active && styles.iosGlassChipTextActive,
+                        ]}
+                      >
+                        {grp.name}
+                      </Text>
+                    </LiquidGlassView>
+                  </Pressable>
+                );
+              }
               return (
                 <Pressable
                   key={grp.id}
@@ -1093,10 +1189,46 @@ export default function GlobalFeedScreen() {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
+          style={styles.bleedScroll}
+          contentContainerStyle={[styles.chipRow, stagePadStyle]}
         >
           {msgTypeOptions.map((opt) => {
             const active = msgTypeFilter === opt.key;
+            if (isIos) {
+              return (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => setMsgTypeFilter(opt.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={opt.label}
+                  accessibilityState={{ selected: active }}
+                  style={styles.iosGlassChipWrap}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={18}
+                    tintColor={active ? palette.tint : undefined}
+                    style={styles.iosGlassTypeChip}
+                  >
+                    <MaterialCommunityIcons
+                      name={opt.icon}
+                      size={14}
+                      color={active ? palette.onTint : palette.labelSecondary}
+                    />
+                    <Text
+                      style={[
+                        styles.iosGlassChipText,
+                        { color: active ? palette.onTint : palette.label },
+                        active && styles.iosGlassChipTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </LiquidGlassView>
+                </Pressable>
+              );
+            }
             return (
               <Pressable
                 key={opt.key}
@@ -1131,14 +1263,17 @@ export default function GlobalFeedScreen() {
     [
       filteredItems.length,
       groupTabs,
+      isIos,
       keyword,
       msgTypeFilter,
       msgTypeOptions,
       palette.fill1,
       palette.fill2,
       palette.hairline,
+      palette.label,
       palette.labelSecondary,
       palette.labelTertiary,
+      palette.onTint,
       palette.tint,
       palette.tintBorder,
       palette.tintSoft,
@@ -1148,6 +1283,7 @@ export default function GlobalFeedScreen() {
       selectedRoomGroupId,
       selectedTab,
       snapshot.status,
+      stagePadStyle,
       statusMeta.dot,
       statusMeta.label,
       t,
@@ -1156,7 +1292,7 @@ export default function GlobalFeedScreen() {
 
   const footerComponent = useMemo(
     () => (
-      <View style={styles.footerWrap}>
+      <View style={[styles.footerWrap, stagePadStyle]}>
         {filteredItems.length > 0 ? (
           snapshot.loadingMore ? (
             <View style={styles.footerLoadingRow}>
@@ -1203,6 +1339,7 @@ export default function GlobalFeedScreen() {
       snapshot.hasMoreHistory,
       snapshot.loadingMore,
       snapshot.status,
+      stagePadStyle,
       t,
     ],
   );
@@ -1211,7 +1348,10 @@ export default function GlobalFeedScreen() {
     <View style={styles.container}>
       <ScreenHeader
         title={t('全团动态')}
-        frostedOnly
+        frostedOnly={!isIos}
+        fullBleed
+        separateRightActions
+        style={styles.floatingHeader}
         leading={
           <View
             accessibilityLabel={statusMeta.label}
@@ -1227,7 +1367,7 @@ export default function GlobalFeedScreen() {
           </View>
         }
         right={
-          <View style={styles.headerActions}>
+          <>
             <HeaderAction
               icon="refresh"
               label={t('刷新')}
@@ -1240,7 +1380,7 @@ export default function GlobalFeedScreen() {
               onPress={handleConfirmClear}
               disabled={snapshot.items.length === 0}
             />
-          </View>
+          </>
         }
       />
 
@@ -1248,12 +1388,16 @@ export default function GlobalFeedScreen() {
         {unseenCount > 0 ? (
           <Pressable
             onPress={handleScrollToTop}
-            style={({ pressed }) => [styles.newBannerWrap, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.newBannerWrap,
+              { top: headerOffset + 8 },
+              pressed && styles.pressed,
+            ]}
           >
             <GlassSurface
               radius={radii.pill}
               role="toast"
-              frostedOnly
+              frostedOnly={!isIos}
               style={[styles.newBannerPill, { borderColor: palette.tintBorder }]}
             >
               <MaterialCommunityIcons name="arrow-up" size={14} color={palette.tint} />
@@ -1271,25 +1415,27 @@ export default function GlobalFeedScreen() {
           renderItem={renderRow}
           ListHeaderComponent={headerComponent}
           ListEmptyComponent={
-            <EmptyState
-              icon="broadcast"
-              title={
-                snapshot.status === 'connecting'
-                  ? t('正在接收全团动态…')
-                  : scope === 'followed'
-                    ? t('暂无关注成员的实时动态')
-                    : t('暂无全团实时动态')
-              }
-              hint={
-                snapshot.error ? snapshot.error : t('保持页面开启即可实时接收全团成员房间最新发言')
-              }
-              actionLabel={t('重新同步')}
-              onAction={() => void handleRefresh()}
-              style={styles.emptyWrap}
-            />
+            <View style={stagePadStyle}>
+              <EmptyState
+                icon="broadcast"
+                title={
+                  snapshot.status === 'connecting'
+                    ? t('正在接收全团动态…')
+                    : scope === 'followed'
+                      ? t('暂无关注成员的实时动态')
+                      : t('暂无全团实时动态')
+                }
+                hint={
+                  snapshot.error ? snapshot.error : t('保持页面开启即可实时接收全团成员房间最新发言')
+                }
+                actionLabel={t('重新同步')}
+                onAction={() => void handleRefresh()}
+                style={styles.emptyWrap}
+              />
+            </View>
           }
           ListFooterComponent={footerComponent}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, { paddingTop: headerOffset + 4 }]}
           onScroll={handleListScroll}
           scrollEventThrottle={100}
           onEndReached={handleLoadMore}
@@ -1300,6 +1446,7 @@ export default function GlobalFeedScreen() {
               onRefresh={() => void handleRefresh()}
               tintColor={palette.tint}
               colors={[palette.tint]}
+              progressViewOffset={headerOffset}
             />
           }
           initialNumToRender={12}
@@ -1314,6 +1461,13 @@ export default function GlobalFeedScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  floatingHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 20,
+  },
   headerDotHalo: {
     width: 16,
     height: 16,
@@ -1321,19 +1475,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
   listContainer: { flex: 1, position: 'relative' },
-  listContent: { paddingHorizontal: spacing.md, paddingTop: 6 },
+  listContent: { paddingTop: 6 },
   listHeader: { gap: 9, marginBottom: 10 },
+  bleedScroll: { overflow: 'visible' },
   statusStrip: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 4,
     paddingVertical: 2,
   },
   statusLeft: { flexDirection: 'row', alignItems: 'center', gap: 7, flex: 1 },
@@ -1346,7 +1495,39 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     marginLeft: 8,
   },
-  chipRow: { flexDirection: 'row', gap: 7, paddingVertical: 1 },
+  chipRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  iosGlassChipWrap: {
+    borderRadius: 18,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+  },
+  iosGlassChip: {
+    height: 36,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosGlassTypeChip: {
+    height: 36,
+    paddingHorizontal: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    overflow: 'visible',
+  },
+  iosGlassChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontFamily: fontFamily.system,
+  },
+  iosGlassChipTextActive: {
+    fontWeight: '700',
+  },
   filterChip: {
     paddingHorizontal: 12,
     paddingVertical: 6,

@@ -992,7 +992,7 @@ function ZoomImageModal({
               const isUnfoldedPortrait = duo.isUnfolded && !duo.isLandscape && !useIosVerticalRail;
               const horizontalTop = Math.max(14, topBarInsets.top + 6);
               const horizontalRight = Math.max(16, topBarInsets.right + 8);
-              const unfoldedLeft = Math.max(24, topBarInsets.top + 12);
+              const unfoldedLeft = Math.max(24, topBarInsets.left + 8);
 
               if (isUnfoldedPortrait) {
                 // Inner screen portrait only: close button at top-left, zoom reset button

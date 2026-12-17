@@ -1475,8 +1475,9 @@ export function PlayerChrome({
   const isIconOnlyAnnounce = isCompactTop || (pocketTopW > 0 && pocketTopW < 520);
   const isUnfoldedPortrait = Platform.OS === 'ios' && duo.isUnfolded && !duo.isLandscape;
   // On inner screen portrait, align top pills horizontally with the system status indicator
-  // and equalize left/top & left/bottom margins so edges feel balanced.
-  const unfoldedPortraitEdge = Math.max(24, duoTopBar.top + 12);
+  // and keep bottom dock edges balanced even if topBar.top drops below an expanded Dynamic Island.
+  const unfoldedPortraitTopEdge = Math.max(24, duoTopBar.top + 8);
+  const unfoldedPortraitSidePad = 24;
   // Compute exact outer margin of the Duo vertical status bar buttons (matches DuoVerticalBar.tsx)
   // so bottom player controls extending into the vertical rail strip align pixel-for-pixel
   // with the trailing/leading edge of the vertical status bar pills.
@@ -1501,19 +1502,19 @@ export function PlayerChrome({
   const effectiveDockPadLeft = isDualRightPane
     ? 12
     : isUnfoldedPortrait
-      ? unfoldedPortraitEdge
+      ? unfoldedPortraitSidePad
       : extendDockLeftIntoRail
         ? verticalBarLeadingMargin
         : safePadLeft;
   const effectiveDockPadRight = isUnfoldedPortrait
-    ? Math.max(safePadRight, unfoldedPortraitEdge)
+    ? Math.max(safePadRight, unfoldedPortraitSidePad)
     : extendDockRightIntoRail
       ? verticalBarTrailingMargin
       : safePadRight;
   // On iOS (especially Duo outer screen), align the live bottom input bar edge margin with
   // the surrounding top/side controls instead of floating high above an empty home-indicator band.
   const iosBottomBasePad = isUnfoldedPortrait
-    ? unfoldedPortraitEdge
+    ? unfoldedPortraitSidePad
     : duo.isCompact
       ? Math.max(12, Math.min(safePadLeft, 14))
       : Math.max(insets.bottom > 0 ? Math.min(insets.bottom, 20) : 14, Math.round(12 * dockScale));
@@ -1566,11 +1567,11 @@ export function PlayerChrome({
             isCompactTop && styles.pocketTopCompact,
             {
               ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
-              top: isUnfoldedPortrait ? unfoldedPortraitEdge : duoTopBar.top + 4,
+              top: isUnfoldedPortrait ? unfoldedPortraitTopEdge : duoTopBar.top + 4,
               left: isDualRightPane
                 ? 12
                 : isUnfoldedPortrait
-                  ? unfoldedPortraitEdge
+                  ? Math.max(unfoldedPortraitSidePad, duoTopBar.left + 8)
                   : Math.max(isCompactTop ? 10 : safePadLeft, duoTopBar.left + (isCompactTop ? 4 : 8)),
               right: Math.max(safePadRight, duoTopBar.right + (isCompactTop ? 4 : 8)),
             },
@@ -1897,7 +1898,7 @@ export function PlayerChrome({
               paddingLeft: isDualRightPane
                 ? 12
                 : isUnfoldedPortrait
-                  ? unfoldedPortraitEdge
+                  ? Math.max(unfoldedPortraitSidePad, duoTopBar.left + 8)
                   : Math.max(safePadLeft, duoTopBar.left + 8),
               paddingRight: Math.max(safePadRight, duoTopBar.right + 8),
             },

@@ -134,21 +134,28 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   const rawBarWidth = verticalBar.width || 52;
   const barWidth = Math.max(44, Math.round(rawBarWidth));
   const barLeft = verticalBar.x + (rawBarWidth - barWidth) / 2;
-  // Align top of vertical bar with FloatingTabHeader when there is no top-right camera/status bar (outer landscape).
+  // Align top of vertical bar with FloatingTabHeader when there is no top-right camera/status bar (outer landscape),
+  // while strictly honoring verticalBar.y pushed down by an expanded Dynamic Island / Live Activity.
   const barTop = Math.max(verticalBar.y, topBarInsets.top + 8);
-  const barHeight = Math.max(120, verticalBar.height - (barTop - verticalBar.y));
+  const barHeight = Math.max(96, verticalBar.height - (barTop - verticalBar.y));
   const innerSize = barWidth - BAR_PAD * 2;
   const toolbarCount = hasToolbar ? Math.max(1, countActionElements(activeToolbar?.node)) : 0;
   const baseBtnSize = Math.min(innerSize, 42);
   // Reserve actual bottom tab capsule height so expanded Dynamic Island only compresses gaps
-  // when space is genuinely insufficient — NEVER shrink Back or squash 1-icon pills into ovals.
-  const tabCapsuleReserve =
+  // when space is genuinely insufficient — and never overflows past the bottom edge on compact heights.
+  const minTabReserve =
+    !hiddenTabs && items.length > 0 ? items.length * 32 + BAR_PAD * 2 : 0;
+  const idealTabReserve =
     !hiddenTabs && items.length > 0
       ? duo.isCompact && duo.isLandscape
         ? 236
         : items.length * 48 + 16
       : 0;
-  const availableTopSpace = Math.max(88, barHeight - tabCapsuleReserve - 8);
+  const tabCapsuleReserve =
+    !hiddenTabs && items.length > 0
+      ? Math.min(idealTabReserve, Math.max(minTabReserve, Math.floor(barHeight * 0.56)))
+      : 0;
+  const availableTopSpace = Math.max(56, barHeight - tabCapsuleReserve - 8);
   const topGroupCount = (backAction ? 1 : 0) + (hasModeAction ? 1 : 0) + (hasToolbar ? 1 : 0);
   const backButtonSize = barWidth;
   const modeButtonHeight = hasModeAction ? barWidth : 0;
@@ -188,7 +195,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
     ? Math.min(
         baseBtnSize,
         Math.max(
-          34,
+          30,
           Math.floor(
             (availForToolbarBody - toolbarPadV * 2 - Math.max(0, toolbarCount - 1) * toolbarItemGap) /
               toolbarCount,
@@ -200,7 +207,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   const actionMetrics = useMemo(
     () => ({
       size: resolvedBtnSize,
-      iconSize: resolvedBtnSize <= 36 ? 22 : 24,
+      iconSize: resolvedBtnSize <= 32 ? 20 : resolvedBtnSize <= 36 ? 22 : 24,
     }),
     [resolvedBtnSize],
   );
@@ -214,18 +221,19 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
       )
     : 0;
 
-  // Adapt tab cell height if vertical space is tight (e.g., short landscape outer screen).
+  // Adapt tab cell height cleanly when vertical space shrinks under an expanded Dynamic Island
+  // so top & bottom capsules never overlap each other or overflow off-screen.
+  const topSectionUsedH =
+    targetToolbarH +
+    (backAction ? backButtonSize + topGroupGap : 0) +
+    (hasModeAction ? barWidth + topGroupGap : 0);
   const availForTabs = Math.max(
-    140,
-    barHeight -
-      targetToolbarH -
-      (backAction ? backButtonSize + topGroupGap : 0) -
-      (hasModeAction ? barWidth + topGroupGap : 0) -
-      BAR_PAD * 2,
+    items.length * 30,
+    barHeight - topSectionUsedH - BAR_PAD * 2 - 6,
   );
   const cellSize = Math.min(
     innerSize,
-    Math.max(36, Math.floor(availForTabs / Math.max(1, items.length))),
+    Math.max(30, Math.floor(availForTabs / Math.max(1, items.length))),
   );
 
   const activeIndex = Math.max(

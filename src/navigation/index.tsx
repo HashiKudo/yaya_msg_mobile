@@ -514,7 +514,13 @@ const PresenceProbeStackScreen = withPageMotion(
   10,
   true,
 );
-const GlobalFeedStackScreen = withPageMotion(GlobalFeedScreen, ui.motion.stackDuration, 10, true);
+const GlobalFeedStackScreen = withPageMotion(
+  GlobalFeedScreen,
+  ui.motion.stackDuration,
+  10,
+  true,
+  true,
+);
 const AccountCenterStackScreen = withPageMotion(
   AccountCenterScreen,
   ui.motion.stackDuration,

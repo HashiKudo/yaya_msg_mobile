@@ -12,6 +12,7 @@ import {
 import { useI18n } from '../i18n';
 import { fontFamily, usePalette } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassContainer } from 'react-native-liquid-glassmorphism';
 import { ScalePressable } from './Motion';
 import { GlassSurface } from './GlassSurface';
 import { FLOATING_BAR_HEIGHT } from './FloatingTabHeader';
@@ -40,6 +41,36 @@ interface Props {
    */
   paneRole?: 'full' | 'master' | 'detail';
   frostedOnly?: boolean;
+  /**
+   * Set true when ScreenHeader is rendered inside a fullBleedStage screen (not wrapped by
+   * DuoContentStage) so it applies full stage + topBarInsets horizontal clearance automatically.
+   */
+  fullBleed?: boolean;
+  /**
+   * Render each child passed in `right` as an independent circular glass button with spacing
+   * instead of grouping them into one shared capsule.
+   */
+  separateRightActions?: boolean;
+}
+
+function flattenRightActions(node: React.ReactNode): React.ReactElement[] {
+  const out: React.ReactElement[] = [];
+  const visit = (cur: React.ReactNode) => {
+    if (cur == null || typeof cur === 'boolean') return;
+    if (Array.isArray(cur)) {
+      for (const child of cur) visit(child);
+      return;
+    }
+    if (React.isValidElement(cur)) {
+      if (cur.type === React.Fragment) {
+        visit((cur.props as { children?: React.ReactNode }).children);
+      } else {
+        out.push(cur);
+      }
+    }
+  };
+  visit(node);
+  return out;
 }
 
 export default function ScreenHeader({
@@ -56,6 +87,8 @@ export default function ScreenHeader({
   hideBack,
   paneRole = 'full',
   frostedOnly,
+  fullBleed = false,
+  separateRightActions = false,
 }: Props) {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
@@ -115,12 +148,30 @@ export default function ScreenHeader({
   }, [portalRightToVerticalBar, isFocused, right, portalId]);
 
   const topPad = topBarInsets.top + 8;
-  // ScreenHeader is rendered inside the Navigation content stage which already applies stageInsets.
+  const isSlabIphone = Platform.OS === 'ios' && !duo.isUnfolded && !isVerticalBar;
+  const baseSidePad = fullBleed && isSlabIphone ? 16 : 12;
+  // ScreenHeader is rendered inside the Navigation content stage which already applies stageInsets
+  // unless `fullBleed` is enabled on a fullBleedStage screen.
   const extraLeft = paneRole === 'detail' ? 0 : Math.max(0, topBarInsets.left - stageInsets.left);
   const extraRight =
     paneRole === 'master' ? 0 : Math.max(0, topBarInsets.right - stageInsets.right);
-  const padLeft = extraLeft > 0 ? extraLeft + 8 : 12;
-  const padRight = extraRight > 0 ? extraRight + 8 : 12;
+  const padLeft = fullBleed
+    ? Math.max(
+        stageInsets.left > 0 ? stageInsets.left + 12 : baseSidePad,
+        topBarInsets.left > 0 ? topBarInsets.left + 8 : baseSidePad,
+      )
+    : extraLeft > 0
+      ? extraLeft + 8
+      : 12;
+  const padRight = fullBleed
+    ? Math.max(
+        stageInsets.right > 0 ? stageInsets.right + 12 : baseSidePad,
+        topBarInsets.right > 0 ? topBarInsets.right + 8 : baseSidePad,
+      )
+    : extraRight > 0
+      ? extraRight + 8
+      : 12;
+  const separatedActions = separateRightActions && right ? flattenRightActions(right) : null;
 
   const titleShadow = overlay
     ? {
@@ -217,14 +268,32 @@ export default function ScreenHeader({
         </View>
 
         {right && !portalRightToVerticalBar ? (
-          <GlassSurface
-            role="bar"
-            radius={FLOATING_BAR_HEIGHT / 2}
-            frostedOnly={frostedOnly}
-            style={[styles.rightGlass, styles.islandShadow]}
-          >
-            {right}
-          </GlassSurface>
+          separatedActions && separatedActions.length > 0 ? (
+            <LiquidGlassContainer spacing={10}>
+              <View style={styles.iosSeparateRightRow}>
+                {separatedActions.map((action, idx) => (
+                  <GlassSurface
+                    key={action.key ?? idx}
+                    role="bar"
+                    radius={FLOATING_BAR_HEIGHT / 2}
+                    frostedOnly={frostedOnly}
+                    style={[styles.iosRightCircle, styles.islandShadow]}
+                  >
+                    {action}
+                  </GlassSurface>
+                ))}
+              </View>
+            </LiquidGlassContainer>
+          ) : (
+            <GlassSurface
+              role="bar"
+              radius={FLOATING_BAR_HEIGHT / 2}
+              frostedOnly={frostedOnly}
+              style={[styles.rightGlass, styles.islandShadow]}
+            >
+              {right}
+            </GlassSurface>
+          )
         ) : null}
       </View>
     );
@@ -294,16 +363,36 @@ export default function ScreenHeader({
       </ScalePressable>
 
       {right ? (
-        <View style={[styles.islandShadow, styles.islandContour, { borderColor: outerContourColor }]}>
-          <GlassSurface
-            role="dock"
-            radius={FLOATING_BAR_HEIGHT / 2}
-            frostedOnly={frostedOnly}
-            style={[styles.rightGlass, { borderColor: innerRimColor }]}
-          >
-            {right}
-          </GlassSurface>
-        </View>
+        separatedActions && separatedActions.length > 0 ? (
+          <View style={styles.androidSeparateRightRow}>
+            {separatedActions.map((action, idx) => (
+              <View
+                key={action.key ?? idx}
+                style={[styles.islandShadow, styles.islandContour, { borderColor: outerContourColor }]}
+              >
+                <GlassSurface
+                  role="dock"
+                  radius={FLOATING_BAR_HEIGHT / 2}
+                  frostedOnly={frostedOnly}
+                  style={[styles.rightCircle, { borderColor: innerRimColor }]}
+                >
+                  {action}
+                </GlassSurface>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={[styles.islandShadow, styles.islandContour, { borderColor: outerContourColor }]}>
+            <GlassSurface
+              role="dock"
+              radius={FLOATING_BAR_HEIGHT / 2}
+              frostedOnly={frostedOnly}
+              style={[styles.rightGlass, { borderColor: innerRimColor }]}
+            >
+              {right}
+            </GlassSurface>
+          </View>
+        )
       ) : null}
     </View>
   );
@@ -359,6 +448,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
+    flexShrink: 0,
+  },
+  rightCircle: {
+    width: FLOATING_BAR_HEIGHT,
+    height: FLOATING_BAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  iosSeparateRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flexShrink: 0,
+  },
+  androidSeparateRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  iosRightCircle: {
+    width: FLOATING_BAR_HEIGHT,
+    height: FLOATING_BAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
     flexShrink: 0,
   },
   leading: { alignItems: 'center', justifyContent: 'center' },

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import React
 import UIKit
@@ -104,8 +105,11 @@ private final class DuoLayoutObserverView: UIView {
   private var hingeStatus: String = "unknown"
   private var hingeAngle: Double = 0
   private var traitRegistration: AnyObject?
-  private var lastLayoutBounds: CGRect = .zero
-  private var lastLayoutSafeArea: UIEdgeInsets = .zero
+  private var barGuideProbesInstalled = false
+  private var topBarGuideProbe: UIView?
+  private var leftBarGuideProbe: UIView?
+  private var rightBarGuideProbe: UIView?
+  private var pendingReprobeWorkItems: [DispatchWorkItem] = []
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -119,17 +123,42 @@ private final class DuoLayoutObserverView: UIView {
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    for item in pendingReprobeWorkItems {
+      item.cancel()
+    }
+    pendingReprobeWorkItems.removeAll()
   }
 
   private func setupObservers() {
-    NotificationCenter.default.addObserver(
+    let nc = NotificationCenter.default
+    nc.addObserver(
       self,
       selector: #selector(handleStatusBarOrSceneChange),
       name: UIApplication.didChangeStatusBarFrameNotification,
       object: nil
     )
+    nc.addObserver(
+      self,
+      selector: #selector(handleDynamicIslandTransientEvent),
+      name: UIScreen.capturedDidChangeNotification,
+      object: nil
+    )
+    nc.addObserver(
+      self,
+      selector: #selector(handleDynamicIslandTransientEvent),
+      name: AVAudioSession.routeChangeNotification,
+      object: nil
+    )
+    nc.addObserver(
+      self,
+      selector: #selector(handleDynamicIslandTransientEvent),
+      name: UIApplication.didBecomeActiveNotification,
+      object: nil
+    )
 
     if #available(iOS 27.1, *) {
+      installBarLayoutGuideProbes()
+
       let interaction = UIHingeInteraction { [weak self] _, update in
         guard let self else { return }
         if let hinge = update.hinge {
@@ -148,6 +177,7 @@ private final class DuoLayoutObserverView: UIView {
           self.hingeStatus = "unknown"
           self.hingeAngle = 0
         }
+        self.setNeedsLayout()
         self.refreshNow()
       }
       addInteraction(interaction)
@@ -158,6 +188,7 @@ private final class DuoLayoutObserverView: UIView {
       ]
       traits.append(contentsOf: UITraitCollection.systemTraitsAffectingVerticalBarEdge)
       traitRegistration = registerForTraitChanges(traits) { (self: DuoLayoutObserverView, _) in
+        self.setNeedsLayout()
         self.refreshNow()
       }
     } else if #available(iOS 17.0, *) {
@@ -165,34 +196,91 @@ private final class DuoLayoutObserverView: UIView {
         UITraitHorizontalSizeClass.self,
         UITraitVerticalSizeClass.self,
       ]) { (self: DuoLayoutObserverView, _) in
+        self.setNeedsLayout()
         self.refreshNow()
       }
     }
   }
 
+  @available(iOS 27.1, *)
+  private func installBarLayoutGuideProbes() {
+    guard !barGuideProbesInstalled else { return }
+    barGuideProbesInstalled = true
+
+    func makeProbe(for edge: UIRectEdge) -> UIView {
+      let guide: UILayoutGuide
+      if #available(iOS 27.2, *) {
+        guide = layoutGuide(for: .bar(onEdge: edge))
+      } else {
+        guide = layoutGuide(for: .bar(onEdge: edge, extent: edge == .top ? 44 : 52))
+      }
+      let probe = UIView(frame: .zero)
+      probe.translatesAutoresizingMaskIntoConstraints = false
+      probe.isUserInteractionEnabled = false
+      probe.isHidden = true
+      probe.backgroundColor = .clear
+      addSubview(probe)
+      NSLayoutConstraint.activate([
+        probe.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+        probe.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+        probe.topAnchor.constraint(equalTo: guide.topAnchor),
+        probe.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+      ])
+      return probe
+    }
+
+    topBarGuideProbe = makeProbe(for: .top)
+    leftBarGuideProbe = makeProbe(for: .left)
+    rightBarGuideProbe = makeProbe(for: .right)
+  }
+
   @objc private func handleStatusBarOrSceneChange() {
+    setNeedsLayout()
     refreshNow()
+  }
+
+  @objc private func handleDynamicIslandTransientEvent() {
+    setNeedsLayout()
+    refreshNow()
+    scheduleReprobes()
+  }
+
+  private func scheduleReprobes() {
+    for item in pendingReprobeWorkItems {
+      item.cancel()
+    }
+    pendingReprobeWorkItems.removeAll()
+    for delay in [0.15, 0.5, 1.2] {
+      let item = DispatchWorkItem { [weak self] in
+        guard let self else { return }
+        self.setNeedsLayout()
+        self.refreshNow()
+      }
+      pendingReprobeWorkItems.append(item)
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    setNeedsLayout()
     refreshNow()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    if bounds.equalTo(lastLayoutBounds) && safeAreaInsets == lastLayoutSafeArea {
-      return
-    }
-    lastLayoutBounds = bounds
-    lastLayoutSafeArea = safeAreaInsets
+    // IMPORTANT: Do NOT early-return when bounds & safeAreaInsets are unchanged!
+    // Dynamic Island / Live Activity / screen-recording expansions update UIKit's
+    // .bar(onEdge:) layout guides and reservedRegions(kind: .occlusion) without
+    // changing window bounds or safeAreaInsets. Reading them unconditionally inside
+    // layoutSubviews() keeps UIKit's automatic invalidation loop alive, while
+    // DuoLayoutTracker.handleMetrics deduplicates identical payloads by key.
     refreshNow()
   }
 
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
-    lastLayoutBounds = bounds
-    lastLayoutSafeArea = safeAreaInsets
+    setNeedsLayout()
     refreshNow()
   }
 
@@ -205,7 +293,7 @@ private final class DuoLayoutObserverView: UIView {
     var topBarTop = safe.top
     var topBarLeft = safe.left
     var topBarRight = safe.right
-    var bottomBarBottom = safe.bottom
+    let bottomBarBottom = safe.bottom
     var bottomBarLeft = safe.left
     var bottomBarRight = safe.right
 
@@ -229,7 +317,7 @@ private final class DuoLayoutObserverView: UIView {
         verticalBarEdge = "none"
       }
 
-      let allOcclusions = reservedRegions(kind: .occlusion)
+      let allOcclusions = reservedRegions(kind: .occlusion, options: [.includeInactive])
       let activeOcclusions = allOcclusions.filter { $0.isActive }
       for region in activeOcclusions {
         let f = region.frame
@@ -254,6 +342,13 @@ private final class DuoLayoutObserverView: UIView {
         ])
       }
 
+      let topBarRegion: UIEdgeInsets
+      if #available(iOS 27.2, *) {
+        topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top))
+      } else {
+        topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: 44))
+      }
+
       if verticalBarEdge != "none" {
         // Apple HIG (iPhone Duo): toolbars and tab bars sit OUTSIDE the safe area along
         // verticalBarEdge, directly below and strictly centered on the outer camera & vertical status bar.
@@ -272,7 +367,7 @@ private final class DuoLayoutObserverView: UIView {
         let regionH = bounds.height - barEdgeInsets.top - barEdgeInsets.bottom
 
         let safeSideInset = isLeading ? safe.left : safe.right
-        let hasBracketedBarRegion = (regionW >= 36 && regionW <= 76 && regionH >= 120)
+        let hasBracketedBarRegion = (regionW >= 36 && regionW <= 76 && regionH >= 96)
 
         var barWidth: CGFloat = 52
         var barTop: CGFloat = max(safe.top + 8, 56)
@@ -280,18 +375,18 @@ private final class DuoLayoutObserverView: UIView {
 
         if hasBracketedBarRegion {
           barWidth = min(56, max(46, regionW))
-          if regionY >= 0 && regionY < bounds.height * 0.65 {
+          if regionY >= 0 && regionY < bounds.height * 0.78 {
             barTop = max(regionY, 8)
           }
           let rawBottom = bounds.height - (regionY + regionH)
-          if rawBottom >= 0 && rawBottom < bounds.height * 0.4 {
+          if rawBottom >= 0 && rawBottom < bounds.height * 0.45 {
             barBottomMargin = max(rawBottom, 10)
           }
         } else {
-          if barEdgeInsets.top > 8 && barEdgeInsets.top < bounds.height * 0.65 {
+          if barEdgeInsets.top > 8 && barEdgeInsets.top < bounds.height * 0.78 {
             barTop = max(barTop, barEdgeInsets.top)
           }
-          if barEdgeInsets.bottom > 4 && barEdgeInsets.bottom < bounds.height * 0.4 {
+          if barEdgeInsets.bottom > 4 && barEdgeInsets.bottom < bounds.height * 0.45 {
             barBottomMargin = max(barBottomMargin, barEdgeInsets.bottom)
           }
           if safeSideInset >= 44 && safeSideInset <= 120 {
@@ -299,7 +394,16 @@ private final class DuoLayoutObserverView: UIView {
           }
         }
 
-        // Collect occlusions (both active and hardware cutouts) on the bar side.
+        // Also check the live Auto Layout probe frame for this side bar in case UIKit
+        // updated the layoutGuide frame directly during a Dynamic Island expansion.
+        if let sideProbe = isLeading ? leftBarGuideProbe : rightBarGuideProbe,
+           !sideProbe.frame.isEmpty,
+           sideProbe.frame.minY > 8,
+           sideProbe.frame.minY < bounds.height * 0.78 {
+          barTop = max(barTop, sideProbe.frame.minY)
+        }
+
+        // Collect occlusions (both active Live Activities / Dynamic Island and hardware cutouts) on the bar side.
         var edgeOcclusionInset: CGFloat = 0
         var tightCutoutCenterX: CGFloat? = nil
         for region in allOcclusions {
@@ -311,13 +415,15 @@ private final class DuoLayoutObserverView: UIView {
           guard onBarSide else { continue }
 
           if region.isActive {
-            edgeOcclusionInset = max(
-              edgeOcclusionInset,
-              isLeading ? f.maxX : (bounds.width - f.minX)
-            )
-            if f.minY < bounds.height * 0.45 {
+            // Only expand strip width for occlusions that stay within the side bar corridor
+            // (wide top banners are handled by topBarTop avoidance below instead of crushing content width).
+            let rawSideExtent = isLeading ? f.maxX : (bounds.width - f.minX)
+            if rawSideExtent <= min(132, bounds.width * 0.34) {
+              edgeOcclusionInset = max(edgeOcclusionInset, rawSideExtent)
+            }
+            if f.midY < bounds.height * 0.72 {
               barTop = max(barTop, f.maxY + 8)
-            } else if f.maxY > bounds.height * 0.55 {
+            } else {
               barBottomMargin = max(barBottomMargin, bounds.height - f.minY + 8)
             }
           }
@@ -331,20 +437,23 @@ private final class DuoLayoutObserverView: UIView {
         var statusBarCenterX: CGFloat? = nil
         if let win = window, let rawSb = win.windowScene?.statusBarManager?.statusBarFrame, !rawSb.isEmpty {
           let sb = win.convert(rawSb, to: self)
-          let isVertSb = sb.height > sb.width && sb.width >= 20 && sb.width <= 88
+          let isVertSb = sb.height > sb.width && sb.width >= 20 && sb.width <= 112
           let sbOnBarSide = isLeading
             ? (sb.minX < bounds.width * 0.4)
             : (sb.maxX > bounds.width * 0.6)
           let sbNotFlush = isLeading ? (sb.minX >= 4) : (sb.maxX <= bounds.width - 4)
           if isVertSb && sbOnBarSide {
-            if sb.maxY < bounds.height * 0.45 {
+            if sb.minY < bounds.height * 0.5 && sb.maxY < bounds.height * 0.78 {
               barTop = max(barTop, sb.maxY + 8)
             }
-            if sbNotFlush {
+            if sbNotFlush && sb.width <= 88 {
               statusBarCenterX = sb.midX
             }
           }
         }
+
+        // Never let barTop push the vertical bar off the bottom edge even under extreme Live Activity height.
+        barTop = min(barTop, max(8, bounds.height - barBottomMargin - 96))
 
         let barCenterX: CGFloat
         if let occMid = tightCutoutCenterX {
@@ -396,100 +505,208 @@ private final class DuoLayoutObserverView: UIView {
 
         topBarTop = max(topBarTop, cornerV.top, minTopBreathing)
 
+        let baseTopLeft: CGFloat
+        let baseTopRight: CGFloat
         if isLeading {
           let oppRight = max(safe.right, cornerH.right, minOppositeBreathing)
           contentLeft = max(contentLeft, stripTotal)
-          topBarLeft = max(topBarLeft, stripTotal)
+          baseTopLeft = max(topBarLeft, stripTotal)
           bottomBarLeft = max(bottomBarLeft, stripTotal)
           contentRight = max(contentRight, oppRight)
-          topBarRight = max(topBarRight, oppRight)
+          baseTopRight = max(topBarRight, oppRight)
           bottomBarRight = max(bottomBarRight, oppRight)
         } else {
           let oppLeft = max(safe.left, cornerH.left, minOppositeBreathing)
           contentRight = max(contentRight, stripTotal)
-          topBarRight = max(topBarRight, stripTotal)
+          baseTopRight = max(topBarRight, stripTotal)
           bottomBarRight = max(bottomBarRight, stripTotal)
           contentLeft = max(contentLeft, oppLeft)
-          topBarLeft = max(topBarLeft, oppLeft)
+          baseTopLeft = max(topBarLeft, oppLeft)
           bottomBarLeft = max(bottomBarLeft, oppLeft)
+        }
+        topBarLeft = baseTopLeft
+        topBarRight = baseTopRight
+
+        // Guard top floating buttons in vertical-bar postures against an expanded Dynamic Island,
+        // screen-recording pill, or Bluetooth/device banner encroaching into the top bar row.
+        let topRowBottom = topBarTop + 52
+        var extraTopLeft = baseTopLeft
+        var extraTopRight = baseTopRight
+        var topDropY: CGFloat = topBarTop
+        var mustDropTopBar = false
+        for region in activeOcclusions {
+          let f = region.frame
+          guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
+          // Skip occlusions strictly contained inside the vertical bar strip (already avoided by stripTotal).
+          let strictlyInVerticalStrip = isLeading
+            ? (f.maxX <= stripTotal + 2)
+            : (f.minX >= bounds.width - stripTotal - 2)
+          if strictlyInVerticalStrip { continue }
+          guard f.minY < topRowBottom && f.maxY > 0 else { continue }
+
+          let crossesCenter = f.minX < bounds.width * 0.42 && f.maxX > bounds.width * 0.58
+          if crossesCenter {
+            mustDropTopBar = true
+            topDropY = max(topDropY, f.maxY + 4)
+          } else if f.minX >= bounds.width * 0.42 {
+            extraTopRight = max(extraTopRight, bounds.width - f.minX + 10)
+            topDropY = max(topDropY, f.maxY + 4)
+          } else {
+            extraTopLeft = max(extraTopLeft, f.maxX + 10)
+            topDropY = max(topDropY, f.maxY + 4)
+          }
+        }
+        if topBarRegion.top > topBarTop + 4 && topBarRegion.top < bounds.height * 0.35 {
+          mustDropTopBar = true
+          topDropY = max(topDropY, topBarRegion.top + 2)
+        }
+        let minTopBarUsableW: CGFloat = isUnfoldedCanvas ? 320 : 220
+        if mustDropTopBar || (bounds.width - extraTopLeft - extraTopRight < minTopBarUsableW) {
+          topBarTop = max(topBarTop, topDropY)
+          topBarLeft = baseTopLeft
+          topBarRight = baseTopRight
+        } else {
+          topBarLeft = extraTopLeft
+          topBarRight = extraTopRight
         }
       } else {
         // Horizontal bars mode:
         // Only unfolded iPhone Duo inner screen (min(width, height) >= 600) needs corner-adapted
-        // side insets and top-right status indicator clearance. Standard slab iPhones use their
-        // native safeAreaInsets directly (0 on left/right in portrait) so every screen's built-in
-        // horizontal padding matches the bottom native UITabBar width without extra outer margins.
+        // side insets and top-right status indicator clearance. Standard slab / folded iPhones
+        // keep native horizontal safeAreaInsets (0 in portrait) while still dropping topBarTop
+        // if an active Dynamic Island / Live Activity expands below safeArea.top.
         let isUnfoldedInner = min(bounds.width, bounds.height) >= 600
         let isUnfoldedPortrait = isUnfoldedInner && bounds.width >= 600
+        let topBandScanLimit = max(safe.top, 84) + 32
+
         if isUnfoldedInner {
           let cornerH = edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
           let minSideCorner: CGFloat = isUnfoldedPortrait ? 8 : 0
-          contentLeft = max(contentLeft, cornerH.left, minSideCorner)
-          contentRight = max(contentRight, cornerH.right, minSideCorner)
-          topBarLeft = max(topBarLeft, cornerH.left, minSideCorner)
-          topBarRight = max(topBarRight, cornerH.right, minSideCorner)
+          let baseLeft = max(contentLeft, cornerH.left, minSideCorner)
+          let baseRight = max(contentRight, cornerH.right, minSideCorner)
+          contentLeft = baseLeft
+          contentRight = baseRight
           bottomBarLeft = max(bottomBarLeft, cornerH.left, minSideCorner)
           bottomBarRight = max(bottomBarRight, cornerH.right, minSideCorner)
 
-          // Query Apple's official .bar(onEdge: .top) region for real-time status bar + Live Activity clearance.
-          let topBarRegion: UIEdgeInsets
-          if #available(iOS 27.2, *) {
-            topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top))
-          } else {
-            topBarRegion = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: 44))
-          }
-
-          let topBandScanLimit = max(safe.top, 84) + 24
           var rightStatusClearance: CGFloat = 0
           var leftStatusClearance: CGFloat = 0
+          var maxActiveTopOcclusionBottom: CGFloat = 0
           var hasCenterTopOcclusion = false
 
           for region in allOcclusions {
             let f = region.frame
             guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
             guard f.minY < topBandScanLimit && f.maxY > 0 else { continue }
-            guard region.isActive || f.maxY <= topBandScanLimit else { continue }
+            guard region.isActive || f.maxY <= max(safe.top, 64) + 8 else { continue }
 
-            if f.minX >= bounds.width * 0.32 {
-              rightStatusClearance = max(rightStatusClearance, bounds.width - f.minX + 10)
-            } else if f.maxX <= bounds.width * 0.68 {
-              leftStatusClearance = max(leftStatusClearance, f.maxX + 10)
+            if region.isActive {
+              maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, f.maxY)
+            }
+
+            if f.minX >= bounds.width * 0.35 {
+              rightStatusClearance = max(rightStatusClearance, bounds.width - f.minX + 12)
+            } else if f.maxX <= bounds.width * 0.65 {
+              leftStatusClearance = max(leftStatusClearance, f.maxX + 12)
             } else {
               hasCenterTopOcclusion = true
-              topBarTop = max(topBarTop, f.maxY)
+              maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, f.maxY)
             }
           }
 
           if let win = window, let rawSb = win.windowScene?.statusBarManager?.statusBarFrame, !rawSb.isEmpty {
             let sb = win.convert(rawSb, to: self)
-            if sb.minY < topBandScanLimit && sb.height > 0 && sb.height <= 96 {
-              if sb.minX >= bounds.width * 0.32 && sb.width < bounds.width * 0.68 {
-                rightStatusClearance = max(rightStatusClearance, bounds.width - sb.minX + 10)
-              } else if sb.maxX <= bounds.width * 0.68 && sb.width < bounds.width * 0.68 {
-                leftStatusClearance = max(leftStatusClearance, sb.maxX + 10)
+            if sb.minY < topBandScanLimit && sb.height > 0 && sb.height <= 120 {
+              if sb.height > safe.top + 4 {
+                maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, sb.maxY)
+              }
+              if sb.minX >= bounds.width * 0.35 && sb.width < bounds.width * 0.65 {
+                rightStatusClearance = max(rightStatusClearance, bounds.width - sb.minX + 12)
+              } else if sb.maxX <= bounds.width * 0.65 && sb.width < bounds.width * 0.65 {
+                leftStatusClearance = max(leftStatusClearance, sb.maxX + 12)
+              } else if sb.width >= bounds.width * 0.65 && sb.height > 54 {
+                hasCenterTopOcclusion = true
+                maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, sb.maxY)
               }
             }
           }
 
-          if topBarRegion.right > 0 && topBarRegion.right < bounds.width * 0.65 {
-            rightStatusClearance = max(rightStatusClearance, topBarRegion.right + 8)
+          // Inspect Apple's official .bar(onEdge: .top) region AND live probe frame for real-time
+          // status bar + Dynamic Island / Live Activity clearance on all sides.
+          if topBarRegion.right > 0 {
+            if topBarRegion.right < bounds.width * 0.65 {
+              rightStatusClearance = max(rightStatusClearance, topBarRegion.right + 10)
+            } else {
+              hasCenterTopOcclusion = true
+            }
           }
-          if topBarRegion.left > 0 && topBarRegion.left < bounds.width * 0.45 {
-            leftStatusClearance = max(leftStatusClearance, topBarRegion.left + 8)
+          if topBarRegion.left > 0 {
+            if topBarRegion.left < bounds.width * 0.45 {
+              leftStatusClearance = max(leftStatusClearance, topBarRegion.left + 10)
+            } else {
+              hasCenterTopOcclusion = true
+            }
+          }
+          if topBarRegion.top > safe.top + 4 && topBarRegion.top < bounds.height * 0.35 {
+            maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, topBarRegion.top)
+          }
+          if let topProbe = topBarGuideProbe, !topProbe.frame.isEmpty {
+            let probeRight = bounds.width - topProbe.frame.maxX
+            let probeLeft = topProbe.frame.minX
+            if probeRight > 0 && probeRight < bounds.width * 0.65 {
+              rightStatusClearance = max(rightStatusClearance, probeRight + 10)
+            } else if probeRight >= bounds.width * 0.65 {
+              hasCenterTopOcclusion = true
+            }
+            if probeLeft > 0 && probeLeft < bounds.width * 0.45 {
+              leftStatusClearance = max(leftStatusClearance, probeLeft + 10)
+            }
+            if topProbe.frame.minY > safe.top + 4 && topProbe.frame.minY < bounds.height * 0.35 {
+              maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, topProbe.frame.minY)
+            }
           }
 
-          topBarLeft = max(topBarLeft, leftStatusClearance)
-          topBarRight = max(topBarRight, rightStatusClearance)
+          let candidateLeft = max(baseLeft, leftStatusClearance)
+          let candidateRight = max(baseRight, rightStatusClearance, isUnfoldedPortrait ? 144 : 0)
+          let availableInlineWidth = bounds.width - candidateLeft - candidateRight
+          let tallerThanStatusBand = maxActiveTopOcclusionBottom > max(safe.top, 60) + 6
 
           // iPhone Duo unfolded inner display in portrait:
-          // Place the 44pt floating bar vertically centered inside the top horizontal status band,
-          // automatically reserving trailing clearance for the status indicator & any active Live Activity.
-          if isUnfoldedPortrait && safe.top >= 44 && !hasCenterTopOcclusion {
+          // Keep the 44pt floating bar inline inside the top status band ONLY when Dynamic Island /
+          // Live Activity stays within the status band height and leaves >= 340pt of usable width;
+          // otherwise automatically drop the bar cleanly below the expanded Dynamic Island.
+          if isUnfoldedPortrait && safe.top >= 44 && !hasCenterTopOcclusion && !tallerThanStatusBand && availableInlineWidth >= 340 {
             let bandH = safe.top
             let pillTop = max(10, ((bandH - 44) / 2).rounded() + 4)
             topBarTop = max(2, pillTop - 8)
-            topBarRight = max(topBarRight, 144)
+            topBarLeft = candidateLeft
+            topBarRight = candidateRight
+          } else {
+            topBarTop = max(safe.top, maxActiveTopOcclusionBottom > 0 ? (maxActiveTopOcclusionBottom + 4) : safe.top)
+            topBarLeft = baseLeft
+            topBarRight = baseRight
           }
+        } else {
+          // Compact / folded / standard iPhone in horizontal-bar posture:
+          // Drop topBarTop whenever an active Dynamic Island / Live Activity / recording banner
+          // extends deeper than safeAreaInsets.top so top buttons are never covered.
+          var maxActiveTopBottom = safe.top
+          for region in activeOcclusions {
+            let f = region.frame
+            guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
+            guard f.minY < topBandScanLimit && f.maxY > safe.top + 1 else { continue }
+            maxActiveTopBottom = max(maxActiveTopBottom, f.maxY + 4)
+          }
+          if topBarRegion.top > safe.top + 2 && topBarRegion.top < bounds.height * 0.35 {
+            maxActiveTopBottom = max(maxActiveTopBottom, topBarRegion.top + 2)
+          }
+          if let topProbe = topBarGuideProbe,
+             !topProbe.frame.isEmpty,
+             topProbe.frame.minY > safe.top + 2,
+             topProbe.frame.minY < bounds.height * 0.35 {
+            maxActiveTopBottom = max(maxActiveTopBottom, topProbe.frame.minY + 2)
+          }
+          topBarTop = max(topBarTop, maxActiveTopBottom)
         }
       }
     }

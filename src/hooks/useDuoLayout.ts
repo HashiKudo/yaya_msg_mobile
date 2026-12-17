@@ -140,7 +140,10 @@ export function useDuoLayout(): DuoLayoutInfo {
           right: Math.max(safeInsets.right, native.topBar.right),
         }
       : {
-          top: safeInsets.top,
+          top:
+            Platform.OS === 'ios' && native
+              ? Math.max(safeInsets.top, native.topBar.top)
+              : safeInsets.top,
           left: safeInsets.left,
           right: safeInsets.right,
         };
