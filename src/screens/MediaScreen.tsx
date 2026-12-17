@@ -2858,39 +2858,53 @@ export default function MediaScreen() {
           supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
           onRequestClose={() => setGiftVisible(false)}
         >
-          <View
-            style={[
-              styles.modalShade,
-              { backgroundColor: 'transparent' },
-            ]}
-          >
-            <Pressable style={StyleSheet.absoluteFill} onPress={() => setGiftVisible(false)} />
-            {(() => {
-              const iosSheetInk = (
-                Platform.OS === 'ios' ? PlatformColor('label') : liveSheetPalette.label
-              ) as unknown as string;
-              const iosPriceTint =
-                Platform.OS === 'ios' ? '#FF7EA0' : liveSheetPalette.tint;
-              const giftSheetBody = (
-                <>
-                  <View style={styles.sheetHandle} />
-                  <View style={styles.giftHeader}>
-                    <View style={styles.giftHeaderLeft}>
-                      <Text style={[styles.giftTitle, { color: iosSheetInk }]}>
-                        {t('直播送礼')}
+          {(() => {
+            const isGiftLandscape = screen.width > screen.height;
+            const giftGridMaxH = isGiftLandscape
+              ? Math.max(108, Math.round(screen.height * 0.42))
+              : Math.min(340, Math.round(screen.height * 0.42));
+            const effectiveGiftGridMaxH = tabletopSheetMaxH
+              ? Math.min(giftGridMaxH, Math.max(120, tabletopSheetMaxH - 180))
+              : giftGridMaxH;
+            const iosSheetInk = (
+              Platform.OS === 'ios' ? PlatformColor('label') : liveSheetPalette.label
+            ) as unknown as string;
+            const iosPriceTint =
+              Platform.OS === 'ios' ? '#FF7EA0' : liveSheetPalette.tint;
+            const giftSheetBody = (
+              <>
+                {!isGiftLandscape ? <View style={styles.sheetHandle} /> : null}
+                <View style={styles.giftHeader}>
+                  <View style={styles.giftHeaderLeft}>
+                    <Text style={[styles.giftTitle, { color: iosSheetInk }]}>
+                      {t('直播送礼')}
+                    </Text>
+                    {balance ? (
+                      <Text
+                        style={[
+                          styles.giftBalanceText,
+                          { color: liveSheetPalette.tint },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {t('{count} 鸡腿', { count: balance })}
                       </Text>
-                      {balance ? (
-                        <Text
-                          style={[
-                            styles.giftBalanceText,
-                            { color: liveSheetPalette.tint },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {t('{count} 鸡腿', { count: balance })}
+                    ) : null}
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    {isGiftLandscape ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          setGiftVisible(false);
+                          (navigation as any).navigate('RechargeScreen');
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.rechargeText, { color: iosPriceTint }]}>
+                          {t('余额不足？去充值鸡腿')}
                         </Text>
-                      ) : null}
-                    </View>
+                      </TouchableOpacity>
+                    ) : null}
                     <TouchableOpacity
                       onPress={() => setGiftVisible(false)}
                       activeOpacity={0.7}
@@ -2927,251 +2941,226 @@ export default function MediaScreen() {
                       )}
                     </TouchableOpacity>
                   </View>
-                  {giftStatus && !gifts.length ? (
-                    <Text
-                      style={[
-                        styles.giftStatus,
-                        {
-                          color:
-                            Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary,
-                          opacity: Platform.OS === 'ios' ? 0.84 : 1,
-                          fontWeight: Platform.OS === 'ios' ? '600' : '400',
-                        },
-                      ]}
-                    >
-                      {giftStatus}
-                    </Text>
-                  ) : null}
-                  <ScrollView
+                </View>
+                {giftStatus && !gifts.length ? (
+                  <Text
                     style={[
-                      styles.giftGrid,
-                      Platform.OS === 'ios' && styles.iosSheetScrollBleed,
-                      tabletopSheetMaxH
-                        ? { maxHeight: Math.max(120, tabletopSheetMaxH - 180) }
-                        : null,
+                      styles.giftStatus,
+                      {
+                        color:
+                          Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary,
+                        opacity: Platform.OS === 'ios' ? 0.84 : 1,
+                        fontWeight: Platform.OS === 'ios' ? '600' : '400',
+                      },
                     ]}
-                    contentContainerStyle={
-                      Platform.OS === 'ios' ? styles.iosSheetScrollContent : undefined
-                    }
-                    showsVerticalScrollIndicator={false}
                   >
-                    <View style={styles.giftGridInner}>
-                      {gifts.map((gift, gIdx) => {
-                        const active =
-                          String(selectedGift?.giftId || selectedGift?.id) ===
-                          String(gift.giftId || gift.id);
-                        if (Platform.OS === 'ios') {
-                          return (
-                            <TouchableOpacity
-                              key={`${String(gift.giftId || gift.id || 'g')}-${gIdx}`}
-                              style={{ width: '31%' }}
-                              onPress={() => setSelectedGift(gift)}
-                              activeOpacity={0.85}
-                            >
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={16}
-                                tintColor={active ? liveSheetPalette.tint : undefined}
-                                style={[
-                                  styles.giftItem,
-                                  {
-                                    width: '100%',
-                                    borderWidth: 0,
-                                    backgroundColor: 'transparent',
-                                    overflow: 'visible',
-                                  },
-                                ]}
-                              >
-                                {giftImage(gift) ? (
-                                  <NetworkImage
-                                    source={{ uri: giftImage(gift) }}
-                                    style={styles.giftImage}
-                                    thumbnail={96}
-                                  />
-                                ) : (
-                                  <View
-                                    style={[
-                                      styles.giftImage,
-                                      { backgroundColor: 'rgba(255,255,255,0.14)' },
-                                    ]}
-                                  />
-                                )}
-                                <Text
-                                  style={[
-                                    styles.giftName,
-                                    { color: active ? liveSheetPalette.onTint : iosSheetInk },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {giftName(gift)}
-                                </Text>
-                                <Text
-                                  style={[
-                                    styles.giftCost,
-                                    { color: active ? liveSheetPalette.onTint : iosPriceTint },
-                                  ]}
-                                >
-                                  {t('{count} 鸡腿', { count: giftCost(gift) })}
-                                </Text>
-                              </LiquidGlassView>
-                            </TouchableOpacity>
-                          );
-                        }
+                    {giftStatus}
+                  </Text>
+                ) : null}
+                <ScrollView
+                  style={[
+                    styles.giftGrid,
+                    Platform.OS === 'ios' && styles.iosSheetScrollBleed,
+                    { maxHeight: effectiveGiftGridMaxH, flexShrink: 1 },
+                  ]}
+                  contentContainerStyle={
+                    Platform.OS === 'ios' ? styles.iosSheetScrollContent : undefined
+                  }
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                >
+                  <View style={styles.giftGridInner}>
+                    {gifts.map((gift, gIdx) => {
+                      const active =
+                        String(selectedGift?.giftId || selectedGift?.id) ===
+                        String(gift.giftId || gift.id);
+                      if (Platform.OS === 'ios') {
                         return (
                           <TouchableOpacity
                             key={`${String(gift.giftId || gift.id || 'g')}-${gIdx}`}
-                            style={[
-                              styles.giftItem,
-                              active && styles.giftItemActive,
-                              {
-                                backgroundColor: active
-                                  ? liveSheetPalette.tintSoft
-                                  : liveSheetPalette.fill2,
-                                borderColor: active
-                                  ? liveSheetPalette.tint
-                                  : liveSheetPalette.hairline,
-                              },
-                            ]}
+                            style={{ width: isGiftLandscape ? '18.5%' : '31%' }}
                             onPress={() => setSelectedGift(gift)}
                             activeOpacity={0.85}
                           >
-                            {giftImage(gift) ? (
-                              <NetworkImage
-                                source={{ uri: giftImage(gift) }}
-                                style={styles.giftImage}
-                                thumbnail={96}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.giftImage,
-                                  { backgroundColor: liveSheetPalette.fill3 },
-                                ]}
-                              />
-                            )}
-                            <Text
-                              style={[styles.giftName, { color: liveSheetPalette.label }]}
-                              numberOfLines={1}
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={16}
+                              tintColor={active ? liveSheetPalette.tint : undefined}
+                              style={[
+                                styles.giftItem,
+                                isGiftLandscape && { padding: 6 },
+                                {
+                                  width: '100%',
+                                  borderWidth: 0,
+                                  backgroundColor: 'transparent',
+                                  overflow: 'visible',
+                                },
+                              ]}
                             >
-                              {giftName(gift)}
-                            </Text>
-                            <Text style={[styles.giftCost, { color: liveSheetPalette.tint }]}>
-                              {t('{count} 鸡腿', { count: giftCost(gift) })}
-                            </Text>
+                              {giftImage(gift) ? (
+                                <NetworkImage
+                                  source={{ uri: giftImage(gift) }}
+                                  style={[
+                                    styles.giftImage,
+                                    isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
+                                  ]}
+                                  thumbnail={96}
+                                />
+                              ) : (
+                                <View
+                                  style={[
+                                    styles.giftImage,
+                                    isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
+                                    { backgroundColor: 'rgba(255,255,255,0.14)' },
+                                  ]}
+                                />
+                              )}
+                              <Text
+                                style={[
+                                  styles.giftName,
+                                  { color: active ? liveSheetPalette.onTint : iosSheetInk },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {giftName(gift)}
+                              </Text>
+                              <Text
+                                style={[
+                                  styles.giftCost,
+                                  { color: active ? liveSheetPalette.onTint : iosPriceTint },
+                                ]}
+                              >
+                                {t('{count} 鸡腿', { count: giftCost(gift) })}
+                              </Text>
+                            </LiquidGlassView>
                           </TouchableOpacity>
                         );
-                      })}
-                    </View>
-                  </ScrollView>
-                  <View style={styles.giftFooter}>
-                    {Platform.OS === 'ios' ? (
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive={false}
-                        borderRadius={16}
-                        style={{
-                          width: 68,
-                          height: 44,
-                          justifyContent: 'center',
-                          overflow: 'visible',
-                        }}
-                      >
-                        <TextInput
+                      }
+                      return (
+                        <TouchableOpacity
+                          key={`${String(gift.giftId || gift.id || 'g')}-${gIdx}`}
                           style={[
-                            styles.giftNum,
+                            styles.giftItem,
+                            isGiftLandscape && { width: '18.5%', padding: 6 },
+                            active && styles.giftItemActive,
                             {
-                              width: '100%',
-                              color: iosSheetInk,
-                              borderWidth: 0,
-                              backgroundColor: 'transparent',
-                              paddingHorizontal: 0,
-                              textAlign: 'center',
-                              fontWeight: '700',
-                              fontSize: 16,
+                              backgroundColor: active
+                                ? liveSheetPalette.tintSoft
+                                : liveSheetPalette.fill2,
+                              borderColor: active
+                                ? liveSheetPalette.tint
+                                : liveSheetPalette.hairline,
                             },
                           ]}
-                          keyboardType="numeric"
-                          textAlign="center"
-                          value={giftNum}
-                          maxLength={3}
-                          onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
-                        />
-                      </LiquidGlassView>
-                    ) : (
+                          onPress={() => setSelectedGift(gift)}
+                          activeOpacity={0.85}
+                        >
+                          {giftImage(gift) ? (
+                            <NetworkImage
+                              source={{ uri: giftImage(gift) }}
+                              style={[
+                                styles.giftImage,
+                                isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
+                              ]}
+                              thumbnail={96}
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.giftImage,
+                                isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
+                                { backgroundColor: liveSheetPalette.fill3 },
+                              ]}
+                            />
+                          )}
+                          <Text
+                            style={[styles.giftName, { color: liveSheetPalette.label }]}
+                            numberOfLines={1}
+                          >
+                            {giftName(gift)}
+                          </Text>
+                          <Text style={[styles.giftCost, { color: liveSheetPalette.tint }]}>
+                            {t('{count} 鸡腿', { count: giftCost(gift) })}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+                <View style={styles.giftFooter}>
+                  {Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive={false}
+                      borderRadius={16}
+                      style={{
+                        width: 68,
+                        height: 44,
+                        justifyContent: 'center',
+                        overflow: 'visible',
+                      }}
+                    >
                       <TextInput
                         style={[
                           styles.giftNum,
                           {
-                            color: liveSheetPalette.label,
-                            borderColor: liveSheetPalette.hairline,
-                            backgroundColor: liveSheetPalette.fill2,
+                            width: '100%',
+                            color: iosSheetInk,
+                            borderWidth: 0,
+                            backgroundColor: 'transparent',
+                            paddingHorizontal: 0,
+                            textAlign: 'center',
+                            fontWeight: '700',
+                            fontSize: 16,
                           },
                         ]}
                         keyboardType="numeric"
+                        textAlign="center"
                         value={giftNum}
                         maxLength={3}
                         onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
                       />
-                    )}
-                    {Platform.OS === 'ios' ? (
-                      <TouchableOpacity
-                        style={{ flex: 1 }}
-                        onPress={sendGift}
-                        disabled={!selectedGift || giftSending}
-                        activeOpacity={0.85}
-                      >
-                        <LiquidGlassView
-                          variant="regular"
-                          interactive={Boolean(selectedGift && !giftSending)}
-                          borderRadius={22}
-                          tintColor={
-                            selectedGift && !giftSending ? liveSheetPalette.tint : undefined
-                          }
-                          style={[
-                            styles.sendGiftBtn,
-                            {
-                              width: '100%',
-                              borderRadius: 22,
-                              backgroundColor: 'transparent',
-                              overflow: 'visible',
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.sendGiftText,
-                              {
-                                color:
-                                  selectedGift && !giftSending
-                                    ? liveSheetPalette.onTint
-                                    : iosSheetInk,
-                                opacity: selectedGift && !giftSending ? 1 : 0.78,
-                              },
-                            ]}
-                          >
-                            {giftSending
-                              ? t('发送中...')
-                              : selectedGift
-                                ? t('送出 · {count}', { count: selectedGiftTotal })
-                                : t('选择礼物')}
-                          </Text>
-                        </LiquidGlassView>
-                      </TouchableOpacity>
-                    ) : (
-                      <TouchableOpacity
+                    </LiquidGlassView>
+                  ) : (
+                    <TextInput
+                      style={[
+                        styles.giftNum,
+                        {
+                          color: liveSheetPalette.label,
+                          borderColor: liveSheetPalette.hairline,
+                          backgroundColor: liveSheetPalette.fill2,
+                        },
+                      ]}
+                      keyboardType="numeric"
+                      value={giftNum}
+                      maxLength={3}
+                      onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
+                    />
+                  )}
+                  {Platform.OS === 'ios' ? (
+                    <TouchableOpacity
+                      style={{ flex: 1 }}
+                      onPress={sendGift}
+                      disabled={!selectedGift || giftSending}
+                      activeOpacity={0.85}
+                    >
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive={Boolean(selectedGift && !giftSending)}
+                        borderRadius={22}
+                        tintColor={
+                          selectedGift && !giftSending ? liveSheetPalette.tint : undefined
+                        }
                         style={[
                           styles.sendGiftBtn,
                           {
-                            backgroundColor:
-                              selectedGift && !giftSending
-                                ? liveSheetPalette.tint
-                                : liveSheetPalette.fill3,
+                            width: '100%',
+                            borderRadius: 22,
+                            backgroundColor: 'transparent',
+                            overflow: 'visible',
                           },
                         ]}
-                        onPress={sendGift}
-                        disabled={!selectedGift || giftSending}
-                        activeOpacity={0.85}
                       >
                         <Text
                           style={[
@@ -3180,7 +3169,8 @@ export default function MediaScreen() {
                               color:
                                 selectedGift && !giftSending
                                   ? liveSheetPalette.onTint
-                                  : liveSheetPalette.labelTertiary,
+                                  : iosSheetInk,
+                              opacity: selectedGift && !giftSending ? 1 : 0.78,
                             },
                           ]}
                         >
@@ -3190,9 +3180,44 @@ export default function MediaScreen() {
                               ? t('送出 · {count}', { count: selectedGiftTotal })
                               : t('选择礼物')}
                         </Text>
-                      </TouchableOpacity>
-                    )}
-                  </View>
+                      </LiquidGlassView>
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={[
+                        styles.sendGiftBtn,
+                        {
+                          backgroundColor:
+                            selectedGift && !giftSending
+                              ? liveSheetPalette.tint
+                              : liveSheetPalette.fill3,
+                        },
+                      ]}
+                      onPress={sendGift}
+                      disabled={!selectedGift || giftSending}
+                      activeOpacity={0.85}
+                    >
+                      <Text
+                        style={[
+                          styles.sendGiftText,
+                          {
+                            color:
+                              selectedGift && !giftSending
+                                ? liveSheetPalette.onTint
+                                : liveSheetPalette.labelTertiary,
+                          },
+                        ]}
+                      >
+                        {giftSending
+                          ? t('发送中...')
+                          : selectedGift
+                            ? t('送出 · {count}', { count: selectedGiftTotal })
+                            : t('选择礼物')}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {!isGiftLandscape ? (
                   <TouchableOpacity
                     style={styles.rechargeBtn}
                     onPress={() => {
@@ -3205,10 +3230,18 @@ export default function MediaScreen() {
                       {t('余额不足？去充值鸡腿')}
                     </Text>
                   </TouchableOpacity>
-                </>
-              );
-              if (Platform.OS === 'ios') {
-                return (
+                ) : null}
+              </>
+            );
+            return (
+              <View
+                style={[
+                  styles.modalShade,
+                  Platform.OS === 'ios' ? { backgroundColor: 'transparent' } : null,
+                ]}
+              >
+                <Pressable style={StyleSheet.absoluteFill} onPress={() => setGiftVisible(false)} />
+                {Platform.OS === 'ios' ? (
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
@@ -3219,33 +3252,38 @@ export default function MediaScreen() {
                         borderCurve: 'continuous',
                         borderTopWidth: 0,
                         overflow: 'hidden',
+                        maxHeight: isGiftLandscape ? '92%' : '82%',
                         marginLeft: Math.max(10, duoStageInsets.left),
                         marginRight: Math.max(10, duoStageInsets.right),
                         marginBottom: Math.max(10, insets.bottom),
-                        paddingBottom: 14,
+                        paddingBottom: isGiftLandscape ? 10 : 14,
                         ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
                       },
                     ]}
                   >
                     {giftSheetBody}
                   </LiquidGlassView>
-                );
-              }
-              return (
-                <View
-                  style={[
-                    styles.giftPanel,
-                    {
-                      backgroundColor: 'rgba(24,24,30,0.96)',
-                      paddingBottom: Math.max(18, insets.bottom + 12),
-                    },
-                  ]}
-                >
-                  {giftSheetBody}
-                </View>
-              );
-            })()}
-          </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.giftPanel,
+                      {
+                        backgroundColor: 'rgba(24,24,30,0.96)',
+                        maxHeight: isGiftLandscape ? '92%' : '82%',
+                        paddingLeft: Math.max(16, insets.left + 12),
+                        paddingRight: Math.max(16, insets.right + 12),
+                        paddingBottom: isGiftLandscape
+                          ? Math.max(10, insets.bottom + 8)
+                          : Math.max(18, insets.bottom + 12),
+                      },
+                    ]}
+                  >
+                    {giftSheetBody}
+                  </View>
+                )}
+              </View>
+            );
+          })()}
         </Modal>
         <Modal
           visible={rankVisible}
