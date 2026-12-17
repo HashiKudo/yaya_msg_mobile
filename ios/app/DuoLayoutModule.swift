@@ -317,8 +317,10 @@ private final class DuoLayoutObserverView: UIView {
         verticalBarEdge = "none"
       }
 
-      let allOcclusions = reservedRegions(kind: .occlusion, options: [.includeInactive])
-      let activeOcclusions = allOcclusions.filter { $0.isActive }
+      // Query ONLY active occlusions! Passing .includeInactive on iPhone Duo unfolded inner
+      // landscape returns inactive outer-screen camera/cutout regions near x≈750pt, which would
+      // pull barCenterX away from the bezel and push all screen content inward by ~350pt.
+      let activeOcclusions = reservedRegions(kind: .occlusion).filter { $0.isActive }
       for region in activeOcclusions {
         let f = region.frame
         guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
@@ -403,33 +405,32 @@ private final class DuoLayoutObserverView: UIView {
           barTop = max(barTop, sideProbe.frame.minY)
         }
 
-        // Collect occlusions (both active Live Activities / Dynamic Island and hardware cutouts) on the bar side.
+        // Collect ONLY active occlusions strictly within the outer bezel corridor of verticalBarEdge.
+        // Never allow any mid-canvas region (e.g. >116pt from the bezel) to hijack barCenterX or stripTotal.
+        let barCorridor = max(safeSideInset + 24, 116)
         var edgeOcclusionInset: CGFloat = 0
         var tightCutoutCenterX: CGFloat? = nil
-        for region in allOcclusions {
+        for region in activeOcclusions {
           let f = region.frame
           guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
           let onBarSide = isLeading
-            ? (f.minX < bounds.width * 0.4)
-            : (f.maxX > bounds.width * 0.6)
+            ? (f.maxX <= barCorridor)
+            : (f.minX >= bounds.width - barCorridor)
           guard onBarSide else { continue }
 
-          if region.isActive {
-            // Only expand strip width for occlusions that stay within the side bar corridor
-            // (wide top banners are handled by topBarTop avoidance below instead of crushing content width).
-            let rawSideExtent = isLeading ? f.maxX : (bounds.width - f.minX)
-            if rawSideExtent <= min(132, bounds.width * 0.34) {
-              edgeOcclusionInset = max(edgeOcclusionInset, rawSideExtent)
-            }
-            if f.midY < bounds.height * 0.72 {
-              barTop = max(barTop, f.maxY + 8)
-            } else {
-              barBottomMargin = max(barBottomMargin, bounds.height - f.minY + 8)
-            }
+          let rawSideExtent = isLeading ? f.maxX : (bounds.width - f.minX)
+          if rawSideExtent <= barCorridor {
+            edgeOcclusionInset = max(edgeOcclusionInset, rawSideExtent)
+          }
+          if f.midY < bounds.height * 0.72 {
+            barTop = max(barTop, f.maxY + 8)
+          } else {
+            barBottomMargin = max(barBottomMargin, bounds.height - f.minY + 8)
           }
 
           let notFlushToBezel = isLeading ? (f.minX >= 4) : (f.maxX <= bounds.width - 4)
-          if f.minY < bounds.height * 0.45 && f.width >= 16 && f.width <= 68 && notFlushToBezel {
+          let distFromBezel = isLeading ? f.midX : (bounds.width - f.midX)
+          if f.minY < bounds.height * 0.45 && f.width >= 16 && f.width <= 68 && notFlushToBezel && distFromBezel <= max(safeSideInset, 72) {
             tightCutoutCenterX = f.midX
           }
         }
@@ -439,14 +440,15 @@ private final class DuoLayoutObserverView: UIView {
           let sb = win.convert(rawSb, to: self)
           let isVertSb = sb.height > sb.width && sb.width >= 20 && sb.width <= 112
           let sbOnBarSide = isLeading
-            ? (sb.minX < bounds.width * 0.4)
-            : (sb.maxX > bounds.width * 0.6)
+            ? (sb.maxX <= barCorridor)
+            : (sb.minX >= bounds.width - barCorridor)
           let sbNotFlush = isLeading ? (sb.minX >= 4) : (sb.maxX <= bounds.width - 4)
           if isVertSb && sbOnBarSide {
             if sb.minY < bounds.height * 0.5 && sb.maxY < bounds.height * 0.78 {
               barTop = max(barTop, sb.maxY + 8)
             }
-            if sbNotFlush && sb.width <= 88 {
+            let distFromBezel = isLeading ? sb.midX : (bounds.width - sb.midX)
+            if sbNotFlush && sb.width <= 88 && distFromBezel <= max(safeSideInset, 72) {
               statusBarCenterX = sb.midX
             }
           }
@@ -462,8 +464,10 @@ private final class DuoLayoutObserverView: UIView {
           barCenterX = sbMid
         } else if hasBracketedBarRegion {
           let regionOuterGap = isLeading ? regionX : (bounds.width - (regionX + regionW))
-          if regionOuterGap >= 10 {
-            barCenterX = regionX + regionW / 2
+          let regionCenter = regionX + regionW / 2
+          let regionDistFromBezel = isLeading ? regionCenter : (bounds.width - regionCenter)
+          if regionOuterGap >= 10 && regionDistFromBezel <= max(safeSideInset, 76) {
+            barCenterX = regionCenter
           } else {
             let fromOuter = max(barWidth / 2 + 10, safeSideInset * 0.565)
             barCenterX = isLeading ? fromOuter : (bounds.width - fromOuter)
@@ -480,8 +484,17 @@ private final class DuoLayoutObserverView: UIView {
           }
         }
 
+        // Hard-clamp bar X strictly inside the bezel corridor so it always aligns with the
+        // vertical status bar & native UITabBar and can never encroach into the main canvas.
+        let maxBezelMargin = max(safeSideInset, 64)
         let rawX = barCenterX - barWidth / 2
-        let clampedX = min(max(4, rawX), max(4, bounds.width - barWidth - 4))
+        let clampedX: CGFloat
+        if isLeading {
+          clampedX = min(max(4, rawX), max(4, maxBezelMargin - barWidth / 2))
+        } else {
+          let minTrailingX = max(4, bounds.width - maxBezelMargin - barWidth / 2)
+          clampedX = max(minTrailingX, min(rawX, max(4, bounds.width - barWidth - 4)))
+        }
         let barSpan = isLeading
           ? (clampedX + barWidth + 8)
           : (bounds.width - clampedX + 8)
@@ -594,15 +607,12 @@ private final class DuoLayoutObserverView: UIView {
           var maxActiveTopOcclusionBottom: CGFloat = 0
           var hasCenterTopOcclusion = false
 
-          for region in allOcclusions {
+          for region in activeOcclusions {
             let f = region.frame
             guard !f.isEmpty, f.width > 0, f.height > 0 else { continue }
             guard f.minY < topBandScanLimit && f.maxY > 0 else { continue }
-            guard region.isActive || f.maxY <= max(safe.top, 64) + 8 else { continue }
 
-            if region.isActive {
-              maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, f.maxY)
-            }
+            maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, f.maxY)
 
             if f.minX >= bounds.width * 0.35 {
               rightStatusClearance = max(rightStatusClearance, bounds.width - f.minX + 12)
@@ -610,7 +620,6 @@ private final class DuoLayoutObserverView: UIView {
               leftStatusClearance = max(leftStatusClearance, f.maxX + 12)
             } else {
               hasCenterTopOcclusion = true
-              maxActiveTopOcclusionBottom = max(maxActiveTopOcclusionBottom, f.maxY)
             }
           }
 

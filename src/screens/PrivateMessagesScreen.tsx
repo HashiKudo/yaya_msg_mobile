@@ -3561,7 +3561,7 @@ export default function PrivateMessagesScreen() {
                 </ScalePressable>
               }
               right={
-                <View style={styles.chatHeaderRight}>
+                <>
                   <ScalePressable
                     pressedScale={0.92}
                     onPress={() => {
@@ -3594,7 +3594,7 @@ export default function PrivateMessagesScreen() {
                       color={palette.label}
                     />
                   </ScalePressable>
-                </View>
+                </>
               }
             />
 
@@ -4880,11 +4880,6 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
     includeFontPadding: false,
     textAlignVertical: 'center',
-  },
-  chatHeaderRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
   },
   chatSearchBar: {
     flexDirection: 'row',

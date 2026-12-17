@@ -4829,11 +4829,13 @@ export default function FollowedRoomsScreen() {
   );
 
   const returnToGlobalFeedRef = useRef(false);
+  const [canReturnToGlobalFeed, setCanReturnToGlobalFeed] = useState(false);
 
   const closeRoom = useCallback(() => {
     if (roomClosingRef.current || !selectedRoomRef.current) return;
     const shouldReturnToGlobalFeed = returnToGlobalFeedRef.current;
     returnToGlobalFeedRef.current = false;
+    setCanReturnToGlobalFeed(false);
     notifyTransitionStart('room-overlay', 200);
     roomEnterPendingRef.current = false;
     if (roomEnterRafRef.current !== null) {
@@ -4863,6 +4865,8 @@ export default function FollowedRoomsScreen() {
     }
     if (shouldReturnToGlobalFeed) {
       roomClosingRef.current = true;
+      setRoomClosing(true);
+      setTabBarHidden(false);
       (navigation as any).navigate('GlobalFeedScreen');
       closeTimerRef.current = setTimeout(() => {
         roomEnter.value = 0;
@@ -5898,7 +5902,9 @@ export default function FollowedRoomsScreen() {
       targetMsg?: { msgId?: string; msgTime?: number },
     ) => {
       if (mode === 'enter') {
-        returnToGlobalFeedRef.current = Boolean(fromGlobalFeed);
+        const nextReturnToGlobalFeed = Boolean(fromGlobalFeed);
+        returnToGlobalFeedRef.current = nextReturnToGlobalFeed;
+        setCanReturnToGlobalFeed(nextReturnToGlobalFeed);
         Keyboard.dismiss();
         setSearchOpen((prev) => (prev ? false : prev));
         setMemberBrowseOpen((prev) => (prev ? false : prev));
@@ -10059,7 +10065,7 @@ export default function FollowedRoomsScreen() {
       selectedRoom &&
       !roomClosing &&
       isScreenFocused &&
-      !isSplitPane &&
+      (!isSplitPane || canReturnToGlobalFeed) &&
       !roomPlayer
     ) {
       setVerticalBackEntry(roomBackPortalId, {
@@ -10076,6 +10082,7 @@ export default function FollowedRoomsScreen() {
   }, [
     useVerticalBackForRoom,
     isSplitPane,
+    canReturnToGlobalFeed,
     roomClosing,
     roomPlayer,
     selectedRoom,
@@ -13073,7 +13080,7 @@ export default function FollowedRoomsScreen() {
                 >
                   {Platform.OS === 'ios' ? (
                     <View style={styles.iosRoomTitleGroup}>
-                      {!(useVerticalBackForRoom || isSplitPane) ? (
+                      {!(useVerticalBackForRoom || (isSplitPane && !canReturnToGlobalFeed)) ? (
                         <ScalePressable
                           onPress={closeRoom}
                           pressedScale={0.92}

@@ -1,7 +1,7 @@
 import React, {
-  startTransition,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -490,6 +490,7 @@ function MainTabBar({
   hidden,
 }: BottomTabBarProps & { hidden: boolean }) {
   const { t } = useI18n();
+  const dockOwnerId = useId();
   const hasUpdate = useUpdateStore((s) => s.hasUpdate);
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -531,9 +532,7 @@ function MainTabBar({
       if (event.defaultPrevented) return;
       if (curState.index !== index) {
         notifyTransitionStart('tab', Platform.OS === 'ios' ? 240 : 120);
-        startTransition(() => {
-          navigation.navigate(route.name);
-        });
+        navigation.navigate(route.name);
       }
       const parentNav = (navigation as any).getParent?.();
       const parentState = parentNav?.getState?.();
@@ -552,10 +551,10 @@ function MainTabBar({
   const activeKey = state.routes[state.index]?.name || 'Home';
 
   useLayoutEffect(() => {
-    setBottomDockState({ items, activeKey, onSelect: handleSelect, hidden });
-  }, [items, activeKey, handleSelect, hidden]);
+    setBottomDockState({ items, activeKey, onSelect: handleSelect, hidden }, dockOwnerId);
+  }, [items, activeKey, handleSelect, hidden, dockOwnerId]);
 
-  useLayoutEffect(() => () => setBottomDockState(null), []);
+  useLayoutEffect(() => () => setBottomDockState(null, dockOwnerId), [dockOwnerId]);
 
   return null;
 }

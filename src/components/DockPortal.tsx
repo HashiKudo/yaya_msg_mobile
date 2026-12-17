@@ -27,12 +27,22 @@ export interface BottomDockState {
 }
 
 let bottomDockState: BottomDockState | null = null;
+let bottomDockOwnerId: string | null = null;
 const bottomListeners = new Set<() => void>();
 
-export function setBottomDockState(next: BottomDockState | null) {
+export function setBottomDockState(next: BottomDockState | null, ownerId?: string) {
+  if (next === null) {
+    if (ownerId && bottomDockOwnerId && bottomDockOwnerId !== ownerId) {
+      return;
+    }
+    if (bottomDockState === null) return;
+    bottomDockState = null;
+    bottomDockOwnerId = null;
+    for (const listener of bottomListeners) listener();
+    return;
+  }
   if (
     bottomDockState &&
-    next &&
     bottomDockState.activeKey === next.activeKey &&
     bottomDockState.hidden === next.hidden &&
     bottomDockState.onSelect === next.onSelect &&
@@ -44,9 +54,11 @@ export function setBottomDockState(next: BottomDockState | null) {
         it.badgeDot === next.items[i].badgeDot,
     )
   ) {
+    if (ownerId) bottomDockOwnerId = ownerId;
     return;
   }
   bottomDockState = next;
+  if (ownerId) bottomDockOwnerId = ownerId;
   for (const listener of bottomListeners) listener();
 }
 

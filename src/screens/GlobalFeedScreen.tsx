@@ -12,7 +12,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { CommonActions, useNavigation } from '@react-navigation/native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
@@ -759,18 +759,24 @@ export default function GlobalFeedScreen() {
         savedFeedUiState.keyword = filterStateRef.current.keyword;
         savedFeedUiState.scrollOffset = scrollOffsetRef.current;
         savedFeedUiState.active = true;
-        navigation.navigate('Main', {
-          screen: 'Rooms',
-          params: {
-            openMemberId: item.memberId || undefined,
-            openChannelId: item.channelId || undefined,
-            openServerId: item.serverId || undefined,
-            openMsgId: item.id || undefined,
-            openMsgTime: item.time || undefined,
-            openNonce: Date.now(),
-            returnToGlobalFeed: true,
-          },
-        });
+        navigation.dispatch(
+          CommonActions.navigate({
+            name: 'Main',
+            params: {
+              screen: 'Rooms',
+              params: {
+                openMemberId: item.memberId || undefined,
+                openChannelId: item.channelId || undefined,
+                openServerId: item.serverId || undefined,
+                openMsgId: item.id || undefined,
+                openMsgTime: item.time || undefined,
+                openNonce: Date.now(),
+                returnToGlobalFeed: true,
+              },
+            },
+            pop: true,
+          }),
+        );
       }
     },
     [navigation, selectedRoomGroupId],
