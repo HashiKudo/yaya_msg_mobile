@@ -67,6 +67,15 @@ RCT_EXTERN_METHOD(setSkipHints:(NSString *)nextJson prevJson:(NSString *)prevJso
 RCT_EXTERN_METHOD(updateArt:(NSString *)trackId artPath:(NSString *)artPath)
 RCT_EXTERN_METHOD(getMusicCacheStats:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getCachedMusicSnapshot:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(precacheTracks:(NSString *)urlsJson
+                  headersJson:(NSString *)headersJson
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(removeCachedTrack:(NSString *)url
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setMusicCacheLimitMb:(NSInteger)mb)
 RCT_EXTERN_METHOD(clearMusicCache:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
@@ -76,6 +85,8 @@ RCT_EXTERN_METHOD(consumePendingOpenFullScreen:(RCTPromiseResolveBlock)resolve
 
 @interface RCT_EXTERN_MODULE(RadioServiceModule, RCTEventEmitter)
 RCT_EXTERN_METHOD(setFavoriteState:(BOOL)active)
+RCT_EXTERN_METHOD(setPlaybackMeta:(double)rate
+                  isLive:(BOOL)isLive)
 RCT_EXTERN_METHOD(syncPosition:(double)position)
 RCT_EXTERN_METHOD(updateMedia:(NSString *)title
                   cover:(NSString *)cover
@@ -118,6 +129,10 @@ RCT_EXTERN_METHOD(sendCustom:(NSString *)serverId
                   extJson:(NSString *)extJson
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getRTCChannelOnlineMembers:(NSString *)serverId
+                  channelId:(NSString *)channelId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(status:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(disconnect)
@@ -130,12 +145,43 @@ RCT_EXTERN_METHOD(connect:(NSString *)appKey
                   roomId:(NSString *)roomId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(connectChannel:(NSString *)channelKey
+                  appKey:(NSString *)appKey
+                  account:(NSString *)account
+                  token:(NSString *)token
+                  roomId:(NSString *)roomId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(connectChannelAuto:(NSString *)channelKey
+                  appKey:(NSString *)appKey
+                  account:(NSString *)account
+                  token:(NSString *)token
+                  roomId:(NSString *)roomId
+                  autoReconnect:(BOOL)autoReconnect
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(fetchChannelHistory:(NSString *)channelKey
+                  limit:(NSInteger)limit
+                  anchorTime:(double)anchorTime
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(switchChannelRoom:(NSString *)channelKey
+                  appKey:(NSString *)appKey
+                  account:(NSString *)account
+                  token:(NSString *)token
+                  nextRoomId:(NSString *)nextRoomId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(send:(NSString *)text
                   customJson:(NSString *)customJson
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(disconnect)
+RCT_EXTERN_METHOD(disconnectChannel:(NSString *)channelKey)
 RCT_EXTERN_METHOD(status:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(channelStatus:(NSString *)channelKey
+                  resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
@@ -240,9 +286,12 @@ RCT_EXTERN_METHOD(captureViewBitmap:(nonnull NSNumber *)viewTag
 RCT_EXTERN_METHOD(generateVideoThumbnail:(NSString *)videoUri
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(extractVideoThumbnail:(NSString *)videoUrl
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
-@interface RCT_EXTERN_MODULE(LocalAsr, NSObject)
+@interface RCT_EXTERN_MODULE(LocalAsr, RCTEventEmitter)
 RCT_EXTERN_METHOD(prepareAudioForCloud:(NSString *)audioUrl
                   headers:(NSDictionary * _Nullable)headers
                   resolver:(RCTPromiseResolveBlock)resolve
@@ -264,12 +313,79 @@ RCT_EXTERN_METHOD(cancelPluginDownload:(RCTPromiseResolveBlock)resolve
 RCT_EXTERN_METHOD(uninstallPlugin:(NSString *)modelId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(clearPartialDownload:(NSString *)modelId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(transcribeLocal:(NSString *)modelId
                   engineType:(NSString *)engineType
                   audioUrl:(NSString *)audioUrl
                   headers:(NSDictionary * _Nullable)headers
                   options:(NSDictionary * _Nullable)options
                   resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(HlsDownloader, RCTEventEmitter)
+RCT_EXTERN_METHOD(downloadToMp4:(NSString *)taskId
+                  m3u8Url:(NSString *)m3u8Url
+                  outputUri:(NSString *)outputUri
+                  headers:(NSDictionary *)headers
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cancelDownload:(NSString *)taskId)
+RCT_EXTERN_METHOD(pauseDownload:(NSString *)taskId)
+RCT_EXTERN_METHOD(cleanupTask:(NSString *)taskId)
+@end
+
+@interface RCT_EXTERN_REMAP_MODULE(YayaAirPlayPickerView, YayaAirPlayPickerViewManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(tintColorHex, NSString)
+RCT_EXPORT_VIEW_PROPERTY(activeTintColorHex, NSString)
+RCT_EXPORT_VIEW_PROPERTY(prioritizesVideoDevices, BOOL)
+@end
+
+@interface RCT_EXTERN_MODULE(YayaPlayerControl, NSObject)
+RCT_EXTERN_METHOD(getBrightness:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(setBrightness:(double)value)
+RCT_EXTERN_METHOD(getSystemVolume:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(setSystemVolume:(double)value)
+RCT_EXTERN_METHOD(setKeepScreenAwake:(BOOL)enabled)
+@end
+
+@interface RCT_EXTERN_MODULE(YayaHaptics, NSObject)
+RCT_EXTERN_METHOD(impact:(NSString *)style)
+RCT_EXTERN_METHOD(selection)
+RCT_EXTERN_METHOD(notification:(NSString *)kind)
+@end
+
+@interface RCT_EXTERN_MODULE(YayaSafari, NSObject)
+RCT_EXTERN_METHOD(openUrl:(NSString *)urlString
+                  tintColorHex:(NSString *)tintColorHex
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(OnMicRecorder, RCTEventEmitter)
+RCT_EXTERN_METHOD(startRecording:(NSDictionary *)params
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(stopRecording:(NSString *)reason
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(updateStreamUrl:(NSString *)sid
+                  newUrl:(NSString *)newUrl)
+RCT_EXTERN_METHOD(getState:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(recoverOrphanedRecordings:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+@end
+
+@interface RCT_EXTERN_MODULE(PocketGiftEffect, NSObject)
+RCT_EXTERN_METHOD(playEffect:(NSDictionary *)options
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(clearQueue:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 @end
 

@@ -99,7 +99,11 @@ import {
 } from '../utils/flipStats';
 import { parseDurationSeconds } from '../utils/duration';
 import FlipFunReportModal from '../components/FlipFunReportModal';
+import { FlipPosterModal, type FlipPosterData } from '../components/FlipPosterModal';
+import { usePocketAccountSummary } from '../hooks/usePocketAccountSummary';
+import { useVoiceAsrStore } from '../services/voiceAsr';
 import { enqueueDownload } from '../services/downloads';
+import { buildMediaDownloadName } from '../utils/hlsParse';
 import {
   fetchFollowedIdsShared,
   hydrateFollowedIdsShared,
@@ -111,6 +115,7 @@ import { useDockInset } from '../hooks/useDockInset';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { IosLiquidSheet } from '../components/IosLiquidSheet';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { usePalette, radii, radiiAlias, fontFamily } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
@@ -468,6 +473,8 @@ export default function FlipScreen() {
     [showToast, t],
   );
   const mode = route.params?.mode || 'view';
+  const [posterData, setPosterData] = useState<FlipPosterData | null>(null);
+  const asrTranscripts = useVoiceAsrStore((s) => s.transcriptsByUrl);
 
   const [flips, setFlips] = useState<any[]>([]);
   const flipsRef = useRef<any[]>([]);
@@ -539,6 +546,7 @@ export default function FlipScreen() {
   const sendRecentSeqRef = useRef(0);
   const members = useMemberStore((state) => state.members);
   const p48Token = useSettingsStore((state) => state.settings.p48Token || '');
+  const accountSummary = usePocketAccountSummary(p48Token);
   const flipReminderEnabled = useSettingsStore(
     (state) => state.settings.yaya_flip_deadline_reminder !== false,
   );
@@ -566,6 +574,7 @@ export default function FlipScreen() {
           ),
         }
       : undefined;
+  const kbHeight = useKeyboardHeight(memberSheetOpen);
   const listBottomInset = useDockInset(24, false, 'FlipScreen');
   const [playingAnswerUrl, setPlayingAnswerUrl] = useState('');
   const [operatingFlipId, setOperatingFlipId] = useState('');
@@ -609,22 +618,37 @@ export default function FlipScreen() {
 
   const loadFlips = useCallback(
     async (nextPage = 1, replace = false): Promise<boolean> => {
-      if (loadingRef.current) return false;
+      if (loadingRef.current && !replace) return false;
       const startToken = String(tokenRef.current || '').trim();
       const seq = loadingSeqRef.current + 1;
       loadingSeqRef.current = seq;
       loadingRef.current = true;
       setLoading(true);
-      if (replace) setRefreshing(true);
+      if (replace) {
+        loadingAllRef.current = false;
+        setLoadingAllFlips(false);
+        setRefreshing(true);
+      }
       setStatus('');
       let shouldAutoSyncRemaining = false;
       try {
         if (replace && startToken && cacheHydrateRef.current?.token === startToken) {
-          await cacheHydrateRef.current.promise.catch(() => null);
+          let hydrateTimer: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            cacheHydrateRef.current.promise.catch(() => null),
+            new Promise<null>((resolve) => {
+              hydrateTimer = setTimeout(() => resolve(null), 3000);
+            }),
+          ]);
+          if (hydrateTimer) clearTimeout(hydrateTimer);
         }
         const beginLimit = nextPage === 1 ? 0 : nextOffsetRef.current;
         const res = await pocketApi.getFlipList(beginLimit, FLIP_PAGE_SIZE);
-        if (!mountedRef.current || String(tokenRef.current || '').trim() !== startToken) {
+        if (
+          !mountedRef.current ||
+          loadingSeqRef.current !== seq ||
+          String(tokenRef.current || '').trim() !== startToken
+        ) {
           return false;
         }
         const list = normalizeFlipList(res);
@@ -1400,10 +1424,20 @@ export default function FlipScreen() {
         let probedCompactLimit = false;
         let more: boolean = hasMoreRef.current;
         for (let i = 0; i < 300 && more; i += 1) {
-          if (!mountedRef.current || tokenRef.current !== startToken || !loadingAllRef.current)
+          if (
+            !mountedRef.current ||
+            tokenRef.current !== startToken ||
+            !loadingAllRef.current ||
+            loadingSeqRef.current !== seq
+          )
             break;
           const res = await pocketApi.getFlipList(beginLimit, reqLimit);
-          if (!mountedRef.current || tokenRef.current !== startToken || !loadingAllRef.current)
+          if (
+            !mountedRef.current ||
+            tokenRef.current !== startToken ||
+            !loadingAllRef.current ||
+            loadingSeqRef.current !== seq
+          )
             break;
           const list = normalizeFlipList(res);
           if (list.length === 0) {
@@ -2422,13 +2456,12 @@ export default function FlipScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={pageStyle}
       >
+        <ScreenHeader title={t('发送翻牌')} style={headerStageStyle} />
         <ScrollView
           style={pageStyle}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: listBottomInset }}
         >
-          <ScreenHeader title={t('发送翻牌')} style={headerStageStyle} />
-
           {isIos ? (
             <>
               <View style={[styles.sendSectionIos, sendSectionPadding]}>{memberSectionInner}</View>
@@ -2603,7 +2636,7 @@ export default function FlipScreen() {
             right={
               <HeaderAction
                 label={t('发送翻牌')}
-                onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
+                onPress={() => navigation.push('FlipScreen', { mode: 'send' })}
               />
             }
           />
@@ -2669,7 +2702,6 @@ export default function FlipScreen() {
           windowSize={7}
           refreshing={refreshing}
           onRefresh={() => {
-            if (loadingRef.current) return;
             void loadFlips(1, true);
           }}
           renderItem={({ item }) => {
@@ -2735,6 +2767,33 @@ export default function FlipScreen() {
                 ? ''
                 : answer;
             const copyableAnswer = String(rawCopyAnswer || '').trim();
+            const posterAnswerText =
+              copyableAnswer ||
+              (hasVoiceAnswer && answerUrl
+                ? String(asrTranscripts[answerUrl]?.text || '').trim()
+                : '');
+            const openFlipPoster = () => {
+              if (!posterAnswerText) return;
+              setPosterData({
+                memberName: cardMemberName,
+                memberAvatar: cardMemberAvatar || undefined,
+                team: String(flip.starTeamName || flip.teamName || '').trim() || undefined,
+                question: qText,
+                answer: posterAnswerText,
+                askerName:
+                  String(
+                    flip.userNickName ||
+                      flip.nickName ||
+                      flip.userName ||
+                      flip.nickname ||
+                      accountSummary?.name ||
+                      '',
+                  ).trim() || undefined,
+                askTime: qCardTime || formatTimestamp(flip.qtime || flip.createTime),
+                answerTime: replyCardTime || undefined,
+                flipTypeLabel: t(answerTypeLabel(flip.answerType)),
+              });
+            };
             const answerCardStyle = [
               styles.qaAnswerCard,
               {
@@ -2871,6 +2930,21 @@ export default function FlipScreen() {
                     const opColor = isWithdraw ? palette.danger : palette.labelSecondary;
                     return (
                       <View style={styles.cardMemberRight}>
+                        {hasVoiceAnswer && posterAnswerText ? (
+                          <ScalePressable
+                            style={styles.copyIconBtn}
+                            pressedScale={0.88}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                            accessibilityLabel={t('生成海报')}
+                            onPress={openFlipPoster}
+                          >
+                            <MaterialCommunityIcons
+                              name="card-text-outline"
+                              size={15}
+                              color={isDark ? '#F3B4C3' : '#B54865'}
+                            />
+                          </ScalePressable>
+                        ) : null}
                         {hasVoiceAnswer && copyableAnswer ? (
                           <ScalePressable
                             style={styles.copyIconBtn}
@@ -2942,10 +3016,29 @@ export default function FlipScreen() {
                           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           accessibilityLabel={t('下载')}
                           onPress={() => {
+                            const flipTs =
+                              aTime ||
+                              qTime ||
+                              flip.answerTime ||
+                              flip.qtime ||
+                              flip.createTime ||
+                              undefined;
                             void enqueueDownload({
                               url: answerUrl,
                               type: 'voice',
-                              name: `${cardMemberName}-${t('语音翻牌')}-${formatTimestamp(flip.answerTime || flip.qtime || flip.createTime)}`,
+                              name: buildMediaDownloadName({
+                                date: flipTs,
+                                nickname: cardMemberName,
+                                kind: t('语音翻牌'),
+                                snippet: qText,
+                                fallbackPrefix: 'flip-voice',
+                              }),
+                              replayMeta: {
+                                nickname: cardMemberName || undefined,
+                                avatar: cardMemberAvatar || undefined,
+                                startTime: flipTs,
+                                durationSec: ansDur || undefined,
+                              },
                             })
                               .then(() => showToast(t('已加入下载管理')))
                               .catch((e) =>
@@ -2983,19 +3076,34 @@ export default function FlipScreen() {
                             </Text>
                           ) : null}
                           {copyableAnswer ? (
-                            <ScalePressable
-                              style={styles.copyIconBtn}
-                              pressedScale={0.88}
-                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                              accessibilityLabel={t('复制文字')}
-                              onPress={() => copyText(copyableAnswer)}
-                            >
-                              <MaterialCommunityIcons
-                                name="content-copy"
-                                size={14}
-                                color={isDark ? '#F3B4C3' : '#B54865'}
-                              />
-                            </ScalePressable>
+                            <>
+                              <ScalePressable
+                                style={styles.copyIconBtn}
+                                pressedScale={0.88}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                accessibilityLabel={t('生成海报')}
+                                onPress={openFlipPoster}
+                              >
+                                <MaterialCommunityIcons
+                                  name="card-text-outline"
+                                  size={15}
+                                  color={isDark ? '#F3B4C3' : '#B54865'}
+                                />
+                              </ScalePressable>
+                              <ScalePressable
+                                style={styles.copyIconBtn}
+                                pressedScale={0.88}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                accessibilityLabel={t('复制文字')}
+                                onPress={() => copyText(copyableAnswer)}
+                              >
+                                <MaterialCommunityIcons
+                                  name="content-copy"
+                                  size={14}
+                                  color={isDark ? '#F3B4C3' : '#B54865'}
+                                />
+                              </ScalePressable>
+                            </>
                           ) : null}
                         </View>
                       ) : null}
@@ -3031,10 +3139,29 @@ export default function FlipScreen() {
                             pressedScale={0.95}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                             onPress={() => {
+                              const flipTs =
+                                aTime ||
+                                qTime ||
+                                flip.answerTime ||
+                                flip.qtime ||
+                                flip.createTime ||
+                                undefined;
                               void enqueueDownload({
                                 url: answerUrl,
                                 type: 'video',
-                                name: `${cardMemberName}-${t('视频翻牌')}-${formatTimestamp(flip.answerTime || flip.qtime || flip.createTime)}`,
+                                name: buildMediaDownloadName({
+                                  date: flipTs,
+                                  nickname: cardMemberName,
+                                  kind: t('视频翻牌'),
+                                  snippet: qText,
+                                  fallbackPrefix: 'flip-video',
+                                }),
+                                replayMeta: {
+                                  nickname: cardMemberName || undefined,
+                                  avatar: cardMemberAvatar || undefined,
+                                  startTime: flipTs,
+                                  durationSec: ansDur || undefined,
+                                },
                               })
                                 .then(() => showToast(t('已加入下载管理')))
                                 .catch((e) =>
@@ -3264,7 +3391,7 @@ export default function FlipScreen() {
                 icon="send-outline"
                 iconColor={palette.tint}
                 accessibilityLabel={t('发送翻牌')}
-                onPress={() => navigation.navigate('FlipScreen', { mode: 'send' })}
+                onPress={() => navigation.push('FlipScreen', { mode: 'send' })}
               />
             }
           />
@@ -3416,7 +3543,8 @@ export default function FlipScreen() {
                   {
                     backgroundColor: palette.surface,
                     borderColor: palette.hairline,
-                    paddingBottom: Math.max(20, insets.bottom + 10),
+                    paddingBottom:
+                      kbHeight > 0 ? kbHeight + 10 : Math.max(20, insets.bottom + 10),
                   },
                 ]}
               >
@@ -3535,6 +3663,12 @@ export default function FlipScreen() {
         loadingAll={loadingAllFlips}
         onLoadAll={handleLoadAllFlips}
         onClose={closeFunReport}
+      />
+
+      <FlipPosterModal
+        visible={Boolean(posterData)}
+        onClose={() => setPosterData(null)}
+        data={posterData}
       />
     </View>
   );
@@ -4035,7 +4169,7 @@ const styles = StyleSheet.create({
   cardTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     marginBottom: 8,
   },
   cardDate: {
@@ -4043,6 +4177,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+    marginLeft: 8,
   },
   tagRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' },
   typeTag: {

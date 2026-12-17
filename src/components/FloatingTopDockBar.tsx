@@ -12,6 +12,8 @@ import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from './DockPortal';
 import { GlassSurface } from './GlassSurface';
 import { ScalePressable } from './Motion';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
+import { usePalette } from '../theme';
 
 export const FLOATING_BAR_HEIGHT = 44;
 const RIGHT_MORPH_SPRING = { damping: 22, stiffness: 340, mass: 0.72 } as const;
@@ -59,6 +61,9 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   const dockVisible = useBottomDockVisible();
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const { topBarInsets, railPlacement } = duo;
+  const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const { reduceMotion, reduceTransparency } = useAccessibilityPrefs();
   const isVerticalBar = railPlacement !== 'bottom';
   const isSlabIphone = Platform.OS === 'ios' && !duo.isUnfolded && !isVerticalBar;
   const baseSidePad = isSlabIphone ? 16 : 12;
@@ -71,7 +76,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
     topBarInsets.right > 0 ? topBarInsets.right + 8 : baseSidePad,
   );
   const hidden = Boolean(entry.hidden);
-  const useFrosted = Boolean(entry.frostedOnly || hidden);
+  const useFrosted = Boolean(entry.frostedOnly);
   const visible = !hidden;
   const dockOpacity = useSharedValue(visible ? 1 : 0);
   const showHorizontalRight = Boolean(entry.right && !isVerticalBar);
@@ -85,6 +90,16 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   const rightScaleSV = useSharedValue(1);
   const prevEntryIdRef = useRef(entry.id);
   const prevRightCountRef = useRef(rightActionCount);
+  const outerContourColor = reduceTransparency
+    ? palette.separator
+    : isDark
+      ? 'rgba(0,0,0,0.44)'
+      : 'rgba(20,24,42,0.10)';
+  const innerRimColor = reduceTransparency
+    ? palette.separator
+    : isDark
+      ? 'rgba(255,255,255,0.22)'
+      : 'rgba(255,255,255,0.92)';
 
   useEffect(() => {
     const changed =
@@ -92,7 +107,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       (prevRightCountRef.current > 0 &&
         rightActionCount > 0 &&
         prevRightCountRef.current !== rightActionCount);
-    if (showHorizontalRight && changed) {
+    if (showHorizontalRight && changed && !reduceMotion) {
       rightFadeSV.value = 0.2;
       rightFadeSV.value = withTiming(1, { duration: 185, easing: Easing.out(Easing.cubic) });
       rightScaleSV.value = 0.88;
@@ -103,7 +118,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
     }
     prevEntryIdRef.current = entry.id;
     prevRightCountRef.current = rightActionCount;
-  }, [entry.id, rightActionCount, showHorizontalRight, rightFadeSV, rightScaleSV]);
+  }, [entry.id, reduceMotion, rightActionCount, showHorizontalRight, rightFadeSV, rightScaleSV]);
 
   const rightInnerAnimStyle = useAnimatedStyle(() => ({
     opacity: rightFadeSV.value,
@@ -111,11 +126,15 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   }));
 
   useEffect(() => {
+    if (reduceMotion) {
+      dockOpacity.value = visible ? 1 : 0;
+      return;
+    }
     dockOpacity.value = withTiming(visible ? 1 : 0, {
       duration: 130,
       easing: Easing.out(Easing.cubic),
     });
-  }, [visible, dockOpacity]);
+  }, [visible, dockOpacity, reduceMotion]);
 
   const overlayAnimStyle = useAnimatedStyle(() => ({
     opacity: dockOpacity.value,
@@ -124,11 +143,19 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   const leftGlassStyle = [
     styles.leftGlass,
     entry.leftFlush ? styles.leftGlassFlush : null,
+    Platform.OS !== 'ios' ? { borderColor: innerRimColor } : null,
     entry.leftStyle,
   ];
 
   const leftNode = entry.leftIsland ? (
-    <View style={styles.islandShadow}>{entry.leftIsland}</View>
+    <View
+      style={[
+        styles.islandShadow,
+        Platform.OS !== 'ios' ? { borderColor: outerContourColor } : null,
+      ]}
+    >
+      {entry.leftIsland}
+    </View>
   ) : entry.left ? (
     entry.onLeftPress ? (
       Platform.OS === 'ios' ? (
@@ -155,10 +182,10 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           accessibilityRole="button"
           accessibilityLabel={entry.leftAccessibilityLabel}
-          style={[styles.leftPressWrap, styles.islandShadow]}
+          style={[styles.leftPressWrap, styles.islandShadow, { borderColor: outerContourColor }]}
         >
           <GlassSurface
-            role="bar"
+            role="dock"
             radius={FLOATING_BAR_HEIGHT / 2}
             frostedOnly={useFrosted}
             style={leftGlassStyle}
@@ -169,7 +196,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       )
     ) : Platform.OS === 'ios' && !entry.leftFlush && !entry.leftStyle ? (
       <View style={styles.plainTitleWrap}>{entry.left}</View>
-    ) : (
+    ) : Platform.OS === 'ios' ? (
       <GlassSurface
         role="bar"
         radius={FLOATING_BAR_HEIGHT / 2}
@@ -178,6 +205,17 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       >
         {entry.left}
       </GlassSurface>
+    ) : (
+      <View style={[styles.leftPressWrap, styles.islandShadow, { borderColor: outerContourColor }]}>
+        <GlassSurface
+          role="dock"
+          radius={FLOATING_BAR_HEIGHT / 2}
+          frostedOnly={useFrosted}
+          style={leftGlassStyle}
+        >
+          {entry.left}
+        </GlassSurface>
+      </View>
     )
   ) : (
     <View />
@@ -197,10 +235,8 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
     >
       {leftNode}
       {showHorizontalRight ? (
-        Platform.OS === 'ios' && !useFrosted ? (
-          <View
-            style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}
-          >
+        Platform.OS === 'ios' && !useFrosted && !reduceTransparency ? (
+          <View style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}>
             <LiquidGlassView
               variant="regular"
               interactive
@@ -214,14 +250,24 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
             </View>
           </View>
         ) : (
-          <GlassSurface
-            role="bar"
-            radius={FLOATING_BAR_HEIGHT / 2}
-            frostedOnly={useFrosted}
-            style={[styles.rightGlass, styles.islandShadow]}
+          <View
+            style={[
+              styles.islandShadow,
+              Platform.OS !== 'ios' ? { borderColor: outerContourColor } : null,
+            ]}
           >
-            {entry.right}
-          </GlassSurface>
+            <GlassSurface
+              role={Platform.OS === 'ios' ? 'bar' : 'dock'}
+              radius={FLOATING_BAR_HEIGHT / 2}
+              frostedOnly={useFrosted}
+              style={[
+                styles.rightGlass,
+                Platform.OS !== 'ios' ? { borderColor: innerRimColor } : null,
+              ]}
+            >
+              {entry.right}
+            </GlassSurface>
+          </View>
         )
       ) : null}
     </View>
@@ -269,12 +315,13 @@ const styles = StyleSheet.create({
   islandShadow: {
     borderRadius: FLOATING_BAR_HEIGHT / 2,
     borderCurve: 'continuous',
+    borderWidth: Platform.OS === 'ios' ? 0 : StyleSheet.hairlineWidth,
     ...Platform.select({
       ios: {
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.08,
-        shadowRadius: 12,
+        shadowOpacity: 0.09,
+        shadowRadius: 14,
       },
       android: null,
       default: null,

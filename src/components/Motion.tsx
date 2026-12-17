@@ -19,6 +19,7 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 
 export const EASE_OUT = Easing.out(Easing.cubic);
 
@@ -42,9 +43,14 @@ export function FadeInView({
   style,
   pointerEvents,
 }: FadeInViewProps) {
-  const progress = useSharedValue(delay > 0 ? 0 : 0.45);
+  const { reduceMotion } = useAccessibilityPrefs();
+  const progress = useSharedValue(reduceMotion ? 1 : delay > 0 ? 0 : 0.45);
 
   useEffect(() => {
+    if (reduceMotion) {
+      progress.value = 1;
+      return;
+    }
     progress.value = delay > 0 ? 0 : 0.45;
     progress.value = withDelay(
       delay,
@@ -58,11 +64,11 @@ export function FadeInView({
       delay + duration + 160,
     );
     return () => clearTimeout(guard);
-  }, [delay, duration, progress]);
+  }, [delay, duration, progress, reduceMotion]);
 
   const animatedStyle = useAnimatedStyle(() => ({
     opacity: progress.value,
-    transform: [{ translateY: distance * (1 - progress.value) }],
+    transform: [{ translateY: reduceMotion ? 0 : distance * (1 - progress.value) }],
   }));
 
   return (
@@ -109,15 +115,16 @@ function AnimatedScalePressable({
   disabled,
   ...props
 }: ScalePressableProps) {
+  const { reduceMotion } = useAccessibilityPrefs();
   const pressProgress = useSharedValue(0);
-  const subtleScale = Math.max(0.975, 1 - (1 - pressedScale) * 0.25);
-  const subtleOpacity = Math.max(0.92, 1 - (1 - activeOpacity) * 0.35);
+  const subtleScale = reduceMotion ? 1 : Math.max(0.975, 1 - (1 - pressedScale) * 0.25);
+  const subtleOpacity = reduceMotion ? 0.84 : Math.max(0.92, 1 - (1 - activeOpacity) * 0.35);
 
   // On iOS 26/27, never animate ancestor opacity < 1 during press — offscreen group opacity
   // breaks live UIGlassEffect(interactive: true) optical refraction & specular bloom.
   const animatedStyle = useAnimatedStyle(() => {
     if (Platform.OS === 'ios') {
-      const scale = 1 - (1 - pressedScale) * pressProgress.value;
+      const scale = reduceMotion ? 1 : 1 - (1 - pressedScale) * pressProgress.value;
       return { transform: [{ scale }] };
     }
     return {
@@ -132,16 +139,18 @@ function AnimatedScalePressable({
       disabled={disabled}
       onPressIn={(event) => {
         if (!disabled) {
-          pressProgress.value =
-            Platform.OS === 'ios'
+          pressProgress.value = reduceMotion
+            ? 1
+            : Platform.OS === 'ios'
               ? withSpring(1, { damping: 16, stiffness: 460, mass: 0.55 })
               : withTiming(1, { duration: 55 });
         }
         onPressIn?.(event);
       }}
       onPressOut={(event) => {
-        pressProgress.value =
-          Platform.OS === 'ios'
+        pressProgress.value = reduceMotion
+          ? 0
+          : Platform.OS === 'ios'
             ? withSpring(0, { damping: 11, stiffness: 360, mass: 0.6 })
             : withSpring(0, { damping: 28, stiffness: 380, mass: 0.7 });
         onPressOut?.(event);
@@ -183,9 +192,14 @@ export function MotionIcon({
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const value = useRef(new Animated.Value(0)).current;
+  const { reduceMotion } = useAccessibilityPrefs();
+  const value = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
 
   useEffect(() => {
+    if (reduceMotion) {
+      value.setValue(1);
+      return;
+    }
     value.setValue(0);
     Animated.spring(value, {
       toValue: 1,
@@ -193,7 +207,7 @@ export function MotionIcon({
       friction: 26,
       useNativeDriver: true,
     }).start();
-  }, [value]);
+  }, [value, reduceMotion]);
 
   return (
     <Animated.View

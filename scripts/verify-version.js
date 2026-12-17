@@ -63,6 +63,12 @@ if (!displayVersionPattern.test(displayVersion)) {
 }
 
 // 1) app.json
+const iosBuildNumber = appJson?.expo?.ios?.buildNumber;
+if (iosBuildNumber !== undefined && Number(iosBuildNumber) !== expectedVersionCode) {
+  fail(
+    `app.json expo.ios.buildNumber=${iosBuildNumber} ≠ android.versionCode ${expectedVersionCode}`,
+  );
+}
 // 2) build.gradle
 const vcMatch = buildGradle.match(/versionCode\s+(\d+)/);
 if (!vcMatch || Number(vcMatch[1]) !== expectedVersionCode) {
@@ -80,10 +86,6 @@ if (!avMatch || avMatch[1] !== displayVersion) {
 }
 
 // 4) iOS 版本与构建号（若已初始化 ios 工程）
-const iosBuildNumber = String(appJson?.expo?.ios?.buildNumber || '');
-if (iosBuildNumber && iosBuildNumber !== String(expectedVersionCode)) {
-  fail(`app.json expo.ios.buildNumber=${iosBuildNumber} ≠ versionCode ${expectedVersionCode}`);
-}
 const infoPlistPath = path.join(root, 'ios/app/Info.plist');
 if (fs.existsSync(infoPlistPath)) {
   const plist = fs.readFileSync(infoPlistPath, 'utf8');

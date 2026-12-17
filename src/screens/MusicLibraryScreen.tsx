@@ -4,10 +4,12 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  type FlatList,
   Keyboard,
   Modal,
   Platform,
   Pressable,
+  RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -32,9 +34,16 @@ import {
 } from '../services/musicCatalog';
 import { useSettingsStore, useUiStore } from '../store';
 import { useMusicPlayerStore } from '../store/musicPlayerStore';
-import { MusicEngine, mediaUrl as buildMediaUrl, isPlayableHost } from '../services/musicPlayer';
+import { useMusicCacheStore } from '../store/musicCacheStore';
+import {
+  MusicEngine,
+  MUSIC_HTTP_HEADERS,
+  getTrackPlayableUrlSync,
+  mediaUrl as buildMediaUrl,
+  isPlayableHost,
+} from '../services/musicPlayer';
 import { errorMessage } from '../utils/data';
-import { formatDuration, formatTrackSubtitle } from '../utils/format';
+import { formatCacheBytes, formatDuration, formatTrackSubtitle } from '../utils/format';
 import { FloatingHeaderAction, getFloatingHeaderOffset } from '../components/FloatingTabHeader';
 import ScreenHeader from '../components/ScreenHeader';
 import CoverArt from '../components/CoverArt';
@@ -128,6 +137,7 @@ const TEAM_FILTERS = [
 
 const GROUP_TABS = [
   'ALL',
+  ...(Platform.OS === 'android' ? ['CACHED'] : []),
   'FAV',
   'RECENT',
   'SNH48',
@@ -142,6 +152,7 @@ const GROUP_TABS = [
 ];
 const GROUP_LABELS: Record<string, string> = {
   ALL: '全部',
+  CACHED: '已缓存',
   FAV: '收藏',
   RECENT: '最近播放',
   SNH48: 'SNH48',
@@ -236,9 +247,13 @@ const TrackRow = React.memo(function TrackRow({
   isPlaying,
   isLoading,
   isFav,
+  isCached,
+  isCaching,
   tintColor,
   tintSoftColor,
   dangerColor,
+  successColor,
+  onTintColor,
   labelColor,
   labelSecondaryColor,
   labelTertiaryColor,
@@ -256,9 +271,13 @@ const TrackRow = React.memo(function TrackRow({
   isPlaying: boolean;
   isLoading: boolean;
   isFav: boolean;
+  isCached: boolean;
+  isCaching: boolean;
   tintColor: string;
   tintSoftColor: string;
   dangerColor: string;
+  successColor: string;
+  onTintColor: string;
   labelColor: string;
   labelSecondaryColor: string;
   labelTertiaryColor: string;
@@ -309,9 +328,9 @@ const TrackRow = React.memo(function TrackRow({
           {active ? (
             <View style={styles.rowActiveOverlay}>
               {isLoading ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
+                <ActivityIndicator size="small" color={onTintColor} />
               ) : (
-                <EqualizerBars color="#FFFFFF" size={14} active={isPlaying} />
+                <EqualizerBars color={onTintColor} size={14} active={isPlaying} />
               )}
             </View>
           ) : null}
@@ -328,9 +347,21 @@ const TrackRow = React.memo(function TrackRow({
         >
           {item.title || untitledText}
         </Text>
-        <Text numberOfLines={1} style={[styles.rowSub, { color: labelSecondaryColor }]}>
-          {formatTrackSubtitle(item) || officialText}
-        </Text>
+        <View style={styles.rowSubRow}>
+          {isCached ? (
+            <MaterialCommunityIcons
+              name="check-circle"
+              size={12}
+              color={successColor}
+              style={styles.rowCachedIcon}
+            />
+          ) : isCaching ? (
+            <ActivityIndicator size={11} color={tintColor} style={styles.rowCachedIcon} />
+          ) : null}
+          <Text numberOfLines={1} style={[styles.rowSub, { color: labelSecondaryColor }]}>
+            {formatTrackSubtitle(item) || officialText}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.rowRightCol}>
@@ -339,7 +370,7 @@ const TrackRow = React.memo(function TrackRow({
         ) : null}
         <Pressable
           onPress={() => onToggleFav(item)}
-          hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
           style={({ pressed }) => [styles.rowIconBtn, pressed && styles.rowBtnPressed]}
         >
           <MaterialCommunityIcons
@@ -350,7 +381,7 @@ const TrackRow = React.memo(function TrackRow({
         </Pressable>
         <Pressable
           onPress={() => onOpenMenu(item)}
-          hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+          hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
           accessibilityRole="button"
           accessibilityLabel={moreA11yLabel}
           style={({ pressed }) => [styles.rowIconBtn, pressed && styles.rowBtnPressed]}
@@ -382,6 +413,10 @@ export default function MusicLibraryScreen() {
   const favorites = useMusicPlayerStore((s) => s.favorites);
   const recentIds = useMusicPlayerStore((s) => s.recentIds);
   const toggleFavorite = useMusicPlayerStore((s) => s.toggleFavorite);
+  const fullyCachedSet = useMusicCacheStore((s) => s.fullyCachedSet);
+  const cacheUsedBytes = useMusicCacheStore((s) => s.usedBytes);
+  const activeCacheUrl = useMusicCacheStore((s) => s.activeUrl);
+  const cacheRevision = useMusicCacheStore((s) => s.revision);
 
   const [songs, setSongs] = useState<any[]>(() => getCachedMusicCatalog() ?? []);
   const songsRef = useRef(songs);
@@ -417,10 +452,36 @@ export default function MusicLibraryScreen() {
   const [status, setStatus] = useState('');
   const [statusIsError, setStatusIsError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const loadingRef = useRef(false);
+  const songsListRef = useRef<FlatList<any>>(null);
+  const albumsListRef = useRef<FlatList<any>>(null);
+  const prevGroupRef = useRef(group);
+
+  useEffect(() => {
+    if (prevGroupRef.current === group) return;
+    prevGroupRef.current = group;
+    songsListRef.current?.scrollToOffset({ offset: 0, animated: false });
+    albumsListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [group]);
+
+  const openAlbumFilter = useCallback(
+    (next: { groupLabel: string; album: string; cover: string }) => {
+      Keyboard.dismiss();
+      setSearchOpen(false);
+      setQueryInput('');
+      setQuery('');
+      setAlbumFilter(next);
+    },
+    [],
+  );
 
   useEffect(() => {
     const trimmed = queryInput;
+    if (!trimmed) {
+      setQuery('');
+      return;
+    }
     const id = setTimeout(() => setQuery(trimmed), 180);
     return () => clearTimeout(id);
   }, [queryInput]);
@@ -437,6 +498,7 @@ export default function MusicLibraryScreen() {
     if (searchOpenRef.current) {
       setSearchOpen(false);
       setQueryInput('');
+      setQuery('');
       return true;
     }
     return false;
@@ -447,6 +509,15 @@ export default function MusicLibraryScreen() {
     () => songs.filter((tr) => isTrackInFavSet(favSet, tr)).length,
     [songs, favSet],
   );
+  const cachedCount = useMemo(() => {
+    if (!fullyCachedSet.size) return 0;
+    let count = 0;
+    for (const tr of songs) {
+      const u = getTrackPlayableUrlSync(tr);
+      if (u && fullyCachedSet.has(u)) count += 1;
+    }
+    return count;
+  }, [songs, fullyCachedSet]);
 
   const songByIdMap = useMemo(() => {
     const m = new Map<string, any>();
@@ -492,6 +563,11 @@ export default function MusicLibraryScreen() {
       if (teamFilter !== 'ALL') {
         list = list.filter((item) => getTrackCatalogMeta(item).groupFam === teamFilter);
       }
+    } else if (group === 'CACHED') {
+      list = songs.filter((item) => {
+        const u = getTrackPlayableUrlSync(item);
+        return !!u && fullyCachedSet.has(u);
+      });
     } else if (group === 'FAV') {
       list = songs.filter((item) => isTrackInFavSet(favSet, item));
     } else if (group === 'RECENT') {
@@ -502,11 +578,31 @@ export default function MusicLibraryScreen() {
       list = songs;
     }
 
-    if (keyword) {
-      list = list.filter((item) => getTrackCatalogMeta(item).search.includes(keyword));
+    if (keyword && !albumFilter) {
+      const tokens = keyword.normalize('NFKC').split(/\s+/).filter(Boolean);
+      if (tokens.length === 1) {
+        const kw = tokens[0];
+        list = list.filter((item) => getTrackCatalogMeta(item).search.includes(kw));
+      } else if (tokens.length > 1) {
+        list = list.filter((item) => {
+          const hay = getTrackCatalogMeta(item).search;
+          return tokens.every((tk) => hay.includes(tk));
+        });
+      }
     }
     return list;
-  }, [query, songs, group, primaryTab, teamFilter, favSet, recentIds, songByIdMap, albumFilter]);
+  }, [
+    query,
+    songs,
+    group,
+    primaryTab,
+    teamFilter,
+    favSet,
+    fullyCachedSet,
+    recentIds,
+    songByIdMap,
+    albumFilter,
+  ]);
 
   const displaySongs = useMemo(
     () => (listReady || filteredSongs.length <= 12 ? filteredSongs : filteredSongs.slice(0, 12)),
@@ -538,11 +634,13 @@ export default function MusicLibraryScreen() {
       GROUP_TABS.map((g) => ({
         key: g,
         label:
-          g === 'FAV'
-            ? t('收藏{count}', { count: favCount ? `(${favCount})` : '' })
-            : t(GROUP_LABELS[g] || g),
+          g === 'CACHED'
+            ? t('已缓存{count}', { count: cachedCount ? `(${cachedCount})` : '' })
+            : g === 'FAV'
+              ? t('收藏{count}', { count: favCount ? `(${favCount})` : '' })
+              : t(GROUP_LABELS[g] || g),
       })),
-    [favCount, t],
+    [cachedCount, favCount, t],
   );
 
   const hasMiniPlayer =
@@ -603,6 +701,7 @@ export default function MusicLibraryScreen() {
   );
 
   const loadAll = async (force = false) => {
+    void useMusicCacheStore.getState().refreshSnapshot(force);
     if (loadingRef.current) return;
     loadingRef.current = true;
     if (!songsRef.current.length) setLoading(true);
@@ -623,6 +722,15 @@ export default function MusicLibraryScreen() {
   };
   const loadAllRef = useRef(loadAll);
   loadAllRef.current = loadAll;
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await loadAllRef.current(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     MusicEngine.setUrlResolver(async (track: any) => {
@@ -649,6 +757,8 @@ export default function MusicLibraryScreen() {
           return url;
         }
       } catch {}
+      const warmFallback = MusicEngine.getWarmUrl(track);
+      if (warmFallback && isPlayableHost(warmFallback)) return warmFallback;
       const fb = buildMediaUrl(
         String(
           (track as any).filePath ||
@@ -695,6 +805,66 @@ export default function MusicLibraryScreen() {
     void MusicEngine.playTrack(item, [...filteredSongsRef.current]);
   }, []);
 
+  useEffect(() => {
+    if (screenFocused) {
+      void useMusicCacheStore.getState().refreshSnapshot(false);
+    }
+  }, [screenFocused]);
+
+  const handleCacheTrack = useCallback(
+    async (item: any) => {
+      if (!item) return;
+      let url = getTrackPlayableUrlSync(item);
+      if (!url) {
+        url = (await MusicEngine.resolvePlayUrl(item)) || '';
+      }
+      if (!url) {
+        showToast(t('当前无法获取歌曲地址'));
+        return;
+      }
+      if (useMusicCacheStore.getState().fullyCachedSet.has(url)) {
+        await useMusicCacheStore.getState().removeCachedUrl(url);
+        showToast(t('已移除该歌曲缓存'));
+        return;
+      }
+      const res = await useMusicCacheStore.getState().cacheUrls([url], MUSIC_HTTP_HEADERS);
+      if (res.queued > 0) {
+        showToast(t('正在离线缓存…'));
+      } else {
+        showToast(t('该歌曲已在缓存中'));
+      }
+    },
+    [showToast, t],
+  );
+
+  const handleBatchCache = useCallback(
+    async (list: any[]) => {
+      if (!list.length) return;
+      const capped = list.slice(0, 60);
+      const urls: string[] = [];
+      for (const tr of capped) {
+        let u = getTrackPlayableUrlSync(tr);
+        if (!u) {
+          u = (await MusicEngine.resolvePlayUrl(tr)) || '';
+        }
+        if (u && !useMusicCacheStore.getState().fullyCachedSet.has(u)) {
+          urls.push(u);
+        }
+      }
+      if (!urls.length) {
+        showToast(t('所选歌曲已全部离线缓存'));
+        return;
+      }
+      const res = await useMusicCacheStore.getState().cacheUrls(urls, MUSIC_HTTP_HEADERS);
+      if (res.queued > 0) {
+        showToast(t('已加入离线缓存（{count} 首）', { count: res.queued }));
+      } else {
+        showToast(t('所选歌曲已全部离线缓存'));
+      }
+    },
+    [showToast, t],
+  );
+
   const handleToggleFav = useCallback(
     (item: any) => {
       const fid = String(item.musicId || item.id || '');
@@ -718,16 +888,15 @@ export default function MusicLibraryScreen() {
     void MusicEngine.playTrack(pick, [...list]);
   }, []);
 
-  const songKeyExtractor = useCallback(
-    (item: any, index: number) =>
-      `${item.groupKey || ''}-${item.musicId || item.id || ''}-${index}`,
-    [],
-  );
+  const songKeyExtractor = useCallback((item: any) => {
+    const meta = getTrackCatalogMeta(item);
+    return `${meta.id || item.groupKey || ''}|${meta.favKey3 || item.title || ''}`;
+  }, []);
   const albumKeyExtractor = useCallback((item: any) => item.key, []);
   const getSongItemLayout = useCallback(
     (_: any, index: number) => ({
       length: TRACK_ROW_HEIGHT,
-      offset: TRACK_ROW_HEIGHT * index,
+      offset: 48 + TRACK_ROW_HEIGHT * index,
       index,
     }),
     [],
@@ -752,6 +921,7 @@ export default function MusicLibraryScreen() {
         albumColumns,
     ),
   );
+  const heroCoverSize = winW <= 375 ? 88 : 104;
 
   const unknownGroupText = t('未知团体');
   const songsUnitText = t('首');
@@ -770,45 +940,65 @@ export default function MusicLibraryScreen() {
         labelSecondaryColor={palette.labelSecondary}
         unknownGroupText={unknownGroupText}
         songsUnitText={songsUnitText}
-        onPress={setAlbumFilter}
+        onPress={openAlbumFilter}
       />
     ),
-    [albumCardWidth, palette.label, palette.labelSecondary, unknownGroupText, songsUnitText],
+    [
+      albumCardWidth,
+      openAlbumFilter,
+      palette.label,
+      palette.labelSecondary,
+      unknownGroupText,
+      songsUnitText,
+    ],
   );
 
   const renderSongItem = useCallback(
-    ({ item, index }: { item: any; index: number }) => (
-      <TrackRow
-        item={item}
-        index={index}
-        showTrackNumber={!!albumFilter}
-        active={!!activeTrackSig && trackMatchSig(item) === activeTrackSig}
-        isPlaying={playingNow}
-        isLoading={loadingNow}
-        isFav={isTrackInFavSet(favSet, item)}
-        tintColor={palette.tint}
-        tintSoftColor={palette.tintSoft}
-        dangerColor={palette.danger}
-        labelColor={palette.label}
-        labelSecondaryColor={palette.labelSecondary}
-        labelTertiaryColor={palette.labelTertiary}
-        untitledText={untitledText}
-        officialText={officialText}
-        moreA11yLabel={moreA11yLabel}
-        onPlay={playSong}
-        onToggleFav={handleToggleFav}
-        onOpenMenu={setActionTrack}
-      />
-    ),
+    ({ item, index }: { item: any; index: number }) => {
+      const url = getTrackPlayableUrlSync(item);
+      const isCached = !!url && fullyCachedSet.has(url);
+      const isCaching = !!url && !isCached && activeCacheUrl === url;
+      return (
+        <TrackRow
+          item={item}
+          index={index}
+          showTrackNumber={!!albumFilter}
+          active={!!activeTrackSig && trackMatchSig(item) === activeTrackSig}
+          isPlaying={playingNow}
+          isLoading={loadingNow}
+          isFav={isTrackInFavSet(favSet, item)}
+          isCached={Platform.OS === 'android' && isCached}
+          isCaching={Platform.OS === 'android' && isCaching}
+          tintColor={palette.tint}
+          tintSoftColor={palette.tintSoft}
+          dangerColor={palette.danger}
+          successColor={palette.success}
+          onTintColor={palette.onTint}
+          labelColor={palette.label}
+          labelSecondaryColor={palette.labelSecondary}
+          labelTertiaryColor={palette.labelTertiary}
+          untitledText={untitledText}
+          officialText={officialText}
+          moreA11yLabel={moreA11yLabel}
+          onPlay={playSong}
+          onToggleFav={handleToggleFav}
+          onOpenMenu={setActionTrack}
+        />
+      );
+    },
     [
       albumFilter,
       activeTrackSig,
       playingNow,
       loadingNow,
       favSet,
+      fullyCachedSet,
+      activeCacheUrl,
       palette.tint,
       palette.tintSoft,
       palette.danger,
+      palette.success,
+      palette.onTint,
       palette.label,
       palette.labelSecondary,
       palette.labelTertiary,
@@ -824,6 +1014,12 @@ export default function MusicLibraryScreen() {
     if (albumFilter) {
       const heroCover =
         albumFilter.cover || String(filteredSongs[0]?.coverUrl || filteredSongs[0]?.cover || '');
+      const albumAllCached =
+        filteredSongs.length > 0 &&
+        filteredSongs.every((tr) => {
+          const u = getTrackPlayableUrlSync(tr);
+          return !!u && fullyCachedSet.has(u);
+        });
       return (
         <View style={[styles.albumHeroBox, { backgroundColor: palette.fill2 }]}>
           {heroCover ? (
@@ -839,7 +1035,7 @@ export default function MusicLibraryScreen() {
             <CoverArt
               uri={heroCover || undefined}
               title={albumFilter.album}
-              size={104}
+              size={heroCoverSize}
               borderRadius={16}
               thumbnail={280}
             />
@@ -857,6 +1053,7 @@ export default function MusicLibraryScreen() {
                 <ScalePressable
                   onPress={playAllFiltered}
                   pressedScale={0.95}
+                  hitSlop={4}
                   style={[styles.albumHeroPrimaryBtn, { backgroundColor: palette.tint }]}
                 >
                   <MaterialCommunityIcons name="play" size={16} color={palette.onTint} />
@@ -867,6 +1064,7 @@ export default function MusicLibraryScreen() {
                 <ScalePressable
                   onPress={shuffleFiltered}
                   pressedScale={0.95}
+                  hitSlop={4}
                   style={[styles.albumHeroSubBtn, { backgroundColor: palette.surfaceElevated }]}
                 >
                   <MaterialCommunityIcons name="shuffle-variant" size={15} color={palette.label} />
@@ -874,6 +1072,25 @@ export default function MusicLibraryScreen() {
                     {t('随机播')}
                   </Text>
                 </ScalePressable>
+                {Platform.OS === 'android' ? (
+                  <ScalePressable
+                    onPress={() => void handleBatchCache(filteredSongs)}
+                    pressedScale={0.95}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityLabel={albumAllCached ? t('已缓存') : t('缓存全专')}
+                    style={[styles.albumHeroSubBtn, { backgroundColor: palette.surfaceElevated }]}
+                  >
+                    <MaterialCommunityIcons
+                      name={albumAllCached ? 'check-circle' : 'cloud-download-outline'}
+                      size={15}
+                      color={albumAllCached ? palette.success : palette.label}
+                    />
+                    <Text style={[styles.albumHeroSubText, { color: palette.label }]}>
+                      {albumAllCached ? t('已缓存') : t('缓存全专')}
+                    </Text>
+                  </ScalePressable>
+                ) : null}
               </View>
             </View>
           </View>
@@ -886,30 +1103,71 @@ export default function MusicLibraryScreen() {
         <ScalePressable
           onPress={playAllFiltered}
           pressedScale={0.96}
+          hitSlop={4}
           style={[styles.playAllPill, { backgroundColor: palette.tintSoft }]}
         >
           <MaterialCommunityIcons name="play-circle" size={18} color={palette.tint} />
-          <Text style={[styles.playAllText, { color: palette.tint }]}>
+          <Text numberOfLines={1} style={[styles.playAllText, { color: palette.tint }]}>
             {`${t('播放全部')} (${filteredSongs.length})`}
           </Text>
         </ScalePressable>
 
-        <ScalePressable
-          onPress={shuffleFiltered}
-          pressedScale={0.95}
-          style={[styles.shufflePill, { backgroundColor: palette.fill2 }]}
-        >
-          <MaterialCommunityIcons name="shuffle-variant" size={16} color={palette.labelSecondary} />
-          <Text style={[styles.shuffleText, { color: palette.labelSecondary }]}>{t('随机播')}</Text>
-        </ScalePressable>
+        <View style={styles.toolbarRight}>
+          {Platform.OS === 'android' && group === 'CACHED' && cacheUsedBytes > 0 ? (
+            <View style={[styles.shufflePill, { backgroundColor: palette.fill2 }]}>
+              <MaterialCommunityIcons name="harddisk" size={14} color={palette.labelSecondary} />
+              <Text style={[styles.shuffleText, { color: palette.labelSecondary }]}>
+                {formatCacheBytes(cacheUsedBytes)}
+              </Text>
+            </View>
+          ) : null}
+          {Platform.OS === 'android' && group === 'FAV' ? (
+            <ScalePressable
+              onPress={() => void handleBatchCache(filteredSongs)}
+              pressedScale={0.95}
+              hitSlop={4}
+              style={[styles.shufflePill, { backgroundColor: palette.fill2 }]}
+            >
+              <MaterialCommunityIcons
+                name="cloud-download-outline"
+                size={15}
+                color={palette.labelSecondary}
+              />
+              <Text style={[styles.shuffleText, { color: palette.labelSecondary }]}>
+                {t('缓存')}
+              </Text>
+            </ScalePressable>
+          ) : null}
+          <ScalePressable
+            onPress={shuffleFiltered}
+            pressedScale={0.95}
+            hitSlop={4}
+            style={[styles.shufflePill, { backgroundColor: palette.fill2 }]}
+          >
+            <MaterialCommunityIcons
+              name="shuffle-variant"
+              size={16}
+              color={palette.labelSecondary}
+            />
+            <Text style={[styles.shuffleText, { color: palette.labelSecondary }]}>
+              {t('随机播')}
+            </Text>
+          </ScalePressable>
+        </View>
       </View>
     );
   }, [
     albumFilter,
+    group,
+    cacheUsedBytes,
+    fullyCachedSet,
     filteredSongs,
+    handleBatchCache,
+    heroCoverSize,
     palette.fill2,
     palette.tint,
     palette.tintSoft,
+    palette.success,
     palette.onTint,
     palette.label,
     palette.labelSecondary,
@@ -926,6 +1184,9 @@ export default function MusicLibraryScreen() {
 
   const actionFav = actionTrack ? isTrackInFavSet(favSet, actionTrack) : false;
   const actionAlbum = actionTrack ? String(actionTrack.album || '').trim() : '';
+  const actionUrl = actionTrack ? getTrackPlayableUrlSync(actionTrack) : '';
+  const actionCached = !!actionUrl && fullyCachedSet.has(actionUrl);
+  const actionCaching = !!actionUrl && !actionCached && activeCacheUrl === actionUrl;
 
   return (
     <View style={styles.container}>
@@ -1119,65 +1380,91 @@ export default function MusicLibraryScreen() {
       )}
 
       {status ? (
-        statusIsError ? (
+        statusIsError && songs.length === 0 ? (
           <ErrorState title={t('加载失败')} hint={status} onAction={() => void loadAll()} />
         ) : (
           <View pointerEvents="none" style={styles.statusInfo}>
-            <Text style={[styles.status, { color: palette.tint }]}>{status}</Text>
+            <Text style={[styles.status, { color: statusIsError ? palette.danger : palette.tint }]}>
+              {status}
+            </Text>
           </View>
         )
       ) : null}
 
       {songs.length === 0 && (loading || !listReady) ? (
-        <View style={styles.listContent}>
-          <View style={styles.bootSplashPill}>
-            <ActivityIndicator size="small" color={palette.tint} />
-            <Text style={[styles.bootSplashText, { color: palette.labelSecondary }]}>
-              {t('加载中')}
-            </Text>
-          </View>
-          {[0, 1, 2, 3, 4, 5].map((row) => (
-            <View key={row} style={styles.skeletonRow}>
-              <Skeleton width={50} height={50} radius={10} />
-              <View style={{ flex: 1 }}>
-                <Skeleton width="62%" height={14} radius={6} />
-                <Skeleton width="42%" height={11} radius={5} style={{ marginTop: 7 }} />
+        viewMode === 'albums' && !albumFilter ? (
+          <View style={styles.listContent}>
+            {[0, 1].map((row) => (
+              <View key={row} style={styles.albumColumnWrap}>
+                {[0, 1].map((col) => (
+                  <View key={col} style={{ width: albumCardWidth }}>
+                    <Skeleton width={albumCardWidth} height={albumCardWidth} radius={16} />
+                    <Skeleton width="76%" height={13} radius={6} style={{ marginTop: 8 }} />
+                    <Skeleton width="48%" height={10} radius={5} style={{ marginTop: 5 }} />
+                  </View>
+                ))}
               </View>
-            </View>
-          ))}
-        </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.listContent}>
+            {[0, 1, 2, 3, 4, 5].map((row) => (
+              <View key={row} style={styles.skeletonRow}>
+                <Skeleton width={50} height={50} radius={10} />
+                <View style={{ flex: 1 }}>
+                  <Skeleton width="62%" height={14} radius={6} />
+                  <Skeleton width="42%" height={11} radius={5} style={{ marginTop: 7 }} />
+                </View>
+                <Skeleton width={32} height={12} radius={6} />
+              </View>
+            ))}
+          </View>
+        )
       ) : !loading && songs.length === 0 && !status ? (
         <View style={styles.emptyWrap}>
-          <EmptyState icon="music-off" title={t('暂无音乐')} hint={t('点击右上角刷新，拉取曲库')} />
+          <EmptyState
+            icon="music-off"
+            title={t('暂无音乐')}
+            hint={t('点击右上角刷新，拉取曲库')}
+            actionLabel={t('重试')}
+            onAction={() => void loadAll(true)}
+          />
         </View>
       ) : !loading && filteredSongs.length === 0 ? (
         <View style={styles.emptyWrap}>
           <EmptyState
             icon={
-              (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
-                ? 'heart-outline'
-                : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
-                  ? 'history'
-                  : 'magnify-close'
+              (Platform.OS === 'ios' ? primaryTab : group) === 'CACHED'
+                ? 'cloud-download-outline'
+                : (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
+                  ? 'heart-outline'
+                  : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
+                    ? 'history'
+                    : 'magnify-close'
             }
             title={
-              (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
-                ? t('还没有收藏歌曲')
-                : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
-                  ? t('暂无最近播放')
-                  : t('没有匹配的歌曲')
+              (Platform.OS === 'ios' ? primaryTab : group) === 'CACHED'
+                ? t('暂无已缓存歌曲')
+                : (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
+                  ? t('还没有收藏歌曲')
+                  : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
+                    ? t('暂无最近播放')
+                    : t('没有匹配的歌曲')
             }
             hint={
-              (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
-                ? t('点歌曲封面右下角的 ♥ 即可收藏')
-                : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
-                  ? t('播放歌曲后会显示在这里')
-                  : t('换个关键词或分团试试')
+              (Platform.OS === 'ios' ? primaryTab : group) === 'CACHED'
+                ? t('听过的歌会自动完整缓存，也可点歌曲右侧 ··· 手动离线缓存')
+                : (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
+                  ? t('点歌曲封面右下角的 ♥ 即可收藏')
+                  : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
+                    ? t('播放歌曲后会显示在这里')
+                    : t('换个关键词或分团试试')
             }
           />
         </View>
       ) : viewMode === 'albums' && !albumFilter ? (
         <PerfFlatList
+          ref={albumsListRef}
           data={displayAlbums}
           key={`albums-grid-${albumColumns}`}
           keyExtractor={albumKeyExtractor}
@@ -1190,14 +1477,25 @@ export default function MusicLibraryScreen() {
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              progressViewOffset={headerOffset}
+              tintColor={palette.tint}
+              colors={[palette.tint]}
+              progressBackgroundColor={palette.surface}
+            />
+          }
           ListFooterComponent={listFooter}
           renderItem={renderAlbumItem}
         />
       ) : (
         <PerfFlatList
+          ref={songsListRef}
           data={displaySongs}
           key="songs-rows"
-          extraData={`${activeTrackSig}:${playbackState}:${favorites.length}`}
+          extraData={`${activeTrackSig}:${playbackState}:${favorites.length}:${cacheRevision}:${activeCacheUrl}`}
           initialNumToRender={12}
           maxToRenderPerBatch={8}
           windowSize={5}
@@ -1207,6 +1505,16 @@ export default function MusicLibraryScreen() {
           keyExtractor={songKeyExtractor}
           getItemLayout={!albumFilter ? getSongItemLayout : undefined}
           contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              progressViewOffset={headerOffset}
+              tintColor={palette.tint}
+              colors={[palette.tint]}
+              progressBackgroundColor={palette.surface}
+            />
+          }
           ListHeaderComponent={songToolbarHeader}
           ListFooterComponent={listFooter}
           renderItem={renderSongItem}
@@ -1318,7 +1626,7 @@ export default function MusicLibraryScreen() {
                       onPress: () => {
                         const tr = actionTrack;
                         setActionTrack(null);
-                        setAlbumFilter({
+                        openAlbumFilter({
                           groupLabel: String(tr.groupLabel || ''),
                           album: String(tr.album || ''),
                           cover: String(tr.coverUrl || tr.cover || ''),
@@ -1350,7 +1658,13 @@ export default function MusicLibraryScreen() {
             onRequestClose={() => setActionTrack(null)}
           >
             <TouchableOpacity
-              style={styles.sheetMask}
+              style={[
+                styles.sheetMask,
+                {
+                  backgroundColor:
+                    palette.name === 'dark' ? 'rgba(0,0,0,0.58)' : 'rgba(12,14,22,0.44)',
+                },
+              ]}
               activeOpacity={1}
               onPress={() => setActionTrack(null)}
             >
@@ -1434,7 +1748,7 @@ export default function MusicLibraryScreen() {
                     onPress={() => {
                       const tr = actionTrack;
                       setActionTrack(null);
-                      setAlbumFilter({
+                      openAlbumFilter({
                         groupLabel: String(tr.groupLabel || ''),
                         album: String(tr.album || ''),
                         cover: String(tr.coverUrl || tr.cover || ''),
@@ -1446,6 +1760,37 @@ export default function MusicLibraryScreen() {
                     <MaterialCommunityIcons name="album" size={21} color={palette.label} />
                     <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
                       {t('查看所属专辑')}
+                    </Text>
+                  </ScalePressable>
+                ) : null}
+
+                {Platform.OS === 'android' ? (
+                  <ScalePressable
+                    onPress={() => {
+                      const tr = actionTrack;
+                      setActionTrack(null);
+                      void handleCacheTrack(tr);
+                    }}
+                    pressedScale={0.98}
+                    style={styles.sheetActionItem}
+                  >
+                    <MaterialCommunityIcons
+                      name={
+                        actionCached
+                          ? 'check-circle-outline'
+                          : actionCaching
+                            ? 'progress-download'
+                            : 'cloud-download-outline'
+                      }
+                      size={21}
+                      color={actionCached ? palette.success : palette.tint}
+                    />
+                    <Text style={[styles.sheetActionLabel, { color: palette.label }]}>
+                      {actionCached
+                        ? t('已离线缓存 · 点按移除')
+                        : actionCaching
+                          ? t('正在缓存这首歌…')
+                          : t('离线缓存这首歌')}
                     </Text>
                   </ScalePressable>
                 ) : null}
@@ -1583,35 +1928,32 @@ const styles = StyleSheet.create({
   status: { fontSize: 12, fontWeight: '700' },
   statusInfo: { paddingVertical: 6, alignItems: 'center' },
   listContent: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16 },
-  bootSplashPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 10,
-  },
-  bootSplashText: {
-    fontSize: 13,
-    fontFamily: fontFamily.system,
-    fontWeight: '600',
-  },
   emptyWrap: { flex: 1, alignItems: 'stretch' },
   skeletonRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 8,
     gap: 12,
     height: TRACK_ROW_HEIGHT,
   },
   toolbarRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
     paddingHorizontal: 2,
+    gap: 8,
+  },
+  toolbarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   playAllPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     gap: 6,
     paddingHorizontal: 14,
     height: 36,
@@ -1623,6 +1965,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   shufflePill: {
     flexDirection: 'row',
@@ -1679,16 +2022,25 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     lineHeight: 20,
   },
+  rowSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  rowCachedIcon: {
+    flexShrink: 0,
+  },
   rowSub: {
     fontSize: 12,
     fontFamily: fontFamily.system,
-    marginTop: 2,
     lineHeight: 16,
+    flexShrink: 1,
   },
   rowRightCol: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 6,
   },
   rowDur: {
     fontSize: 11,
@@ -1706,6 +2058,7 @@ const styles = StyleSheet.create({
     opacity: 0.55,
   },
   albumColumnWrap: {
+    flexDirection: 'row',
     justifyContent: 'flex-start',
     marginBottom: 14,
   },
@@ -1757,6 +2110,7 @@ const styles = StyleSheet.create({
   },
   albumHeroBtns: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginTop: 12,
@@ -1791,7 +2145,6 @@ const styles = StyleSheet.create({
   },
   sheetMask: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.48)',
     justifyContent: 'flex-end',
   },
   actionSheet: {

@@ -15,6 +15,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { ScalePressable } from './Motion';
 import { GlassSurface } from './GlassSurface';
 import { FLOATING_BAR_HEIGHT } from './FloatingTabHeader';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 
 interface Props {
   title: string;
@@ -38,6 +39,7 @@ interface Props {
    * - 'detail' clears only trailing top-bar edge insets (not top-left edge).
    */
   paneRole?: 'full' | 'master' | 'detail';
+  frostedOnly?: boolean;
 }
 
 export default function ScreenHeader({
@@ -53,12 +55,15 @@ export default function ScreenHeader({
   overlay,
   hideBack,
   paneRole = 'full',
+  frostedOnly,
 }: Props) {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const portalId = useId();
   const { t } = useI18n();
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const { reduceTransparency } = useAccessibilityPrefs();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
@@ -72,7 +77,6 @@ export default function ScreenHeader({
     if (onBack) onBack();
     else navigation.goBack();
   }, [onBack, navigation]);
-
   // On iPhone Duo vertical bar mode (except outer landscape), pin the Back button at the top
   // of the right-side Liquid Glass vertical bar (Apple HIG) so it never scrolls off-screen.
   const backLabel = t('返回');
@@ -144,7 +148,12 @@ export default function ScreenHeader({
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
               style={styles.islandShadow}
             >
-              <GlassSurface role="bar" radius={FLOATING_BAR_HEIGHT / 2} style={styles.iosBackCircle}>
+              <GlassSurface
+                role="bar"
+                radius={FLOATING_BAR_HEIGHT / 2}
+                frostedOnly={frostedOnly}
+                style={styles.iosBackCircle}
+              >
                 <MaterialCommunityIcons name="chevron-left" color={palette.label} size={24} />
               </GlassSurface>
             </Pressable>
@@ -161,6 +170,7 @@ export default function ScreenHeader({
               {leading ? <View style={styles.leading}>{leading}</View> : null}
               <Text
                 numberOfLines={1}
+                accessibilityRole="header"
                 style={[
                   showInlineBack ? styles.iosTitleInline : styles.iosTitleLarge,
                   { color: palette.label },
@@ -181,6 +191,7 @@ export default function ScreenHeader({
               {leading ? <View style={styles.leading}>{leading}</View> : null}
               <Text
                 numberOfLines={1}
+                accessibilityRole="header"
                 style={[
                   showInlineBack ? styles.iosTitleInline : styles.iosTitleLarge,
                   { color: palette.label },
@@ -209,6 +220,7 @@ export default function ScreenHeader({
           <GlassSurface
             role="bar"
             radius={FLOATING_BAR_HEIGHT / 2}
+            frostedOnly={frostedOnly}
             style={[styles.rightGlass, styles.islandShadow]}
           >
             {right}
@@ -218,15 +230,26 @@ export default function ScreenHeader({
     );
   }
 
+  const outerContourColor = reduceTransparency
+    ? palette.separator
+    : isDark
+      ? 'rgba(0,0,0,0.44)'
+      : 'rgba(20,24,42,0.10)';
+  const innerRimColor = reduceTransparency
+    ? palette.separator
+    : isDark
+      ? 'rgba(255,255,255,0.22)'
+      : 'rgba(255,255,255,0.92)';
+
   const leftContent = (
     <GlassSurface
-      role="bar"
+      role="dock"
       radius={FLOATING_BAR_HEIGHT / 2}
+      frostedOnly={frostedOnly}
       style={[
         styles.leftGlass,
         !showInlineBack ? styles.leftGlassNoBack : null,
-        !showInlineBack ? styles.islandShadow : null,
-        !showInlineBack ? { maxWidth: right ? '68%' : '96%' } : null,
+        { borderColor: innerRimColor },
       ]}
     >
       {showInlineBack ? (
@@ -235,7 +258,11 @@ export default function ScreenHeader({
         </View>
       ) : null}
       {leading ? <View style={styles.leading}>{leading}</View> : null}
-      <Text numberOfLines={1} style={[styles.title, { color: palette.label }, titleShadow]}>
+      <Text
+        numberOfLines={1}
+        accessibilityRole="header"
+        style={[styles.title, { color: palette.label }, titleShadow]}
+      >
         {title}
       </Text>
     </GlassSurface>
@@ -249,29 +276,34 @@ export default function ScreenHeader({
         style,
       ]}
     >
-      {showInlineBack ? (
-        <ScalePressable
-          onPress={goBack}
-          accessibilityRole="button"
-          accessibilityLabel={backLabel}
-          pressedScale={0.96}
-          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-          style={[styles.leftWrap, styles.islandShadow, { maxWidth: right ? '68%' : '96%' }]}
-        >
-          {leftContent}
-        </ScalePressable>
-      ) : (
-        leftContent
-      )}
+      <ScalePressable
+        onPress={showInlineBack ? goBack : undefined}
+        disabled={!showInlineBack}
+        accessibilityRole={showInlineBack ? 'button' : undefined}
+        accessibilityLabel={showInlineBack ? backLabel : undefined}
+        pressedScale={showInlineBack ? 0.96 : 1}
+        hitSlop={showInlineBack ? { top: 6, bottom: 6, left: 6, right: 6 } : undefined}
+        style={[
+          styles.leftWrap,
+          styles.islandShadow,
+          styles.islandContour,
+          { borderColor: outerContourColor, maxWidth: right ? '68%' : '96%' },
+        ]}
+      >
+        {leftContent}
+      </ScalePressable>
 
       {right ? (
-        <GlassSurface
-          role="bar"
-          radius={FLOATING_BAR_HEIGHT / 2}
-          style={[styles.rightGlass, styles.islandShadow]}
-        >
-          {right}
-        </GlassSurface>
+        <View style={[styles.islandShadow, styles.islandContour, { borderColor: outerContourColor }]}>
+          <GlassSurface
+            role="dock"
+            radius={FLOATING_BAR_HEIGHT / 2}
+            frostedOnly={frostedOnly}
+            style={[styles.rightGlass, { borderColor: innerRimColor }]}
+          >
+            {right}
+          </GlassSurface>
+        </View>
       ) : null}
     </View>
   );
@@ -294,12 +326,15 @@ const styles = StyleSheet.create({
       ios: {
         shadowColor: '#000',
         shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.08,
-        shadowRadius: 12,
+        shadowOpacity: 0.09,
+        shadowRadius: 14,
       },
       android: null,
       default: null,
     }),
+  },
+  islandContour: {
+    borderWidth: StyleSheet.hairlineWidth,
   },
   leftWrap: {
     flexShrink: 1,

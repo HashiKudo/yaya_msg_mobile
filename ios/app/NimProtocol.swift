@@ -13,27 +13,44 @@ enum NimProtocol {
   private static let rsaPublicKeyB64 =
     "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCBxLuL8+xpQSddSnSvPkvNOHdcr5Euqw+kkOSzO/buDMheCfFILRC/v5+nv8BsL7/YZWVpDA8sIBTxfNRqSCu0uLjlbJqT/sMnPT1xxdQrkb1HSnuSyTbZbqaInQ13tBE2SfcAhsQZJJ1hKQSE2QyKOMxQPhP583qcsIhDbdExvwIDAQAB"
 
+  private static let dohLock = NSLock()
+  private static var dohCache: [String: (ip: String, expiresAt: TimeInterval)] = [:]
+  private static let dohTtlSec: TimeInterval = 5 * 60
+
   private static let publicKey: SecKey? = {
-    guard let spkiDer = Data(base64Encoded: rsaPublicKeyB64) else { return nil }
+    guard let spki = Data(base64Encoded: rsaPublicKeyB64) else { return nil }
+    let pkcs1 = stripSpkiHeader(spki) ?? spki
     let attrs: [String: Any] = [
       kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
       kSecAttrKeyClass as String: kSecAttrKeyClassPublic,
       kSecAttrKeySizeInBits as String: 1024,
     ]
-    var err: Unmanaged<CFError>?
-    if let key = SecKeyCreateWithData(spkiDer as CFData, attrs as CFDictionary, &err) {
+    if let key = SecKeyCreateWithData(pkcs1 as CFData, attrs as CFDictionary, nil) {
       return key
     }
-    // Strip 24-byte ASN.1 SubjectPublicKeyInfo header to obtain raw PKCS#1 RSAPublicKey.
-    if spkiDer.count > 24 {
-      let pkcs1 = spkiDer.subdata(in: 24..<spkiDer.count)
-      err = nil
-      if let key = SecKeyCreateWithData(pkcs1 as CFData, attrs as CFDictionary, &err) {
-        return key
+    return SecKeyCreateWithData(spki as CFData, attrs as CFDictionary, nil)
+  }()
+
+  private static func stripSpkiHeader(_ der: Data) -> Data? {
+    let bytes = [UInt8](der)
+    // Locate ASN.1 BIT STRING (0x03) carrying the inner PKCS#1 SEQUENCE (0x30) after 0x00 unused-bits byte
+    guard bytes.count > 26 else { return nil }
+    for idx in 15 ..< min(bytes.count - 4, 32) {
+      if bytes[idx] == 0x03 {
+        var pos = idx + 1
+        let lenByte = bytes[pos]
+        pos += 1
+        if (lenByte & 0x80) != 0 {
+          let lenCount = Int(lenByte & 0x7f)
+          pos += lenCount
+        }
+        if pos + 1 < bytes.count && bytes[pos] == 0x00 && bytes[pos + 1] == 0x30 {
+          return Data(bytes[(pos + 1)...])
+        }
       }
     }
     return nil
-  }()
+  }
 
   struct Varint {
     let value: Int
@@ -49,12 +66,12 @@ enum NimProtocol {
     let frameSize: Int
   }
 
-  static func encodeVarint(_ value: Int64) -> Data {
-    var v = UInt64(bitPattern: value)
+  static func encodeVarint(_ value: UInt64) -> Data {
+    var v = value
     var out = Data()
     out.reserveCapacity(5)
     repeat {
-      var byte = UInt8(v & 0x7F)
+      var byte = UInt8(v & 0x7f)
       v >>= 7
       if v != 0 { byte |= 0x80 }
       out.append(byte)
@@ -64,14 +81,14 @@ enum NimProtocol {
 
   static func readVarint(_ buffer: Data, offset: Int = 0, length: Int? = nil) -> Varint? {
     let limit = min(buffer.count, length ?? buffer.count)
-    guard offset >= 0, limit > offset, offset < buffer.count else { return nil }
+    if offset < 0 || limit <= offset || offset >= buffer.count { return nil }
     var value: UInt64 = 0
     var shift: UInt64 = 0
     var index = offset
     let end = min(limit, offset + 5)
     while index < end {
-      let byte = buffer[index]
-      value |= UInt64(byte & 0x7F) << shift
+      let byte = UInt64(buffer[index])
+      value |= (byte & 0x7f) << shift
       if (byte & 0x80) == 0 {
         if value > UInt64(Int32.max) { return nil }
         return Varint(value: Int(value), size: index - offset + 1)
@@ -83,7 +100,7 @@ enum NimProtocol {
   }
 
   static func encodeBytes(_ value: Data) -> Data {
-    var out = encodeVarint(Int64(value.count))
+    var out = encodeVarint(UInt64(value.count))
     out.append(value)
     return out
   }
@@ -93,77 +110,90 @@ enum NimProtocol {
   }
 
   static func encodeProperties(_ input: [Int: CustomStringConvertible?]) -> Data {
-    let entries: [(Int, String)] = input
-      .compactMap { (k, v) in
+    let entries = input
+      .compactMap { k, v -> (Int, String)? in
         guard let v else { return nil }
         let s = v.description
         return s.isEmpty ? nil : (k, s)
       }
       .sorted { $0.0 < $1.0 }
-    var out = encodeVarint(Int64(entries.count))
-    for (k, v) in entries {
-      out.append(encodeVarint(Int64(k)))
-      out.append(encodeBytes(v))
+    var out = encodeVarint(UInt64(entries.count))
+    for (key, value) in entries {
+      out.append(encodeVarint(UInt64(key)))
+      out.append(encodeBytes(value))
     }
     return out
   }
 
   static func decodeProperties(_ buffer: Data) -> [Int: String] {
     var props: [Int: String] = [:]
-    guard let count = readVarint(buffer, offset: 0, length: buffer.count) else { return props }
-    guard count.value >= 0, count.value <= 4096 else { return props }
+    guard let count = readVarint(buffer, offset: 0, length: buffer.count),
+          count.value >= 0, count.value <= 4096 else {
+      return props
+    }
     var offset = count.size
-    for _ in 0..<count.value {
-      guard let key = readVarint(buffer, offset: offset, length: buffer.count), key.value >= 0 else {
-        break
-      }
+    for _ in 0 ..< count.value {
+      guard let key = readVarint(buffer, offset: offset, length: buffer.count), key.value >= 0 else { break }
       offset += key.size
       guard let len = readVarint(buffer, offset: offset, length: buffer.count) else { break }
       offset += len.size
-      guard len.value >= 0, len.value <= buffer.count, offset <= buffer.count - len.value else {
-        break
-      }
-      let slice = buffer.subdata(in: offset..<(offset + len.value))
+      if len.value < 0 || len.value > buffer.count || offset > buffer.count - len.value { break }
+      let slice = buffer.subdata(in: offset ..< (offset + len.value))
       props[key.value] = String(data: slice, encoding: .utf8) ?? ""
       offset += len.value
     }
     return props
   }
 
-  static func decodeRawProperties(_ buffer: Data) -> [Int: Data]? {
-    var props: [Int: Data] = [:]
-    guard let count = readVarint(buffer, offset: 0, length: buffer.count) else { return nil }
-    guard count.value >= 0, count.value <= 1024 else { return nil }
-    var offset = count.size
-    for _ in 0..<count.value {
-      guard let key = readVarint(buffer, offset: offset, length: buffer.count) else { return nil }
+  static func decodePropertyMapAt(_ buf: Data, startOffset: Int) -> ([Int: String], Int)? {
+    guard let count = readVarint(buf, offset: startOffset, length: buf.count),
+          count.value >= 0, count.value <= 2048 else {
+      return nil
+    }
+    var offset = startOffset + count.size
+    var map: [Int: String] = [:]
+    map.reserveCapacity(count.value)
+    for _ in 0 ..< count.value {
+      guard let key = readVarint(buf, offset: offset, length: buf.count), key.value >= 0 else { break }
       offset += key.size
-      guard let len = readVarint(buffer, offset: offset, length: buffer.count) else { return nil }
+      guard let len = readVarint(buf, offset: offset, length: buf.count) else { break }
       offset += len.size
-      guard len.value >= 0, offset + len.value <= buffer.count else { return nil }
-      props[key.value] = buffer.subdata(in: offset..<(offset + len.value))
+      if len.value < 0 || len.value > buf.count || offset > buf.count - len.value { break }
+      let slice = buf.subdata(in: offset ..< (offset + len.value))
+      map[key.value] = String(data: slice, encoding: .utf8) ?? ""
       offset += len.value
     }
-    return props
+    return (map, offset)
   }
 
-  static func makePacket(
-    serviceId: Int,
-    commandId: Int,
-    serial: Int,
-    body: Data = Data(),
-    tag: Int = 0
-  ) -> Data {
+  static func decodePropertyList(_ buf: Data) -> [[Int: String]] {
+    guard let count = readVarint(buf, offset: 0, length: buf.count),
+          count.value > 0, count.value <= 2048 else {
+      return []
+    }
+    var offset = count.size
+    var out: [[Int: String]] = []
+    out.reserveCapacity(count.value)
+    for _ in 0 ..< count.value {
+      if offset >= buf.count { break }
+      guard let (entry, nextOffset) = decodePropertyMapAt(buf, startOffset: offset) else { break }
+      out.append(entry)
+      offset = nextOffset
+    }
+    return out
+  }
+
+  static func makePacket(serviceId: Int, commandId: Int, serial: Int, body: Data = Data(), tag: Int = 0) -> Data {
     var payload = Data(capacity: 5 + body.count)
-    payload.append(UInt8(serviceId & 0xFF))
-    payload.append(UInt8(commandId & 0xFF))
-    payload.append(UInt8(serial & 0xFF))
-    payload.append(UInt8((serial >> 8) & 0xFF))
-    payload.append(UInt8(tag & 0xFF))
+    payload.append(UInt8(serviceId & 0xff))
+    payload.append(UInt8(commandId & 0xff))
+    payload.append(UInt8(serial & 0xff))
+    payload.append(UInt8((serial >> 8) & 0xff))
+    payload.append(UInt8(tag & 0xff))
     payload.append(body)
-    var packet = encodeVarint(Int64(payload.count))
-    packet.append(payload)
-    return packet
+    var frame = encodeVarint(UInt64(payload.count))
+    frame.append(payload)
+    return frame
   }
 
   static func decodePacket(_ raw: Data, embedded: Bool = false) -> Packet? {
@@ -171,9 +201,9 @@ enum NimProtocol {
       return nil
     }
     if !embedded {
-      guard frameLength.value >= 5, frameLength.value <= raw.count - frameLength.size else { return nil }
-    } else {
-      guard raw.count - frameLength.size >= 5 else { return nil }
+      if frameLength.value < 5 || frameLength.value > raw.count - frameLength.size { return nil }
+    } else if raw.count - frameLength.size < 5 {
+      return nil
     }
 
     var offset = frameLength.size
@@ -185,7 +215,7 @@ enum NimProtocol {
 
     var resultCode = 200
     if (tag & 2) != 0 {
-      guard offset + 2 <= raw.count else { return nil }
+      if offset + 2 > raw.count { return nil }
       resultCode = Int(raw[offset]) | (Int(raw[offset + 1]) << 8)
       offset += 2
     }
@@ -194,18 +224,17 @@ enum NimProtocol {
       ? raw.count
       : (frameLength.size + frameLength.value)
     let packetEnd = embedded ? raw.count : min(raw.count, declaredEnd)
-    guard offset <= packetEnd else { return nil }
+    if offset > packetEnd { return nil }
+    var body = raw.subdata(in: offset ..< packetEnd)
 
-    var body = raw.subdata(in: offset..<packetEnd)
     if (tag & 1) != 0 {
-      guard body.count >= 4 else { return nil }
+      if body.count < 4 { return nil }
       let expected = Int(body[0]) | (Int(body[1]) << 8) | (Int(body[2]) << 16) | (Int(body[3]) << 24)
-      guard let inflated = inflateZlib(body.subdata(in: 4..<body.count)), inflated.count == expected else {
+      guard let inflated = inflateZlib(body.subdata(in: 4 ..< body.count)), inflated.count == expected else {
         return nil
       }
       body = inflated
     }
-
     return Packet(
       serviceId: serviceId,
       commandId: commandId,
@@ -217,78 +246,75 @@ enum NimProtocol {
   }
 
   static func inflateZlib(_ data: Data) -> Data? {
-    guard !data.isEmpty else { return Data() }
     let maxOutput = 8 * 1024 * 1024
+    guard !data.isEmpty else { return Data() }
     var stream = z_stream()
     let initStatus = inflateInit_(&stream, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
     guard initStatus == Z_OK else { return nil }
     defer { inflateEnd(&stream) }
 
-    var out = Data()
-    out.reserveCapacity(min(maxOutput, max(64, data.count * 4)))
+    var output = Data()
+    output.reserveCapacity(min(maxOutput, max(data.count * 4, 64)))
     var chunk = [UInt8](repeating: 0, count: 4096)
 
     let ok: Bool = data.withUnsafeBytes { rawBuf in
       guard let base = rawBuf.bindMemory(to: Bytef.self).baseAddress else { return false }
-      stream.next_in = UnsafeMutablePointer<Bytef>(mutating: base)
+      stream.next_in = UnsafeMutablePointer(mutating: base)
       stream.avail_in = uInt(data.count)
 
       while true {
-        let status: Int32 = chunk.withUnsafeMutableBytes { outBuf in
+        let produced: Int = chunk.withUnsafeMutableBytes { outBuf in
           stream.next_out = outBuf.bindMemory(to: Bytef.self).baseAddress
-          stream.avail_out = uInt(outBuf.count)
-          return inflate(&stream, Z_NO_FLUSH)
+          stream.avail_out = uInt(4096)
+          let status = zlib.inflate(&stream, Z_NO_FLUSH)
+          let count = 4096 - Int(stream.avail_out)
+          if status == Z_STREAM_END { return count }
+          if status == Z_OK { return count }
+          return -1
         }
-        let produced = chunk.count - Int(stream.avail_out)
+        if produced < 0 { return false }
         if produced > 0 {
-          if out.count + produced > maxOutput { return false }
-          out.append(chunk, count: produced)
+          if output.count + produced > maxOutput { return false }
+          output.append(chunk, count: produced)
         }
-        if status == Z_STREAM_END {
-          return true
-        }
-        if status != Z_OK {
-          return false
-        }
-        if stream.avail_in == 0 && produced == 0 {
-          return true
-        }
+        if stream.avail_in == 0 && produced == 0 { break }
       }
+      return true
     }
-    return ok ? out : nil
+    return ok ? output : nil
   }
 
   final class Rc4Stream {
-    private var state = Array(0..<256)
-    private var x = 0
-    private var y = 0
+    private var state: [UInt8]
+    private var x: Int = 0
+    private var y: Int = 0
 
     init(key: Data) {
-      precondition(!key.isEmpty, "RC4 key cannot be empty")
-      let keyBytes = [UInt8](key)
+      precondition(!key.isEmpty, "聊天室加密密钥无效")
+      var s = (0 ..< 256).map { UInt8($0) }
       var cursor = 0
-      for i in 0..<256 {
-        cursor = (cursor + state[i] + Int(keyBytes[i % keyBytes.count])) & 0xFF
-        state.swapAt(i, cursor)
+      let keyBytes = [UInt8](key)
+      for idx in 0 ..< 256 {
+        cursor = (cursor + Int(s[idx]) + Int(keyBytes[idx % keyBytes.count])) & 0xff
+        s.swapAt(idx, cursor)
       }
+      self.state = s
     }
 
     func apply(_ input: Data) -> Data {
-      var out = Data(count: input.count)
-      out.withUnsafeMutableBytes { outRaw in
-        input.withUnsafeBytes { inRaw in
-          let inBytes = inRaw.bindMemory(to: UInt8.self)
-          let outBytes = outRaw.bindMemory(to: UInt8.self)
-          for i in 0..<input.count {
-            x = (x + 1) & 0xFF
-            y = (y + state[x]) & 0xFF
-            state.swapAt(x, y)
-            let k = state[(state[x] + state[y]) & 0xFF]
-            outBytes[i] = inBytes[i] ^ UInt8(k & 0xFF)
-          }
+      guard !input.isEmpty else { return Data() }
+      var out = [UInt8](repeating: 0, count: input.count)
+      input.withUnsafeBytes { buf in
+        let src = buf.bindMemory(to: UInt8.self)
+        for idx in 0 ..< input.count {
+          x = (x + 1) & 0xff
+          y = (y + Int(state[x])) & 0xff
+          state.swapAt(x, y)
+          let k = state[(Int(state[x]) + Int(state[y])) & 0xff]
+          out[idx] = src[idx] ^ k
         }
       }
-      return out
+      return Data(out)
     }
   }
 
@@ -300,19 +326,10 @@ enum NimProtocol {
     var offset = 0
     while offset < payload.count {
       let size = min(117, payload.count - offset)
-      let slice = payload.subdata(in: offset..<(offset + size))
+      let chunk = payload.subdata(in: offset ..< (offset + size))
       var err: Unmanaged<CFError>?
-      guard let encrypted = SecKeyCreateEncryptedData(
-        key,
-        .rsaEncryptionPKCS1,
-        slice as CFData,
-        &err
-      ) as Data? else {
-        throw err?.takeRetainedValue() ?? NSError(
-          domain: "NimProtocol",
-          code: -2,
-          userInfo: [NSLocalizedDescriptionKey: "RSA 加密失败"]
-        )
+      guard let encrypted = SecKeyCreateEncryptedData(key, .rsaEncryptionPKCS1, chunk as CFData, &err) as Data? else {
+        throw err?.takeRetainedValue() ?? NSError(domain: "NimProtocol", code: -2, userInfo: [NSLocalizedDescriptionKey: "RSA 加密失败"])
       }
       out.append(encrypted)
       offset += size
@@ -320,48 +337,22 @@ enum NimProtocol {
     return out
   }
 
-  static func littleEndianInt32(_ value: Int) -> Data {
-    let u = UInt32(bitPattern: Int32(truncatingIfNeeded: value))
-    return Data([
-      UInt8(u & 0xFF),
-      UInt8((u >> 8) & 0xFF),
-      UInt8((u >> 16) & 0xFF),
-      UInt8((u >> 24) & 0xFF),
-    ])
+  static func littleEndianInt32(_ value: Int32) -> Data {
+    var v = value.littleEndian
+    return Data(bytes: &v, count: 4)
   }
 
   static func littleEndianInt64(_ value: Int64) -> Data {
-    let u = UInt64(bitPattern: value)
-    var out = Data(capacity: 8)
-    for idx in 0..<8 {
-      out.append(UInt8((u >> (idx * 8)) & 0xFF))
-    }
-    return out
+    var v = value.littleEndian
+    return Data(bytes: &v, count: 8)
   }
 
   static func randomBytes(_ count: Int) -> Data {
-    var bytes = Data(count: count)
-    bytes.withUnsafeMutableBytes { raw in
-      if let ptr = raw.baseAddress {
-        _ = SecRandomCopyBytes(kSecRandomDefault, count, ptr)
-      }
+    var data = Data(count: count)
+    _ = data.withUnsafeMutableBytes { ptr in
+      SecRandomCopyBytes(kSecRandomDefault, count, ptr.baseAddress!)
     }
-    return bytes
-  }
-
-  // MARK: - DoH IPv4 Fallback
-
-  private static let dohLock = NSLock()
-  private static var dohCache: [String: (ip: String, expiresAt: TimeInterval)] = [:]
-  private static let dohTtl: TimeInterval = 5 * 60
-
-  static func isIpv4Literal(_ host: String) -> Bool {
-    let parts = host.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".")
-    guard parts.count == 4 else { return false }
-    return parts.allSatisfy { p in
-      guard let n = Int(p) else { return false }
-      return n >= 0 && n <= 255
-    }
+    return data
   }
 
   static func isSyntheticOrBogonIpv4(_ ip: String) -> Bool {
@@ -370,18 +361,37 @@ enum NimProtocol {
           let a = Int(parts[0]), let b = Int(parts[1]),
           let c = Int(parts[2]), let d = Int(parts[3]),
           (0...255).contains(a), (0...255).contains(b),
-          (0...255).contains(c), (0...255).contains(d)
-    else { return false }
-    return a == 0 ||
-      a == 10 ||
-      a == 28 ||
-      a == 127 ||
+          (0...255).contains(c), (0...255).contains(d) else {
+      return false
+    }
+    return a == 0 || a == 10 || a == 28 || a == 127 ||
       (a == 100 && (64...127).contains(b)) ||
       (a == 169 && b == 254) ||
       (a == 172 && (16...31).contains(b)) ||
       (a == 192 && b == 168) ||
       (a == 198 && (b == 18 || b == 19)) ||
       a >= 224
+  }
+
+  static func isIpv4Literal(_ host: String) -> Bool {
+    let parts = host.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ".")
+    return parts.count == 4 && parts.allSatisfy { Int($0).map { (0...255).contains($0) } == true }
+  }
+
+  static func syncHttpGet(_ urlString: String, timeoutSec: TimeInterval = 15, headers: [String: String] = [:]) -> Data? {
+    guard let url = URL(string: urlString) else { return nil }
+    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutSec)
+    req.httpMethod = "GET"
+    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+    let sem = DispatchSemaphore(value: 0)
+    var resultData: Data?
+    let task = URLSession.shared.dataTask(with: req) { data, _, _ in
+      resultData = data
+      sem.signal()
+    }
+    task.resume()
+    _ = sem.wait(timeout: .now() + timeoutSec + 1.0)
+    return resultData
   }
 
   static func resolveRealIpv4(_ host: String) -> String? {
@@ -391,9 +401,9 @@ enum NimProtocol {
 
     let now = Date().timeIntervalSince1970
     dohLock.lock()
-    if let hit = dohCache[trimmed], now < hit.expiresAt {
+    if let cached = dohCache[trimmed], now < cached.expiresAt {
       dohLock.unlock()
-      return hit.ip
+      return cached.ip
     }
     dohLock.unlock()
 
@@ -401,22 +411,20 @@ enum NimProtocol {
       "https://dns.alidns.com/resolve?name=\(trimmed)&type=1",
       "https://doh.pub/dns-query?name=\(trimmed)&type=1",
     ]
-    for rawUrl in urls {
-      guard let url = URL(string: rawUrl) else { continue }
-      var req = URLRequest(url: url, timeoutInterval: 4.0)
-      req.setValue("application/dns-json", forHTTPHeaderField: "Accept")
-      guard let data = syncHttpGet(request: req, timeout: 4.5),
+    for dohUrl in urls {
+      guard let data = syncHttpGet(dohUrl, timeoutSec: 4, headers: ["Accept": "application/dns-json"]),
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let answers = json["Answer"] as? [[String: Any]]
-      else { continue }
+            let answers = json["Answer"] as? [[String: Any]] else {
+        continue
+      }
       for ans in answers {
-        guard (ans["type"] as? NSNumber)?.intValue == 1,
+        guard (ans["type"] as? Int) == 1,
               let ip = (ans["data"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              isIpv4Literal(ip),
-              !isSyntheticOrBogonIpv4(ip)
-        else { continue }
+              isIpv4Literal(ip), !isSyntheticOrBogonIpv4(ip) else {
+          continue
+        }
         dohLock.lock()
-        dohCache[trimmed] = (ip, now + dohTtl)
+        dohCache[trimmed] = (ip, now + dohTtlSec)
         dohLock.unlock()
         return ip
       }
@@ -424,18 +432,7 @@ enum NimProtocol {
     return nil
   }
 
-  static func syncHttpGet(request: URLRequest, timeout: TimeInterval = 15.0) -> Data? {
-    let sem = DispatchSemaphore(value: 0)
-    var outData: Data?
-    let task = URLSession.shared.dataTask(with: request) { data, _, _ in
-      outData = data
-      sem.signal()
-    }
-    task.resume()
-    if sem.wait(timeout: .now() + timeout) == .timedOut {
-      task.cancel()
-      return nil
-    }
-    return outData
+  static func nowMs() -> Int64 {
+    return Int64(Date().timeIntervalSince1970 * 1000.0)
   }
 }

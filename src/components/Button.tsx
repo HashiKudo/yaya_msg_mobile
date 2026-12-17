@@ -13,9 +13,10 @@ import {
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassSurface } from './GlassSurface';
 import { SquircleView } from './SquircleView';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { fontFamily, usePalette } from '../theme';
 
-export type ButtonVariant = 'filled' | 'tinted' | 'plain';
+export type ButtonVariant = 'filled' | 'tinted' | 'plain' | 'destructive';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps {
@@ -31,10 +32,13 @@ export interface ButtonProps {
   fullWidth?: boolean;
 }
 
-const SIZE_MAP: Record<ButtonSize, { padH: number; padV: number; font: number; radius: number }> = {
-  sm: { padH: 14, padV: 9, font: 13, radius: 999 },
-  md: { padH: 16, padV: 10, font: 15, radius: 999 },
-  lg: { padH: 20, padV: 12, font: 16, radius: 999 },
+const SIZE_MAP: Record<
+  ButtonSize,
+  { padH: number; padV: number; minH: number; font: number; radius: number }
+> = {
+  sm: { padH: 14, padV: 8, minH: 38, font: 13, radius: 999 },
+  md: { padH: 18, padV: 10, minH: 44, font: 15, radius: 999 },
+  lg: { padH: 22, padV: 13, minH: 50, font: 16, radius: 999 },
 };
 
 const OUTER_LAYOUT_KEYS = new Set<string>([
@@ -111,13 +115,23 @@ export function Button({
   fullWidth,
 }: ButtonProps) {
   const palette = usePalette();
+  const { reduceMotion } = useAccessibilityPrefs();
   const s = SIZE_MAP[size];
   const dim = !!disabled || !!loading;
   const { outerLayout, innerVisual, stretchInner } = splitButtonStyle(style);
   const shouldStretch = Boolean(fullWidth || stretchInner);
+  const hitSlop = size === 'sm' ? { top: 4, bottom: 4, left: 4, right: 4 } : undefined;
 
   const labelColor =
-    variant === 'filled' ? '#fff' : variant === 'tinted' ? palette.tint : palette.label;
+    variant === 'filled'
+      ? palette.onTint
+      : variant === 'destructive'
+        ? palette.name === 'dark'
+          ? palette.onTint
+          : '#FFFFFF'
+        : variant === 'tinted'
+          ? palette.tint
+          : palette.label;
 
   const inner = (
     <View style={styles.row}>
@@ -138,6 +152,7 @@ export function Button({
   const baseBox: ViewStyle = {
     paddingHorizontal: s.padH,
     paddingVertical: s.padV,
+    minHeight: s.minH,
     borderRadius: s.radius,
     borderCurve: 'continuous',
   };
@@ -146,7 +161,13 @@ export function Button({
     styles.box,
     baseBox,
     shouldStretch ? styles.full : null,
-    variant === 'filled' ? { backgroundColor: palette.tint } : null,
+    variant === 'filled'
+      ? { backgroundColor: palette.tint }
+      : variant === 'destructive'
+        ? { backgroundColor: palette.danger }
+        : variant === 'tinted'
+          ? { borderColor: palette.tintBorder }
+          : null,
     dim ? styles.dim : null,
     innerVisual,
   ];
@@ -158,19 +179,21 @@ export function Button({
       {
         paddingHorizontal: s.padH,
         paddingVertical: s.padV,
+        minHeight: s.minH,
         borderRadius: iosRadius,
         borderCurve: 'continuous',
         overflow: 'visible',
       },
-      fullWidth ? styles.full : null,
+      shouldStretch ? styles.full : null,
       dim ? styles.dim : null,
-      style,
+      innerVisual,
     ];
     return (
       <Pressable
         onPress={onPress}
         disabled={dim}
-        style={fullWidth ? styles.full : undefined}
+        hitSlop={hitSlop}
+        style={[fullWidth ? styles.full : null, outerLayout]}
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityState={{ disabled: dim, busy: !!loading }}
@@ -179,7 +202,13 @@ export function Button({
           variant={variant === 'plain' ? 'clear' : 'regular'}
           interactive={!dim}
           borderRadius={iosRadius}
-          tintColor={variant === 'filled' ? palette.tint : undefined}
+          tintColor={
+            variant === 'filled'
+              ? palette.tint
+              : variant === 'destructive'
+                ? palette.danger
+                : undefined
+          }
           style={iosGlassBox}
         >
           {inner}
@@ -188,29 +217,49 @@ export function Button({
     );
   }
 
+  const pressFeedback = (pressed: boolean) =>
+    !dim && pressed ? (reduceMotion ? styles.pressedFade : styles.pressedMotion) : null;
+
   if (variant === 'tinted') {
     return (
       <Pressable
         onPress={onPress}
         disabled={dim}
-        style={[fullWidth ? styles.full : null, outerLayout]}
+        hitSlop={hitSlop}
+        style={({ pressed }) => [
+          fullWidth ? styles.full : null,
+          outerLayout,
+          pressFeedback(pressed),
+        ]}
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityState={{ disabled: dim, busy: !!loading }}
       >
-        <GlassSurface role="chip" radius={s.radius} style={surfaceBox} interactive={!dim}>
+        <GlassSurface
+          role="chip"
+          frostedOnly
+          radius={s.radius}
+          tintColor={palette.tintSoft}
+          style={surfaceBox}
+          interactive={!dim}
+        >
           {inner}
         </GlassSurface>
       </Pressable>
     );
   }
 
-  if (variant === 'filled') {
+  if (variant === 'filled' || variant === 'destructive') {
     return (
       <Pressable
         onPress={onPress}
         disabled={dim}
-        style={[fullWidth ? styles.full : null, outerLayout]}
+        hitSlop={hitSlop}
+        style={({ pressed }) => [
+          fullWidth ? styles.full : null,
+          outerLayout,
+          pressFeedback(pressed),
+        ]}
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityState={{ disabled: dim, busy: !!loading }}
@@ -226,7 +275,15 @@ export function Button({
     <Pressable
       onPress={onPress}
       disabled={dim}
-      style={[styles.box, baseBox, fullWidth ? styles.full : null, dim ? styles.dim : null, style]}
+      hitSlop={hitSlop}
+      style={({ pressed }) => [
+        styles.box,
+        baseBox,
+        fullWidth ? styles.full : null,
+        dim ? styles.dim : null,
+        pressFeedback(pressed),
+        style,
+      ]}
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityState={{ disabled: dim, busy: !!loading }}
@@ -239,7 +296,9 @@ export function Button({
 const styles = StyleSheet.create({
   box: { alignItems: 'center', justifyContent: 'center' },
   full: { alignSelf: 'stretch' },
-  dim: { opacity: 0.5 },
+  dim: { opacity: 0.45 },
+  pressedFade: { opacity: 0.84 },
+  pressedMotion: { opacity: 0.88, transform: [{ scale: 0.98 }] },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   label: {
     fontFamily: fontFamily.system,

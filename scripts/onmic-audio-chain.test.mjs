@@ -725,6 +725,7 @@ const roomGate = loadTs('../src/utils/roomGate.ts', {
     '../i18n': { translate: (k) => k },
     './html': { sanitizeText: (s) => String(s || '') },
     './imageThumb': loadTs('../src/utils/imageThumb.ts', {}),
+    './json': loadTs('../src/utils/json.ts', {}),
     './emojiMap': { __esModule: true, default: {} },
   });
 
@@ -878,7 +879,7 @@ const roomGate = loadTs('../src/utils/roomGate.ts', {
   const uiMod = loadTs('../src/store/index.ts', {
     'react-native': { Platform: { OS: 'android' } },
     zustand: { create: createZustand },
-    '../utils/data': { parseMaybeJson: (/** @type {any} */ s) => JSON.parse(s) },
+    '../utils/json': { parseMaybeJson: (/** @type {any} */ s) => JSON.parse(s) },
     '@react-native-async-storage/async-storage': {
       __esModule: true,
       default: {

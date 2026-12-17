@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { BlurTargetProvider, BlurTargetSurface } from '../components/BlurTarget';
 import {
   BottomDockHost,
@@ -34,6 +43,7 @@ import { useSettingsStore, useUiStore, useUpdateStore } from '../store';
 import { IS_PLUS_BUILD } from '../constants/channel';
 import { setPipEnabled, listenPipToggle, listenPipDenied } from '../utils/pip';
 import { Palettes } from '../theme/colors';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { fixDataUriMime } from '../utils/dataUri';
 import { ensureMemberData } from '../services/memberData';
 import { refreshActiveRoomMappings } from '../services/roomMapCache';
@@ -78,6 +88,10 @@ import MeleeRankScreen from '../screens/MeleeRankScreen';
 import RoomAlbumScreen from '../screens/RoomAlbumScreen';
 import InvoiceScreen from '../screens/InvoiceScreen';
 import TripScheduleScreen from '../screens/TripScheduleScreen';
+import PresenceProbeEntry from '../screens/PresenceProbeEntry';
+import GlobalFeedScreen from '../screens/GlobalFeedScreen';
+import AccountCenterScreen from '../screens/AccountCenterScreen';
+import { ALLOW_PRESENCE_PROBE } from '../constants/identityFeatures';
 import AppToast from '../components/AppToast';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { NetworkImage } from '../components/NetworkImage';
@@ -135,6 +149,14 @@ const STACK_CLOSE_SPEC =
           easing: Easing.out(Easing.cubic),
         },
       } as const);
+
+const STACK_REDUCED_SPEC = {
+  animation: 'timing' as const,
+  config: {
+    duration: 1,
+    easing: Easing.linear,
+  },
+};
 
 function stackCardInterpolator({ current, next, layouts }: StackCardInterpolationProps) {
   if (Platform.OS === 'ios') {
@@ -209,10 +231,42 @@ const STACK_SCREEN_OPTIONS = {
 
 const MAIN_TAB_SCREEN_OPTIONS = {
   headerShown: false,
-  lazy: true,
+  lazy: Platform.OS === 'ios',
+  freezeOnBlur: Platform.OS !== 'ios',
   animation: 'none' as const,
   sceneStyle: { backgroundColor: 'transparent' },
 } as const;
+
+const INFINITE_THENABLE = { then() {} };
+
+function TabSuspender({ freeze, children }: { freeze: boolean; children: React.ReactNode }) {
+  if (freeze) {
+    throw INFINITE_THENABLE;
+  }
+  return <>{children}</>;
+}
+
+function TabFreezeGate({ children }: { children: React.ReactNode }) {
+  const isFocused = useIsFocused();
+  const [frozen, setFrozen] = useState(false);
+
+  useEffect(() => {
+    if (isFocused) {
+      setFrozen(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setFrozen(true);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [isFocused]);
+
+  return (
+    <Suspense fallback={null}>
+      <TabSuspender freeze={!isFocused && frozen}>{children}</TabSuspender>
+    </Suspense>
+  );
+}
 
 const TopEdgeScrim = React.memo(function TopEdgeScrim({
   topScrimColors,
@@ -344,6 +398,19 @@ function withPageMotion<T extends object>(
     Screen !== BilibiliLiveScreen &&
     Screen !== NetfaceScreen;
   if (!autoKeyboard) {
+    if (!isStackScreen && Platform.OS !== 'ios') {
+      return function KeepAliveTabScreen(props: T) {
+        return (
+          <ErrorBoundary>
+            <View style={styles.screenFill}>
+              <TabFreezeGate>
+                <MemoizedScreen {...props} />
+              </TabFreezeGate>
+            </View>
+          </ErrorBoundary>
+        );
+      };
+    }
     return function StaticMotionScreen(props: T) {
       const content = (
         <ErrorBoundary>
@@ -441,6 +508,19 @@ const TripScheduleStackScreen = withPageMotion(
   10,
   true,
 );
+const PresenceProbeStackScreen = withPageMotion(
+  PresenceProbeEntry,
+  ui.motion.stackDuration,
+  10,
+  true,
+);
+const GlobalFeedStackScreen = withPageMotion(GlobalFeedScreen, ui.motion.stackDuration, 10, true);
+const AccountCenterStackScreen = withPageMotion(
+  AccountCenterScreen,
+  ui.motion.stackDuration,
+  10,
+  true,
+);
 
 function MainTabBar({
   state,
@@ -490,7 +570,9 @@ function MainTabBar({
       if (event.defaultPrevented) return;
       if (curState.index !== index) {
         notifyTransitionStart('tab', Platform.OS === 'ios' ? 240 : 120);
-        navigation.navigate(route.name);
+        startTransition(() => {
+          navigation.navigate(route.name);
+        });
       }
       const parentNav = (navigation as any).getParent?.();
       const parentState = parentNav?.getState?.();
@@ -538,7 +620,11 @@ function MainTabs() {
     [activeVideoPlayer, mainFocused, hiddenByRoute],
   );
   return (
-    <Tab.Navigator tabBar={renderTabBar} screenOptions={MAIN_TAB_SCREEN_OPTIONS}>
+    <Tab.Navigator
+      detachInactiveScreens={false}
+      tabBar={renderTabBar}
+      screenOptions={MAIN_TAB_SCREEN_OPTIONS}
+    >
       <Tab.Screen name="Home" component={HomeTabScreen} options={{ tabBarLabel: '主页' }} />
       <Tab.Screen name="Media" component={MediaTabScreen} options={{ tabBarLabel: '直播' }} />
       <Tab.Screen name="Rooms" component={RoomsTabScreen} options={{ tabBarLabel: '房间' }} />
@@ -696,6 +782,20 @@ export default function AppNavigator() {
 
   const theme = useResolvedTheme();
   const themeSetting = useSettingsStore((state) => state.settings.theme);
+  const { reduceMotion } = useAccessibilityPrefs();
+  const stackScreenOptions = useMemo(
+    () =>
+      reduceMotion
+        ? {
+            ...STACK_SCREEN_OPTIONS,
+            transitionSpec: {
+              open: STACK_REDUCED_SPEC,
+              close: STACK_REDUCED_SPEC,
+            },
+          }
+        : STACK_SCREEN_OPTIONS,
+    [reduceMotion],
+  );
   const screenBackdrop = useUiStore((state) => state.screenBackdrop);
   const customBgRaw = useSettingsStore(
     (state) => state.settings.customBackgroundFile?.trim() || '',
@@ -727,8 +827,8 @@ export default function AppNavigator() {
   const topScrimColors: readonly [string, string, string] = useMemo(
     () =>
       theme === 'dark'
-        ? ['rgba(8,8,14,0.82)', 'rgba(8,8,14,0.36)', 'rgba(8,8,14,0)']
-        : ['rgba(242,243,248,0.78)', 'rgba(242,243,248,0.32)', 'rgba(242,243,248,0)'],
+        ? ['rgba(10,11,15,0.82)', 'rgba(10,11,15,0.36)', 'rgba(10,11,15,0)']
+        : ['rgba(242,243,247,0.78)', 'rgba(242,243,247,0.32)', 'rgba(242,243,247,0)'],
     [theme],
   );
 
@@ -847,7 +947,7 @@ export default function AppNavigator() {
               )}
               <TopEdgeScrim topScrimColors={topScrimColors} />
 
-              <Stack.Navigator screenOptions={STACK_SCREEN_OPTIONS}>
+              <Stack.Navigator screenOptions={stackScreenOptions}>
                 <Stack.Screen name="Main" component={MainTabs} />
                 <Stack.Screen name="LoginScreen" component={LoginStackScreen} />
                 <Stack.Screen name="RechargeScreen" component={RechargeStackScreen} />
@@ -873,6 +973,11 @@ export default function AppNavigator() {
                 <Stack.Screen name="RoomAlbumScreen" component={RoomAlbumStackScreen} />
                 <Stack.Screen name="InvoiceScreen" component={InvoiceStackScreen} />
                 <Stack.Screen name="TripScheduleScreen" component={TripScheduleStackScreen} />
+                <Stack.Screen name="GlobalFeedScreen" component={GlobalFeedStackScreen} />
+                <Stack.Screen name="AccountCenterScreen" component={AccountCenterStackScreen} />
+                {ALLOW_PRESENCE_PROBE ? (
+                  <Stack.Screen name="PresenceProbeScreen" component={PresenceProbeStackScreen} />
+                ) : null}
               </Stack.Navigator>
               <BottomNavShield theme={theme} />
             </BlurTargetSurface>

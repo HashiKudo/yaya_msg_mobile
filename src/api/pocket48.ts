@@ -97,6 +97,29 @@ function assertPocketOk<T = ApiEnvelope>(
 }
 
 const emptyDeviceTokens = new Set<string>();
+const EMPTY_DEVICE_TOKENS_MAX = 32;
+
+function rememberEmptyDeviceToken(token: string) {
+  if (!token) return;
+  if (emptyDeviceTokens.has(token)) {
+    emptyDeviceTokens.delete(token);
+  }
+  while (emptyDeviceTokens.size >= EMPTY_DEVICE_TOKENS_MAX) {
+    const oldest = emptyDeviceTokens.values().next().value;
+    if (oldest === undefined) break;
+    emptyDeviceTokens.delete(oldest);
+  }
+  emptyDeviceTokens.add(token);
+}
+
+function isTerminalAuthExpiryError(value: unknown): boolean {
+  const text = String(value || '');
+  if (!text || /token.*(解析|parse)/i.test(text)) return false;
+  return (
+    (/token/i.test(text) && /(expired|失效|过期)/i.test(text)) ||
+    /登录.*(失效|过期)|login.*(expired|required)/i.test(text)
+  );
+}
 
 function isDeviceMismatchTokenError(data: ApiEnvelope | null | undefined): boolean {
   if (!data || responseOk(data)) return false;
@@ -191,10 +214,26 @@ async function rawPost(
     );
     const retryRes = await xhrPost(url, data, retryHeaders, options.timeout);
     if (responseOk(retryRes)) {
-      if (emptyDeviceTokens.size > 32) emptyDeviceTokens.clear();
-      emptyDeviceTokens.add(token);
+      rememberEmptyDeviceToken(token);
       return retryRes;
     }
+    if ((options.profile || 'pocket48') === 'pocket48' && isDeviceMismatchTokenError(retryRes)) {
+      const seineHeaders = await createSignedHeaders(
+        token,
+        !!options.modern,
+        options.headers || {},
+        false,
+        '',
+        'seine48',
+      );
+      const seineRes = await xhrPost(url, data, seineHeaders, options.timeout);
+      if (responseOk(seineRes)) {
+        rememberEmptyDeviceToken(token);
+        return seineRes;
+      }
+      return seineRes ?? retryRes ?? res;
+    }
+    return retryRes ?? res;
   }
   return res;
 }
@@ -238,10 +277,32 @@ async function pocketPost(
   return assertPocketOk(res, options.fallback, options.tokenRequired !== false);
 }
 
-async function pocketGet(url: string, options: { modern?: boolean; fallback?: string } = {}) {
-  const token = requireToken();
-  const headers = await createSignedHeaders(token, !!options.modern, {});
+async function pocketGet(
+  url: string,
+  options: {
+    modern?: boolean;
+    fallback?: string;
+    token?: string;
+    profile?: 'pocket48' | 'seine48';
+  } = {},
+) {
+  const token = options.token !== undefined ? String(options.token).trim() : requireToken();
+  const profile = options.profile || 'pocket48';
+  const headers = await createSignedHeaders(token, !!options.modern, {}, false, undefined, profile);
   const res = await requestJson<ApiEnvelope>(url, { method: 'GET', headers, timeout: 15000 });
+  if (token && isDeviceMismatchTokenError(res)) {
+    const retryHeaders = await createSignedHeaders(token, !!options.modern, {}, false, '', profile);
+    const retryRes = await requestJson<ApiEnvelope>(url, {
+      method: 'GET',
+      headers: retryHeaders,
+      timeout: 15000,
+    });
+    if (responseOk(retryRes)) {
+      rememberEmptyDeviceToken(token);
+      return assertPocketOk(retryRes, options.fallback);
+    }
+    return assertPocketOk(retryRes ?? res, options.fallback);
+  }
   return assertPocketOk(res, options.fallback);
 }
 
@@ -309,6 +370,7 @@ async function resolveServerIds(channelId: string): Promise<string[]> {
         res?.data?.serverId ||
         res?.serverId,
     );
+    if (ids.length > 0) return ids;
   } catch {}
   try {
     const res = await pocketPost(
@@ -397,7 +459,7 @@ function safeNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-type GiftEntry = {
+export type GiftEntry = {
   giftId: string;
   giftName: string;
   money: number;
@@ -405,6 +467,75 @@ type GiftEntry = {
   stock: number;
   picPath: string;
 };
+
+function parseGiftEntries(giftRes: ApiEnvelope): GiftEntry[] {
+  const groups: WireRecord[] = Array.isArray(giftRes?.content)
+    ? (giftRes.content as WireRecord[])
+    : ([giftRes?.content || {}] as WireRecord[]);
+  const gifts: GiftEntry[] = [];
+  const seen = new Set<string>();
+  for (const group of groups) {
+    if (!group || Number(group.typeId) === 888) continue;
+    const giftList: WireRecord[] = Array.isArray(group.giftList)
+      ? (group.giftList as WireRecord[])
+      : [];
+    for (const g of giftList) {
+      const giftId = String(g.giftId ?? '');
+      const price = Number(g.money);
+      const isPocketGift = Number(g.isPocketGift || 0);
+      const stock = Number(g.giftTotal || 0);
+      const key = `${giftId}:${isPocketGift}`;
+      if (
+        !/^\d+$/.test(giftId) ||
+        seen.has(key) ||
+        Number(g.typeId) === 888 ||
+        g.isVote === true ||
+        Number(g.isVote) === 1 ||
+        !Number.isSafeInteger(price) ||
+        price < 0 ||
+        ![0, 1].includes(isPocketGift) ||
+        (isPocketGift === 1 && !(stock > 0))
+      )
+        continue;
+      seen.add(key);
+      gifts.push({
+        giftId,
+        giftName: String(g.giftName || '礼物'),
+        money: price,
+        isPocketGift,
+        stock,
+        picPath: String(g.picPath || ''),
+      });
+    }
+  }
+  return gifts;
+}
+
+function buildLiveOneAttempts(endpoint: string, liveId: string, labelPrefix: string) {
+  const id = String(liveId);
+  const url = `${BASE}/live/api/v1/live/${endpoint}`;
+  const defaultAttempt = {
+    url,
+    payload: { liveId: id },
+    tokenRequired: false,
+    label: labelPrefix,
+  };
+  const flvAttempt = {
+    url,
+    payload: { liveId: id, streamProtocol: 'FLV' },
+    tokenRequired: false,
+    label: `${labelPrefix} flv`,
+  };
+  const hlsAttempt = {
+    url,
+    payload: { liveId: id, streamProtocol: 'HLS' },
+    tokenRequired: false,
+    label: `${labelPrefix} hls`,
+  };
+  return isIosRuntime()
+    ? [hlsAttempt, defaultAttempt, flvAttempt]
+    : [defaultAttempt, flvAttempt, hlsAttempt];
+}
 
 export const pocketApi = {
   initWasm,
@@ -465,7 +596,7 @@ export const pocketApi = {
 
   async loginByPassword(mobile: string, encryptedPassword: string) {
     const result = await rawPost(
-      `${BASE}/user/api/v1/login/app/mobile`,
+      `${BASE}/user/api/v2/login/app/app_login`,
       {
         loginMobile: { mobile, pwd: encryptedPassword },
         loginType: 'MOBILE_PWD',
@@ -551,12 +682,15 @@ export const pocketApi = {
         });
         const okRes = assertPocketOk(res, 'Token 无效', true);
         if (attempt.emptyDevice) {
-          if (emptyDeviceTokens.size > 32) emptyDeviceTokens.clear();
-          emptyDeviceTokens.add(activeToken);
+          rememberEmptyDeviceToken(activeToken);
         }
         return okRes;
       } catch (err) {
         if (!firstError) firstError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (isTerminalAuthExpiryError(msg)) {
+          throw err;
+        }
       }
     }
     throw firstError instanceof Error ? firstError : new Error('Token 无效');
@@ -726,10 +860,14 @@ export const pocketApi = {
         {
           headers: createCheckinHeaders(),
           fallback: '获取云信凭证失败',
+          timeout: 8000,
         },
       );
       if (res?.content) return res;
-    } catch {}
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isPocketAuthError(msg)) throw err;
+    }
     return tryPocketPost(
       [
         {
@@ -756,6 +894,7 @@ export const pocketApi = {
         },
       ],
       'get self user info failed',
+      { perAttemptTimeout: 8000, deadlineMs: 16000 },
     );
   },
 
@@ -807,7 +946,11 @@ export const pocketApi = {
   },
 
   async getUserMoney() {
-    return pocketPost(`${BASE}/user/api/v1/user/money`, {}, { fallback: '获取余额失败' });
+    return pocketPost(
+      `${BASE}/user/api/v1/user/money`,
+      {},
+      { modern: true, fallback: '获取余额失败' },
+    );
   },
 
   async getGroupTeamStar(payload: WireRecord = {}) {
@@ -818,18 +961,28 @@ export const pocketApi = {
     });
   },
 
-  async getFollowedIds() {
+  async getFollowedIds(token?: string) {
+    const cleanToken = token !== undefined ? normalizePocketToken(token) : undefined;
     try {
       return await pocketPost(
         `${BASE}/user/api/v1/friendships/friends/id`,
         {},
-        { headers: createCheckinHeaders(), fallback: '获取关注房间失败' },
+        {
+          ...(cleanToken !== undefined ? { token: cleanToken } : {}),
+          headers: createCheckinHeaders(),
+          fallback: '获取关注房间失败',
+        },
       );
     } catch {
       return pocketPost(
         `${BASE}/user/api/v1/friendships/friends/id`,
         {},
-        { headers: createCheckinHeaders(), preserveHeaders: true, fallback: '获取关注房间失败' },
+        {
+          ...(cleanToken !== undefined ? { token: cleanToken } : {}),
+          headers: createCheckinHeaders(),
+          preserveHeaders: true,
+          fallback: '获取关注房间失败',
+        },
       );
     }
   },
@@ -1336,29 +1489,10 @@ export const pocketApi = {
   },
 
   async getOpenLiveOne(liveId: string) {
-    const id = String(liveId);
-    const hlsReq = {
-      url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
-      payload: { liveId: id, streamProtocol: 'HLS' },
-      tokenRequired: false,
-      label: 'open live one hls',
-    };
-    const defaultReq = {
-      url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
-      payload: { liveId: id },
-      tokenRequired: false,
-      label: 'open live one',
-    };
-    const flvReq = {
-      url: `${BASE}/live/api/v1/live/getOpenLiveOne`,
-      payload: { liveId: id, streamProtocol: 'FLV' },
-      tokenRequired: false,
-      label: 'open live one flv',
-    };
     // iOS AVPlayer cannot decode raw RTMP/FLV streams (AVFoundationErrorDomain -11828);
-    // request signed HTTPS HLS (.m3u8) first on iOS.
+    // buildLiveOneAttempts requests signed HTTPS HLS (.m3u8) first on iOS.
     return tryPocketPost(
-      isIosRuntime() ? [hlsReq, defaultReq, flvReq] : [defaultReq, flvReq, hlsReq],
+      buildLiveOneAttempts('getOpenLiveOne', liveId, 'open live one'),
       '获取公演详情失败',
     );
   },
@@ -1382,28 +1516,28 @@ export const pocketApi = {
     );
   },
 
+  async getOpenLiveStream(liveId: string, streamType: number, streamProtocol?: 'HLS' | 'FLV') {
+    const id = String(liveId || '').trim();
+    if (!id) throw new Error('缺少公演 ID');
+    const protocol = streamProtocol || (isIosRuntime() ? 'HLS' : 'FLV');
+    return pocketPost(
+      `${BASE}/live/api/v1/live/getlivestream`,
+      {
+        liveId: id,
+        streamType: Number(streamType),
+        streamProtocol: protocol,
+      },
+      {
+        token: tokenFromStore(),
+        tokenRequired: false,
+        fallback: '获取公演直播流失败',
+      },
+    );
+  },
+
   async getLiveOne(liveId: string) {
-    const id = String(liveId);
-    const hlsReq = {
-      url: `${BASE}/live/api/v1/live/getLiveOne`,
-      payload: { liveId: id, streamProtocol: 'HLS' },
-      tokenRequired: false,
-      label: 'live one hls',
-    };
-    const defaultReq = {
-      url: `${BASE}/live/api/v1/live/getLiveOne`,
-      payload: { liveId: id },
-      tokenRequired: false,
-      label: 'live one',
-    };
-    const flvReq = {
-      url: `${BASE}/live/api/v1/live/getLiveOne`,
-      payload: { liveId: id, streamProtocol: 'FLV' },
-      tokenRequired: false,
-      label: 'live one flv',
-    };
     return tryPocketPost(
-      isIosRuntime() ? [hlsReq, defaultReq, flvReq] : [defaultReq, flvReq, hlsReq],
+      buildLiveOneAttempts('getLiveOne', liveId, 'live one'),
       '获取直播详情失败',
     );
   },
@@ -1581,8 +1715,9 @@ export const pocketApi = {
       const content = ((one && (one.content || one)) || {}) as WireRecord;
       const lrcUrl: string = String(content.msgFilePath || content.lrcUrl || '');
       if (!lrcUrl) return null;
-      const url = /^https?:\/\//i.test(lrcUrl)
-        ? lrcUrl
+      const normalizedLrc = normalizeUrl(lrcUrl);
+      const url = /^https?:\/\//i.test(normalizedLrc)
+        ? normalizedLrc
         : `${BASE}${lrcUrl.startsWith('/') ? '' : '/'}${lrcUrl}`;
       const res = await fetchWithTimeout(url, {}, 10000);
       if (!res.ok) return null;
@@ -1688,8 +1823,12 @@ export const pocketApi = {
     acceptUserId: string;
     giftNum?: number;
     crm?: string;
+    sendToRoomId?: string;
     businessCode?: number;
+    isPocketGift?: number | boolean;
   }) {
+    const crm = String(params.crm || '').trim();
+    const sendToRoomId = String(params.sendToRoomId || '').trim();
     return pocketPost(
       `${BASE}/gift/api/v1/gift/send`,
       {
@@ -1698,8 +1837,8 @@ export const pocketApi = {
         giftNum: Number(params.giftNum) || 1,
         businessCode: Number(params.businessCode ?? 0),
         businessId: String(params.liveId),
-        isPocketGift: 0,
-        ...(params.crm ? { crm: String(params.crm) } : {}),
+        isPocketGift: params.isPocketGift ? 1 : 0,
+        ...(crm ? { crm } : sendToRoomId ? { sendToRoomId } : {}),
       },
       { modern: true, fallback: '送礼失败' },
     );
@@ -1825,45 +1964,7 @@ export const pocketApi = {
       throw new Error(String(receive.receiveGiftTips || '该成员暂不能接收礼物'));
     }
     const moneyTotal = Number(moneyRes?.content?.moneyTotal);
-    const groups: WireRecord[] = Array.isArray(giftRes?.content)
-      ? (giftRes.content as WireRecord[])
-      : ([giftRes?.content || {}] as WireRecord[]);
-    const gifts: GiftEntry[] = [];
-    const seen = new Set<string>();
-    for (const group of groups) {
-      if (!group || Number(group.typeId) === 888) continue;
-      const giftList: WireRecord[] = Array.isArray(group.giftList)
-        ? (group.giftList as WireRecord[])
-        : [];
-      for (const g of giftList) {
-        const giftId = String(g.giftId ?? '');
-        const price = Number(g.money);
-        const isPocketGift = Number(g.isPocketGift || 0);
-        const stock = Number(g.giftTotal || 0);
-        const key = `${giftId}:${isPocketGift}`;
-        if (
-          !/^\d+$/.test(giftId) ||
-          seen.has(key) ||
-          Number(g.typeId) === 888 ||
-          g.isVote === true ||
-          Number(g.isVote) === 1 ||
-          !Number.isSafeInteger(price) ||
-          price < 0 ||
-          ![0, 1].includes(isPocketGift) ||
-          (isPocketGift === 1 && !(stock > 0))
-        )
-          continue;
-        seen.add(key);
-        gifts.push({
-          giftId,
-          giftName: String(g.giftName || '礼物'),
-          money: price,
-          isPocketGift,
-          stock,
-          picPath: String(g.picPath || ''),
-        });
-      }
-    }
+    const gifts = parseGiftEntries(giftRes);
     return {
       target: {
         serverId,
@@ -1932,6 +2033,94 @@ export const pocketApi = {
           ? Number(content.money)
           : null,
       target: ctx.target,
+    };
+  },
+
+  async getOpenLiveGiftContext(liveId: string, acceptUserId: string) {
+    const id = String(liveId || '').trim();
+    const memberId = String(acceptUserId || '').trim();
+    if (!id || !memberId) throw new Error('缺少有效的公演或成员 ID');
+    const [giftRes, receiveRes, moneyRes] = await Promise.all([
+      pocketPost(
+        `${BASE}/gift/api/v1/gift/list`,
+        {
+          memberId,
+          businessCode: 1,
+          liveId: Number(id) || id,
+        },
+        { fallback: '获取礼物列表失败' },
+      ),
+      pocketPost(
+        `${BASE}/gift/api/v1/gift/get_receive_gift_state`,
+        {
+          moduleType: 1,
+          starIds: memberId,
+          msgType: 1,
+        },
+        { fallback: '获取收礼状态失败' },
+      ),
+      pocketPost(`${BASE}/user/api/v1/user/money`, {}, { fallback: '获取余额失败' }),
+    ]);
+    const receive = (receiveRes?.content || {}) as WireRecord;
+    const receiveEnabled = Number(receive.receiveGiftStatus) === 1;
+    const receiveTips = String(receive.receiveGiftTips || '').trim();
+    const moneyTotal = Number(moneyRes?.content?.moneyTotal);
+    const balance = Number.isFinite(moneyTotal) && moneyTotal >= 0 ? moneyTotal : 0;
+    const gifts = parseGiftEntries(giftRes);
+    return {
+      gifts,
+      balance,
+      receiveEnabled,
+      ...(receiveTips ? { receiveTips } : {}),
+    };
+  },
+
+  async sendOpenLiveGift(params: {
+    liveId: string;
+    acceptUserId: string;
+    giftId: string;
+    giftNum: number;
+    unitPrice: number;
+    isPocketGift?: boolean;
+    crm?: string;
+    sendToRoomId?: string;
+  }) {
+    const giftNum = Math.floor(Number(params.giftNum));
+    if (!Number.isFinite(giftNum) || giftNum <= 0) {
+      throw new Error('送礼数量无效');
+    }
+    const ctx = await this.getOpenLiveGiftContext(params.liveId, params.acceptUserId);
+    if (!ctx.receiveEnabled) {
+      throw new Error(ctx.receiveTips || '该成员暂不能接收礼物');
+    }
+    const wantPocket = params.isPocketGift ? 1 : 0;
+    const gift = ctx.gifts.find(
+      (g) => String(g.giftId) === String(params.giftId) && Number(g.isPocketGift) === wantPocket,
+    );
+    if (!gift) throw new Error('该礼物已不可用，请重新打开礼物面板');
+    if (gift.money !== Number(params.unitPrice)) throw new Error('礼物价格已变化，请重新选择');
+    if (gift.isPocketGift === 1 ? giftNum > gift.stock : gift.money * giftNum > ctx.balance) {
+      throw new Error(gift.isPocketGift === 1 ? '背包礼物数量不足' : '鸡腿余额不足');
+    }
+    const res = await this.sendGift({
+      giftId: gift.giftId,
+      liveId: String(params.liveId),
+      acceptUserId: String(params.acceptUserId),
+      giftNum,
+      businessCode: 1,
+      isPocketGift: gift.isPocketGift,
+      crm: params.crm,
+      sendToRoomId: params.sendToRoomId,
+    });
+    const content = (res?.content || {}) as WireRecord;
+    const explicitEmpty = content.giftNum != null && !(Number(content.giftNum) > 0);
+    if (explicitEmpty) throw new Error('官方未确认有效赠送，请检查余额和送礼记录');
+    return {
+      balance:
+        content.money != null && Number.isFinite(Number(content.money))
+          ? Number(content.money)
+          : null,
+      response: res,
     };
   },
 
@@ -2103,6 +2292,28 @@ export const pocketApi = {
     );
   },
 
+  async showUserBadge(badgeId: string | number) {
+    return pocketPost(
+      `${BASE}/user/api/v1/user/badge/show`,
+      { badgeId: Number(badgeId) || 0 },
+      {
+        modern: true,
+        fallback: '设置展示徽章失败',
+      },
+    );
+  },
+
+  async hideUserBadge(badgeId: string | number) {
+    return pocketPost(
+      `${BASE}/user/api/v1/user/badge/hidden`,
+      { badgeId: Number(badgeId) || 0 },
+      {
+        modern: true,
+        fallback: '取消展示徽章失败',
+      },
+    );
+  },
+
   async getRoomBubbles() {
     return pocketPost(
       `${BASE}/im/api/v1/room/bubbleList`,
@@ -2110,6 +2321,131 @@ export const pocketApi = {
       {
         modern: true,
         fallback: '获取口袋官方消息气泡失败',
+      },
+    );
+  },
+
+  async getBubbleDbClient(clientTime = 0) {
+    const ts =
+      Number.isFinite(Number(clientTime)) && Number(clientTime) > 0
+        ? Math.floor(Number(clientTime))
+        : 0;
+    return pocketGet(`${BASE}/im/api/v1/bubble/db/client?clientTime=${ts}`, {
+      fallback: '同步官方气泡库失败',
+    });
+  },
+
+  async getStarMemberList() {
+    return pocketPost(
+      `${BASE}/user/api/v1/star/member/list`,
+      {},
+      {
+        tokenRequired: false,
+        modern: true,
+        fallback: '获取官方成员分队配色失败',
+      },
+    );
+  },
+
+  async getTeamTabList() {
+    return pocketPost(
+      `${BASE}/im/api/v1/im/team/tab/list`,
+      {},
+      {
+        tokenRequired: false,
+        modern: true,
+        fallback: '获取官方分队标签失败',
+      },
+    );
+  },
+
+  async getAllStarAccids(clientTime = 0) {
+    const ts =
+      Number.isFinite(Number(clientTime)) && Number(clientTime) > 0
+        ? Math.floor(Number(clientTime))
+        : 0;
+    return pocketGet(`${BASE}/im/api/v1/allstaraccid?clientTime=${ts}`, {
+      fallback: '同步成员云信账号映射失败',
+    });
+  },
+
+  async getOngoingLiveInfo() {
+    return pocketPost(
+      `${BASE}/live/api/v1/live/get/all/ongoing/live/info`,
+      {},
+      {
+        tokenRequired: false,
+        modern: true,
+        fallback: '获取实时直播列表失败',
+      },
+    );
+  },
+
+  async getUserExp() {
+    return pocketPost(
+      `${BASE}/user/api/v1/user/exp`,
+      {},
+      {
+        modern: true,
+        fallback: '获取成长经验与规则失败',
+      },
+    );
+  },
+
+  async getUserExpLog(nextId: string | number = '0', limit = 20) {
+    const cursor = String(nextId ?? '0').trim() || '0';
+    return pocketPost(
+      `${BASE}/user/api/v1/user/exp/log`,
+      { nextId: cursor, limit: Number(limit) || 20 },
+      {
+        modern: true,
+        fallback: '获取经验明细失败',
+      },
+    );
+  },
+
+  async getUserMoneyLog(nextId: string | number = '0', limit = 20) {
+    const cursor = String(nextId ?? '0').trim() || '0';
+    return pocketPost(
+      `${BASE}/user/api/v1/user/money/log`,
+      { nextId: cursor, limit: Number(limit) || 20 },
+      {
+        modern: true,
+        fallback: '获取鸡腿流水失败',
+      },
+    );
+  },
+
+  async getUserSupportLog(clientNextId: string | number = '0', limit = 20) {
+    const cursor = String(clientNextId ?? '0').trim() || '0';
+    return pocketPost(
+      `${BASE}/user/api/v1/user/support/log`,
+      { clientNextId: cursor, limit: Number(limit) || 20 },
+      {
+        modern: true,
+        fallback: '获取应援值流水失败',
+      },
+    );
+  },
+
+  async getPrivacyList() {
+    return pocketPost(
+      `${BASE}/user/api/v1/user/getprivacylist`,
+      {},
+      {
+        modern: true,
+        fallback: '获取隐私设置失败',
+      },
+    );
+  },
+
+  async setPrivacy(type: string | number, value: boolean) {
+    return pocketPost(
+      `${BASE}/user/api/v1/user/setprivacy`,
+      { type: String(type), value: Boolean(value) },
+      {
+        modern: true,
+        fallback: '更新隐私设置失败',
       },
     );
   },
@@ -2722,6 +3058,14 @@ export const pocketApi = {
       fallback: '获取音视频配置失败',
     });
   },
+};
+
+export {
+  createSignedHeaders as createPocketSignedHeaders,
+  pocketGet as pocketRawGet,
+  rawPost as pocketRawPost,
+  requireToken as requirePocketToken,
+  responseOk as isPocketResponseOk,
 };
 
 function validateNetfaceId(value: unknown, name: string): string {

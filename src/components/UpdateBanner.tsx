@@ -8,6 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { useBottomDockVisible } from './DockPortal';
 import { useI18n } from '../i18n';
 import { usePalette } from '../theme';
@@ -28,6 +29,7 @@ export default function UpdateBanner({
   onDismiss: () => void;
 }) {
   const palette = usePalette();
+  const { reduceMotion } = useAccessibilityPrefs();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
@@ -54,6 +56,11 @@ export default function UpdateBanner({
     if (dismissingRef.current) return;
     dismissingRef.current = true;
     clearTimers();
+    if (reduceMotion) {
+      op.value = 0;
+      onDismiss();
+      return;
+    }
     const exitEase = Easing.in(Easing.cubic);
     ty.value = withTiming(-10, { duration: EXIT_MS, easing: exitEase });
     op.value = withTiming(0, { duration: EXIT_MS, easing: exitEase });
@@ -61,7 +68,7 @@ export default function UpdateBanner({
       exitTimerRef.current = null;
       onDismiss();
     }, EXIT_MS + 20);
-  }, [clearTimers, onDismiss, op, ty]);
+  }, [clearTimers, onDismiss, op, reduceMotion, ty]);
 
   const handlePress = useCallback(() => {
     dismissingRef.current = true;
@@ -78,22 +85,27 @@ export default function UpdateBanner({
     clearTimers();
     if (!visible || !version) {
       dismissingRef.current = false;
-      ty.value = -16;
+      ty.value = reduceMotion ? 0 : -16;
       op.value = 0;
       return;
     }
     dismissingRef.current = false;
-    ty.value = -16;
-    op.value = 0;
-    const enterEase = Easing.out(Easing.cubic);
-    ty.value = withTiming(0, { duration: 180, easing: enterEase });
-    op.value = withTiming(1, { duration: 180, easing: enterEase });
+    if (reduceMotion) {
+      ty.value = 0;
+      op.value = 1;
+    } else {
+      ty.value = -16;
+      op.value = 0;
+      const enterEase = Easing.out(Easing.cubic);
+      ty.value = withTiming(0, { duration: 180, easing: enterEase });
+      op.value = withTiming(1, { duration: 180, easing: enterEase });
+    }
     dismissTimerRef.current = setTimeout(() => {
       dismissTimerRef.current = null;
       animateDismiss();
     }, AUTO_HIDE_MS);
     return clearTimers;
-  }, [animateDismiss, clearTimers, op, ty, version, visible]);
+  }, [animateDismiss, clearTimers, op, reduceMotion, ty, version, visible]);
 
   if (!visible || !version) return null;
 
@@ -115,8 +127,8 @@ export default function UpdateBanner({
         style={[
           styles.banner,
           {
-            backgroundColor: palette.name === 'dark' ? '#24242A' : '#FFFFFF',
-            borderColor: palette.innerStroke,
+            backgroundColor: palette.surfaceElevated,
+            borderColor: palette.hairline,
             shadowColor: palette.name === 'dark' ? '#000000' : '#404556',
           },
         ]}
@@ -133,7 +145,10 @@ export default function UpdateBanner({
             <View
               style={[
                 styles.redDot,
-                { borderColor: palette.name === 'dark' ? '#24242A' : '#FFFFFF' },
+                {
+                  backgroundColor: palette.danger,
+                  borderColor: palette.surfaceElevated,
+                },
               ]}
             />
           </View>
@@ -220,7 +235,6 @@ const styles = StyleSheet.create({
     height: 9,
     borderRadius: 4.5,
     borderCurve: 'continuous',
-    backgroundColor: '#FF3B30',
     borderWidth: 1.5,
   },
   textCol: {

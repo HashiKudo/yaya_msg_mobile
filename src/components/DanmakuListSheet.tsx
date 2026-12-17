@@ -22,6 +22,7 @@ import { fontFamily, usePalette } from '../theme';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { GlassSegmented } from './GlassSegmented';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { findMemberBySender } from '../utils/members';
 
 export interface DanmakuListEntry {
   id: string;
@@ -39,6 +40,12 @@ export interface DanmakuListEntry {
   userId?: number | string;
 
   avatar?: string;
+
+  isMemberStar?: boolean;
+
+  starTeam?: string;
+
+  starTeamColor?: string;
 }
 
 export interface DanmakuListSheetProps {
@@ -126,6 +133,7 @@ export function DanmakuListSheet({
 
   const [query, setQuery] = useState('');
   const [nickFilter, setNickFilter] = useState('');
+  const [onlyMembers, setOnlyMembers] = useState(false);
   const [tab, setTab] = useState<'list' | 'users'>('list');
   const [follow, setFollow] = useState(false);
   const listRef = useRef<FlatList<DanmakuListEntry> | null>(null);
@@ -147,33 +155,64 @@ export function DanmakuListSheet({
     if (!visible) {
       setQuery('');
       setNickFilter('');
+      setOnlyMembers(false);
       setTab('list');
     }
   }, [visible]);
 
+  const enrichedEntries = useMemo(
+    () =>
+      entries.map((item) => {
+        if (item.isMemberStar) return item;
+        const matched = findMemberBySender({ userId: item.userId });
+        if (!matched && item.kind !== 'member') return item;
+        return {
+          ...item,
+          isMemberStar: true,
+          starTeam: item.starTeam || matched?.team,
+          starTeamColor: item.starTeamColor || matched?.teamColor || matched?.groupColor,
+        };
+      }),
+    [entries],
+  );
+
+  const memberEntryCount = useMemo(
+    () => enrichedEntries.reduce((acc, item) => acc + (item.isMemberStar ? 1 : 0), 0),
+    [enrichedEntries],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const nick = nickFilter.toLowerCase();
-    if (!q && !nick) return entries;
-    return entries.filter((item) => {
+    if (!q && !nick && !onlyMembers) return enrichedEntries;
+    return enrichedEntries.filter((item) => {
+      if (onlyMembers && !item.isMemberStar) return false;
       if (nick && item.nick.toLowerCase() !== nick) return false;
       if (!q) return true;
       return item.text.toLowerCase().includes(q) || item.nick.toLowerCase().includes(q);
     });
-  }, [entries, query, nickFilter]);
+  }, [enrichedEntries, query, nickFilter, onlyMembers]);
 
   const users = useMemo(() => {
     const map = new Map<
       string,
-      { nick: string; count: number; first: number; userId?: number | string; avatar?: string }
+      {
+        nick: string;
+        count: number;
+        first: number;
+        userId?: number | string;
+        avatar?: string;
+        isMemberStar?: boolean;
+      }
     >();
-    for (const item of entries) {
+    for (const item of enrichedEntries) {
       const nick = item.nick || t('匿名');
       const cur = map.get(nick);
       if (cur) {
         cur.count += 1;
         if (cur.userId == null && item.userId != null) cur.userId = item.userId;
         if (!cur.avatar && item.avatar) cur.avatar = item.avatar;
+        if (item.isMemberStar) cur.isMemberStar = true;
       } else
         map.set(nick, {
           nick,
@@ -181,12 +220,18 @@ export function DanmakuListSheet({
           first: item.time,
           userId: item.userId,
           avatar: item.avatar,
+          isMemberStar: item.isMemberStar,
         });
     }
     return Array.from(map.values())
-      .sort((a, b) => b.count - a.count || a.first - b.first)
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.isMemberStar)) - Number(Boolean(a.isMemberStar)) ||
+          b.count - a.count ||
+          a.first - b.first,
+      )
       .slice(0, USER_TOP);
-  }, [entries, t]);
+  }, [enrichedEntries, t]);
 
   const activeIndex = useMemo(() => {
     if (live || !filtered.length) return -1;
@@ -252,7 +297,7 @@ export function DanmakuListSheet({
 
   const renderRow = useCallback(
     ({ item, index }: { item: DanmakuListEntry; index: number }) => {
-      const accent = kindColor(item.kind);
+      const accent = item.isMemberStar ? '#FF8FA8' : kindColor(item.kind);
       const isActive = index === activeIndex;
       if (Platform.OS === 'ios') {
         const iosAccent =
@@ -264,7 +309,13 @@ export function DanmakuListSheet({
               variant="regular"
               interactive={Boolean(!live && onSeek)}
               borderRadius={14}
-              tintColor={isActive ? 'rgba(255,111,165,0.28)' : undefined}
+              tintColor={
+                isActive
+                  ? 'rgba(255,111,165,0.28)'
+                  : item.isMemberStar
+                    ? 'rgba(255,111,145,0.18)'
+                    : undefined
+              }
               style={styles.iosRowGlass}
             >
               {isActive ? <View style={styles.activeBar} /> : null}
@@ -279,6 +330,9 @@ export function DanmakuListSheet({
                 </Text>
               )}
               <Text style={[styles.iosRowText, { color: iosGlassInk, opacity: mutedSystem ? 0.68 : 1 }]}>
+                {item.isMemberStar ? (
+                  <Text style={styles.starTagText}>{`★ ${item.starTeam || t('成员空降')} `}</Text>
+                ) : null}
                 <Text
                   style={[styles.iosNick, { color: iosAccent || iosGlassInk }]}
                   onPress={(e) => {
@@ -310,6 +364,7 @@ export function DanmakuListSheet({
           onPress={() => jumpTo(item)}
           style={({ pressed }) => [
             styles.row,
+            item.isMemberStar && styles.starRow,
             isActive && styles.rowActive,
             pressed && { backgroundColor: 'rgba(255,255,255,0.1)' },
           ]}
@@ -321,6 +376,9 @@ export function DanmakuListSheet({
             </Text>
           )}
           <Text style={styles.rowText}>
+            {item.isMemberStar ? (
+              <Text style={styles.starTagText}>{`★ ${item.starTeam || t('成员空降')} `}</Text>
+            ) : null}
             <Text
               style={[styles.nick, accent ? { color: accent } : null]}
               onPress={(e) => {
@@ -343,7 +401,7 @@ export function DanmakuListSheet({
         </Pressable>
       );
     },
-    [activeIndex, filterByUser, iosGlassInk, jumpTo, live, onOpenProfile, onSeek, palette.tint],
+    [activeIndex, filterByUser, iosGlassInk, jumpTo, live, onOpenProfile, onSeek, palette.tint, t],
   );
 
   const renderUserRow = useCallback(
@@ -356,6 +414,7 @@ export function DanmakuListSheet({
         first: number;
         userId?: number | string;
         avatar?: string;
+        isMemberStar?: boolean;
       };
     }) => {
       if (Platform.OS === 'ios') {
@@ -365,12 +424,18 @@ export function DanmakuListSheet({
             activeOpacity={0.85}
             onPress={() => filterByUser(item.nick)}
           >
-            <LiquidGlassView variant="regular" interactive borderRadius={14} style={styles.iosRowGlass}>
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={14}
+              tintColor={item.isMemberStar ? 'rgba(255,111,145,0.18)' : undefined}
+              style={styles.iosRowGlass}
+            >
               <MaterialCommunityIcons
-                name="account-outline"
+                name={item.isMemberStar ? 'star-four-points' : 'account-outline'}
                 size={16}
-                color={iosGlassInk}
-                style={{ marginRight: 8, opacity: 0.78 }}
+                color={item.isMemberStar ? '#FF8FA8' : iosGlassInk}
+                style={{ marginRight: 8, opacity: item.isMemberStar ? 1 : 0.78 }}
               />
               <Text
                 style={[styles.iosRowText, { flex: 1, color: iosGlassInk }]}
@@ -385,11 +450,19 @@ export function DanmakuListSheet({
                       text: '',
                       userId: item.userId,
                       avatar: item.avatar,
+                      isMemberStar: item.isMemberStar,
                     });
                 }}
                 suppressHighlighting
               >
-                <Text style={[styles.iosNick, { color: iosGlassInk }]}>{item.nick}</Text>
+                <Text
+                  style={[
+                    styles.iosNick,
+                    { color: item.isMemberStar ? '#FF8FA8' : iosGlassInk },
+                  ]}
+                >
+                  {item.nick}
+                </Text>
               </Text>
               <Text style={[styles.count, { color: iosGlassInk, opacity: 0.75 }]}>
                 {t('{n} 条', { n: item.count })}
@@ -406,14 +479,14 @@ export function DanmakuListSheet({
       }
       return (
         <TouchableOpacity
-          style={styles.row}
+          style={[styles.row, item.isMemberStar && styles.starRow]}
           activeOpacity={0.75}
           onPress={() => filterByUser(item.nick)}
         >
           <MaterialCommunityIcons
-            name="account-outline"
+            name={item.isMemberStar ? 'star-four-points' : 'account-outline'}
             size={15}
-            color="rgba(255,255,255,0.6)"
+            color={item.isMemberStar ? '#FF8FA8' : 'rgba(255,255,255,0.6)'}
             style={{ marginRight: 8 }}
           />
           <Text
@@ -429,11 +502,14 @@ export function DanmakuListSheet({
                   text: '',
                   userId: item.userId,
                   avatar: item.avatar,
+                  isMemberStar: item.isMemberStar,
                 });
             }}
             suppressHighlighting
           >
-            <Text style={styles.nick}>{item.nick}</Text>
+            <Text style={[styles.nick, item.isMemberStar && { color: '#FFB0C4' }]}>
+              {item.nick}
+            </Text>
           </Text>
           <Text style={styles.count}>{t('{n} 条', { n: item.count })}</Text>
           <MaterialCommunityIcons
@@ -571,19 +647,44 @@ export function DanmakuListSheet({
                 </TouchableOpacity>
               ) : null}
             </LiquidGlassView>
-            {nickFilter ? (
-              <View style={styles.iosFilterRow}>
-                <Text style={[styles.iosFilterLabel, { color: iosGlassInk }]} numberOfLines={1}>
-                  {t('只看：{name}', { name: nickFilter })}
-                </Text>
-                <TouchableOpacity
-                  onPress={() => setNickFilter('')}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            <View style={styles.iosFilterRow}>
+              <TouchableOpacity
+                onPress={() => setOnlyMembers((prev) => !prev)}
+                activeOpacity={0.8}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={14}
+                  tintColor={onlyMembers ? palette.tint : undefined}
+                  style={styles.iosMemberFilterChip}
                 >
-                  <Text style={[styles.filterClear, { color: palette.tint }]}>{t('清除')}</Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
+                  <Text
+                    style={[
+                      styles.iosMemberFilterChipText,
+                      { color: onlyMembers ? '#FFFFFF' : iosGlassInk },
+                    ]}
+                  >
+                    {memberEntryCount > 0
+                      ? `★ ${t('仅看成员')} (${memberEntryCount})`
+                      : `★ ${t('仅看成员')}`}
+                  </Text>
+                </LiquidGlassView>
+              </TouchableOpacity>
+              {nickFilter ? (
+                <View style={styles.filterRowInline}>
+                  <Text style={[styles.iosFilterLabel, { color: iosGlassInk }]} numberOfLines={1}>
+                    {t('只看：{name}', { name: nickFilter })}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => setNickFilter('')}
+                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  >
+                    <Text style={[styles.filterClear, { color: palette.tint }]}>{t('清除')}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+            </View>
             <FlatList
               ref={listRef}
               data={filtered}
@@ -684,19 +785,27 @@ export function DanmakuListSheet({
           <TouchableOpacity
             onPress={toggleFollow}
             activeOpacity={0.75}
-            style={[styles.followBtn, follow && styles.followBtnOn]}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={t('跟随')}
+            accessibilityState={{ selected: follow }}
+            style={[styles.followBtn, follow && { backgroundColor: palette.tint }]}
           >
             <MaterialCommunityIcons
               name={follow ? 'crosshairs-gps' : 'crosshairs'}
               size={12}
-              color={follow ? '#fff' : 'rgba(255,255,255,0.75)'}
+              color={follow ? palette.onTint : 'rgba(255,255,255,0.75)'}
             />
-            <Text style={[styles.followText, follow && { color: '#fff' }]}>{t('跟随')}</Text>
+            <Text style={[styles.followText, follow && { color: palette.onTint }]}>
+              {t('跟随')}
+            </Text>
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity
           onPress={onClose}
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel={t('关闭')}
           activeOpacity={0.7}
         >
           <MaterialCommunityIcons name="close" size={18} color="rgba(255,255,255,0.85)" />
@@ -746,19 +855,37 @@ export function DanmakuListSheet({
               </TouchableOpacity>
             ) : null}
           </View>
-          {nickFilter ? (
-            <View style={styles.filterRow}>
-              <Text style={styles.filterLabel} numberOfLines={1}>
-                {t('只看：{name}', { name: nickFilter })}
-              </Text>
-              <TouchableOpacity
-                onPress={() => setNickFilter('')}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+          <View style={styles.filterChipsRow}>
+            <TouchableOpacity
+              onPress={() => setOnlyMembers((prev) => !prev)}
+              activeOpacity={0.8}
+              style={[styles.memberFilterChip, onlyMembers && styles.memberFilterChipActive]}
+            >
+              <Text
+                style={[
+                  styles.memberFilterChipText,
+                  onlyMembers && styles.memberFilterChipTextActive,
+                ]}
               >
-                <Text style={styles.filterClear}>{t('清除')}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
+                {memberEntryCount > 0
+                  ? `★ ${t('仅看成员')} (${memberEntryCount})`
+                  : `★ ${t('仅看成员')}`}
+              </Text>
+            </TouchableOpacity>
+            {nickFilter ? (
+              <View style={styles.filterRowInline}>
+                <Text style={styles.filterLabel} numberOfLines={1}>
+                  {t('只看：{name}', { name: nickFilter })}
+                </Text>
+                <TouchableOpacity
+                  onPress={() => setNickFilter('')}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                >
+                  <Text style={styles.filterClear}>{t('清除')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+          </View>
           <FlatList
             ref={listRef}
             data={filtered}
@@ -904,7 +1031,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255,255,255,0.14)',
   },
-  followBtnOn: { backgroundColor: '#FF6FA5' },
   followText: {
     fontSize: 10,
     fontFamily: fontFamily.system,
@@ -945,12 +1071,41 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.94)',
     padding: 0,
   },
-  filterRow: {
+  filterChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+  },
+  memberFilterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.18)',
+  },
+  memberFilterChipActive: {
+    backgroundColor: 'rgba(255,111,145,0.28)',
+    borderColor: '#FF8FA8',
+  },
+  memberFilterChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontFamily: fontFamily.system,
+    color: 'rgba(255,255,255,0.78)',
+  },
+  memberFilterChipTextActive: {
+    color: '#FFE4EC',
+  },
+  filterRowInline: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 16,
-    paddingTop: 8,
+    flexShrink: 1,
   },
   filterLabel: {
     fontSize: 11,
@@ -968,6 +1123,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 4,
   },
+  starRow: { backgroundColor: 'rgba(255,111,145,0.12)' },
+  starTagText: { color: '#FFB0C4', fontWeight: '700', fontSize: 11 },
   rowActive: { backgroundColor: 'rgba(255,111,165,0.16)' },
   activeBar: {
     position: 'absolute',
@@ -1101,10 +1258,23 @@ const styles = StyleSheet.create({
   iosFilterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    flexWrap: 'wrap',
     gap: 8,
     paddingTop: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
+  },
+  iosMemberFilterChip: {
+    height: 28,
+    paddingHorizontal: 11,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  iosMemberFilterChipText: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
   },
   iosFilterLabel: {
     fontSize: 12,

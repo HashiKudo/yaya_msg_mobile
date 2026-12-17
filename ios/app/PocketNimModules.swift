@@ -3,19 +3,22 @@ import React
 
 @objc(PocketNimQChat)
 final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
+  private let stateLock = NSLock()
+  private let rpcQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.qchat.rpc", qos: .userInitiated, attributes: .concurrent)
   private var hasListeners = false
   private var client: NimQChatClient?
-  private let lock = NSLock()
   private var connectResolve: RCTPromiseResolveBlock?
   private var connectReject: RCTPromiseRejectBlock?
-  private var lastState = "idle"
+  private var lastQChatState = "idle"
   private var lastNimState = "idle"
+  private var transientErrorCount = 0
 
+  @objc
   override static func requiresMainQueueSetup() -> Bool {
     return false
   }
 
-  override func supportedEvents() -> [String]! {
+  override func supportedEvents() -> [String] {
     return [
       "PocketNimQChat:status",
       "PocketNimQChat:nimStatus",
@@ -25,60 +28,110 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
   }
 
   override func startObserving() {
+    stateLock.lock()
     hasListeners = true
+    stateLock.unlock()
   }
 
   override func stopObserving() {
+    stateLock.lock()
     hasListeners = false
+    stateLock.unlock()
   }
 
-  private func emit(_ name: String, body: [String: Any]) {
-    guard hasListeners else { return }
-    sendEvent(withName: name, body: body)
+  private func emit(_ event: String, _ body: [String: Any]) {
+    stateLock.lock()
+    let listening = hasListeners
+    stateLock.unlock()
+    guard listening else { return }
+    sendEvent(withName: event, body: body)
   }
 
-  func qchatOnStatus(state: String, detail: String?) {
-    lock.lock()
-    lastState = state
-    if state == "connected" {
-      let res = connectResolve
-      connectResolve = nil
-      connectReject = nil
-      lock.unlock()
-      res?(true)
-    } else if state == "error" {
-      let rej = connectReject
-      connectResolve = nil
-      connectReject = nil
-      lock.unlock()
-      rej?("E_CONNECT", detail ?? "成员房间连接失败", nil)
-    } else {
-      lock.unlock()
+  private func isTransientDisconnectDuringConnect(_ detail: String?) -> Bool {
+    let msg = detail ?? ""
+    if msg.contains("登录失败") || msg.contains("握手失败") || msg.contains("地址") { return false }
+    return msg.contains("云信连接尚未就绪") ||
+      msg.contains("云信尚未登录完成") ||
+      msg.contains("连接已断开") ||
+      msg.contains("请求超时") ||
+      msg.contains("Socket") ||
+      msg.contains("EOF")
+  }
+
+  func onQChatStatus(state: String, detail: String?) {
+    stateLock.lock()
+    let prev = lastQChatState
+    var normalized = state
+    if state == "error" && connectResolve != nil && transientErrorCount < 2 && isTransientDisconnectDuringConnect(detail) {
+      transientErrorCount += 1
+      normalized = "reconnecting"
     }
-    emit("PocketNimQChat:status", body: [
-      "state": state,
-      "detail": detail ?? "",
-    ])
+    lastQChatState = normalized
+    if normalized == "connected" { transientErrorCount = 0 }
+    var res: RCTPromiseResolveBlock?
+    var rej: RCTPromiseRejectBlock?
+    if normalized == "connected" || normalized == "error" || normalized == "disconnected" {
+      res = connectResolve
+      rej = connectReject
+      connectResolve = nil
+      connectReject = nil
+    }
+    let shouldEmit = !(normalized == "disconnected" && prev == "disconnected")
+    stateLock.unlock()
+
+    switch normalized {
+    case "connected":
+      res?(true)
+    case "error":
+      rej?("E_CONNECT", detail ?? "成员房间连接失败", nil)
+    case "disconnected":
+      rej?("E_CONNECT", detail ?? "成员房间连接已断开", nil)
+    default:
+      break
+    }
+
+    if shouldEmit {
+      emit("PocketNimQChat:status", ["state": normalized, "detail": detail ?? ""])
+    }
   }
 
-  func qchatOnNimStatus(state: String, detail: String?) {
-    lock.lock()
+  func onQChatNimStatus(state: String, detail: String?) {
+    stateLock.lock()
+    let prev = lastNimState
     lastNimState = state
-    lock.unlock()
-    emit("PocketNimQChat:nimStatus", body: [
-      "state": state,
-      "detail": detail ?? "",
+    let shouldEmit = !(state == "disconnected" && prev == "disconnected")
+    stateLock.unlock()
+    if shouldEmit {
+      emit("PocketNimQChat:nimStatus", ["state": state, "detail": detail ?? ""])
+    }
+  }
+
+  func onQChatCustomNotification(_ notification: NimCustomNotification) {
+    emit("PocketNimQChat:customNotification", [
+      "type": notification.type,
+      "fromAccount": notification.fromAccount,
+      "toAccount": notification.toAccount,
+      "content": notification.content,
+      "idServer": notification.idServer,
+      "receivedAt": Double(NimProtocol.nowMs()),
     ])
   }
 
-  func qchatOnMessage(_ message: NimQChatMessage) {
+  func onQChatMessage(_ message: NimQChatMessage) {
     let msgType: String
     switch message.type {
     case 0: msgType = "text"
+    case 1: msgType = "IMAGE"
+    case 2: msgType = "AUDIO"
+    case 3: msgType = "VIDEO"
+    case 4: msgType = "LOCATION"
+    case 5: msgType = "NOTIFICATION"
+    case 6: msgType = "FILE"
+    case 10: msgType = "TIP"
     case 100: msgType = "qchatCustom"
     default: msgType = String(message.type)
     }
-    emit("PocketNimQChat:message", body: [
+    emit("PocketNimQChat:message", [
       "serverId": message.serverId,
       "channelId": message.channelId,
       "fromAccount": message.fromAccount,
@@ -96,69 +149,73 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
 
   @objc(connect:account:token:resolver:rejecter:)
   func connect(
-    _ appKey: String?,
-    account: String?,
-    token: String?,
+    _ appKey: String,
+    account: String,
+    token: String,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    disconnectInternal()
-    let k = (appKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let acc = (account ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let tok = (token ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !k.isEmpty, !acc.isEmpty, !tok.isEmpty else {
+    guard !appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       reject("E_PARAM", "缺少 appKey/account/token", nil)
       return
     }
-    let next = NimQChatClient(appKey: k, account: acc, token: tok, listener: self)
-    lock.lock()
-    let prevReject = connectReject
+    stateLock.lock()
+    let oldClient = client
+    let oldReject = connectReject
+    let next = NimQChatClient(appKey: appKey, account: account, token: token, listener: self)
     client = next
     connectResolve = resolve
     connectReject = reject
-    lock.unlock()
-    prevReject?("E_CANCELLED", "已重连", nil)
+    transientErrorCount = 0
+    lastQChatState = "connecting"
+    lastNimState = "connecting"
+    stateLock.unlock()
+
+    oldClient?.destroy()
+    oldReject?("E_CANCELLED", "已重连", nil)
     next.connect()
   }
 
   @objc(subscribe:resolver:rejecter:)
   func subscribe(
-    _ serverId: String?,
+    _ serverId: String,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    lock.lock()
+    stateLock.lock()
     let active = client
-    lock.unlock()
-    guard let active, let sid = serverId else {
+    stateLock.unlock()
+    guard let active else {
       resolve(false)
       return
     }
-    DispatchQueue.global(qos: .userInitiated).async {
-      resolve(active.subscribeServer(sid))
+    rpcQueue.async {
+      resolve(active.subscribeServer(serverId))
     }
   }
 
   @objc(subscribeBatch:resolver:rejecter:)
   func subscribeBatch(
-    _ serverIds: NSArray?,
+    _ serverIds: [String],
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    lock.lock()
+    stateLock.lock()
     let active = client
-    lock.unlock()
-    guard let active, let serverIds else {
+    stateLock.unlock()
+    guard let active else {
       resolve(false)
       return
     }
-    let ids = serverIds.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    guard !ids.isEmpty else {
+    let clean = serverIds.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    guard !clean.isEmpty else {
       resolve(false)
       return
     }
-    DispatchQueue.global(qos: .userInitiated).async {
-      resolve(active.subscribeServers(ids))
+    rpcQueue.async {
+      resolve(active.subscribeServers(clean))
     }
   }
 
@@ -171,17 +228,16 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    lock.lock()
+    stateLock.lock()
     let active = client
-    lock.unlock()
+    stateLock.unlock()
     guard let active else {
       reject("E_STATE", "成员房间尚未连接", nil)
       return
     }
-    DispatchQueue.global(qos: .userInitiated).async {
+    rpcQueue.async {
       do {
-        let id = try active.sendText(serverId: serverId, channelId: channelId, text: text, extJson: extJson)
-        resolve(id)
+        resolve(try active.sendText(serverId: serverId, channelId: channelId, text: text, extJson: extJson))
       } catch {
         reject("E_SEND", error.localizedDescription, error)
       }
@@ -197,19 +253,54 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    lock.lock()
+    stateLock.lock()
     let active = client
-    lock.unlock()
+    stateLock.unlock()
     guard let active else {
       reject("E_STATE", "成员房间尚未连接", nil)
       return
     }
-    DispatchQueue.global(qos: .userInitiated).async {
+    rpcQueue.async {
       do {
-        let id = try active.sendCustom(serverId: serverId, channelId: channelId, attachment: attachment, extJson: extJson)
-        resolve(id)
+        resolve(try active.sendCustom(serverId: serverId, channelId: channelId, attachment: attachment, extJson: extJson))
       } catch {
         reject("E_SEND", error.localizedDescription, error)
+      }
+    }
+  }
+
+  @objc(getRTCChannelOnlineMembers:channelId:resolver:rejecter:)
+  func getRTCChannelOnlineMembers(
+    _ serverId: String,
+    channelId: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    stateLock.lock()
+    let active = client
+    stateLock.unlock()
+    guard let active else {
+      reject("E_STATE", "成员房间尚未连接", nil)
+      return
+    }
+    rpcQueue.async {
+      do {
+        let members = try active.getRTCChannelOnlineMembers(serverId: serverId, channelId: channelId)
+        let arr: [[String: Any]] = members.map { m in
+          [
+            "serverId": m.serverId,
+            "accid": m.accid,
+            "nick": m.nick,
+            "avatar": m.avatar,
+            "custom": m.custom,
+            "type": m.type,
+            "joinTime": Double(m.joinTime),
+            "valid": m.valid,
+          ]
+        }
+        resolve(arr)
+      } catch {
+        reject("E_RTC_MEMBERS", error.localizedDescription, error)
       }
     }
   }
@@ -219,188 +310,525 @@ final class PocketNimQChatModule: RCTEventEmitter, NimQChatClientListener {
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    lock.lock()
+    stateLock.lock()
     let active = client
-    let fallbackState = lastState
-    let fallbackNim = lastNimState
-    lock.unlock()
-    if let active {
-      let st = active.currentStatus()
-      resolve([
-        "state": st.state,
-        "nimState": st.nimState,
-        "connected": st.connected,
-        "nimConnected": st.nimConnected,
-      ])
-    } else {
-      resolve([
-        "state": fallbackState,
-        "nimState": fallbackNim,
-        "connected": false,
-        "nimConnected": false,
-      ])
-    }
+    let qState = lastQChatState
+    let nState = lastNimState
+    stateLock.unlock()
+    resolve([
+      "state": active == nil ? "disconnected" : qState,
+      "nimState": active == nil ? "disconnected" : nState,
+      "connected": active?.isQChatConnected() == true,
+      "nimConnected": active?.isNimConnected() == true,
+    ])
   }
 
   @objc(disconnect)
   func disconnect() {
-    disconnectInternal()
-    emit("PocketNimQChat:nimStatus", body: ["state": "disconnected", "detail": ""])
-    emit("PocketNimQChat:status", body: ["state": "disconnected", "detail": ""])
-  }
-
-  private func disconnectInternal() {
-    lock.lock()
+    stateLock.lock()
+    let emitQ = lastQChatState != "disconnected"
+    let emitN = lastNimState != "disconnected"
+    lastQChatState = "disconnected"
+    lastNimState = "disconnected"
     let oldClient = client
     client = nil
-    lastState = "disconnected"
-    lastNimState = "disconnected"
-    let rej = connectReject
+    let oldReject = connectReject
     connectResolve = nil
     connectReject = nil
-    lock.unlock()
+    stateLock.unlock()
+
     oldClient?.destroy()
-    rej?("E_CANCELLED", "已断开", nil)
+    oldReject?("E_CANCELLED", "已断开", nil)
+    if emitQ { emit("PocketNimQChat:status", ["state": "disconnected", "detail": ""]) }
+    if emitN { emit("PocketNimQChat:nimStatus", ["state": "disconnected", "detail": ""]) }
   }
 
   override func invalidate() {
-    disconnectInternal()
+    disconnect()
     super.invalidate()
   }
 }
 
 @objc(PocketNimChatroom)
 final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener {
-  private struct SendCallbacks {
-    let resolve: RCTPromiseResolveBlock
-    let reject: RCTPromiseRejectBlock
+  private static let defaultChannel = "live"
+  private static let switchTimeoutSec: TimeInterval = 15.0
+
+  private final class ChannelSlot {
+    let key: String
+    var client: NimChatroomClient?
+    var roomId: String = ""
+    var lastStatus: String = "idle"
+    var lastStatusDetail: String?
+    var connectResolve: RCTPromiseResolveBlock?
+    var connectReject: RCTPromiseRejectBlock?
+
+    var pendingClient: NimChatroomClient?
+    var pendingRoomId: String = ""
+    var switchResolve: RCTPromiseResolveBlock?
+    var switchReject: RCTPromiseRejectBlock?
+    var switchTimer: DispatchWorkItem?
+
+    var sendCallbacks: [String: (RCTPromiseResolveBlock, RCTPromiseRejectBlock)] = [:]
+
+    init(key: String) { self.key = key }
   }
 
-  private var hasListeners = false
-  private var client: NimChatroomClient?
   private let lock = NSLock()
-  private var connectResolve: RCTPromiseResolveBlock?
-  private var connectReject: RCTPromiseRejectBlock?
-  private var sendPromises: [String: SendCallbacks] = [:]
-  private var lastStatus = "idle"
-  private var lastDetail = ""
+  private let ioQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.io", qos: .userInitiated)
+  private let teardownQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.teardown", qos: .utility)
+  private var channels: [String: ChannelSlot] = [:]
+  private var hasListeners = false
 
+  @objc
   override static func requiresMainQueueSetup() -> Bool {
     return false
   }
 
-  override func supportedEvents() -> [String]! {
+  override func supportedEvents() -> [String] {
     return [
       "PocketNimChatroom:status",
+      "PocketNimChatroom:channelStatus",
       "PocketNimChatroom:message",
+      "PocketNimChatroom:channelMessage",
       "PocketNimChatroom:online",
       "PocketNimChatroom:sendResult",
     ]
   }
 
   override func startObserving() {
+    lock.lock()
     hasListeners = true
+    lock.unlock()
   }
-
   override func stopObserving() {
+    lock.lock()
     hasListeners = false
-  }
-
-  private func emit(_ name: String, body: [String: Any]) {
-    guard hasListeners else { return }
-    sendEvent(withName: name, body: body)
-  }
-
-  private func emitStatus(state: String, detail: String?) {
-    lock.lock()
-    lastStatus = state
-    lastDetail = detail ?? ""
     lock.unlock()
-    emit("PocketNimChatroom:status", body: [
-      "state": state,
-      "detail": detail ?? "",
-    ])
   }
 
-  func chatroomOnStatus(state: String, detail: String?) {
-    if state == "connected" {
-      lock.lock()
-      let res = connectResolve
-      connectResolve = nil
-      connectReject = nil
-      lock.unlock()
-      res?(true)
-    } else if state == "error" {
-      lock.lock()
-      let rej = connectReject
-      connectResolve = nil
-      connectReject = nil
-      lock.unlock()
-      rej?("E_CONNECT", detail ?? "聊天室连接失败", nil)
-    }
-    emitStatus(state: state, detail: detail)
-  }
-
-  func chatroomOnMessage(_ message: NimChatroomMessage) {
-    emit("PocketNimChatroom:message", body: [
-      "uuid": message.uuid,
-      "msgType": message.msgType,
-      "text": message.text,
-      "fromNick": message.fromNick,
-      "fromAvatar": message.fromAvatar,
-      "fromAccount": message.fromAccount,
-      "time": Double(message.time),
-      "ext": message.extJson,
-    ])
-  }
-
-  func chatroomOnOnlineCount(_ count: Int) {
-    emit("PocketNimChatroom:online", body: ["count": count])
-  }
-
-  func chatroomOnSendResult(idClient: String, ok: Bool, detail: String?) {
+  private func emit(_ event: String, _ body: [String: Any]) {
     lock.lock()
-    let cb = sendPromises.removeValue(forKey: idClient)
+    let listening = hasListeners
     lock.unlock()
-    if ok {
-      cb?.resolve(idClient)
+    guard listening else { return }
+    sendEvent(withName: event, body: body)
+  }
+
+  private func getOrCreateSlotLocked(_ rawKey: String) -> ChannelSlot {
+    let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    let resolved = key.isEmpty ? Self.defaultChannel : key
+    if let existing = channels[resolved] { return existing }
+    let created = ChannelSlot(key: resolved)
+    channels[resolved] = created
+    return created
+  }
+
+  private func emitSlotStatus(_ key: String, roomId: String, state: String, detail: String?) {
+    if key == Self.defaultChannel {
+      emit("PocketNimChatroom:status", ["state": state, "detail": detail ?? ""])
     } else {
-      cb?.reject("E_SEND", detail ?? "发送弹幕失败", nil)
+      emit("PocketNimChatroom:channelStatus", [
+        "channelKey": key,
+        "roomId": roomId,
+        "state": state,
+        "detail": detail ?? "",
+      ])
     }
-    emit("PocketNimChatroom:sendResult", body: [
-      "idClient": idClient,
-      "ok": ok,
-      "detail": detail ?? "",
-    ])
+  }
+
+  private func stopAsync(_ client: NimChatroomClient?) {
+    guard let client else { return }
+    teardownQueue.async { client.stop() }
+  }
+
+  // MARK: - NimChatroomClientListener
+
+  func onChatroomStatus(_ client: NimChatroomClient, state: String, detail: String?) {
+    lock.lock()
+    if let pendingSlot = channels.values.first(where: { $0.pendingClient === client }) {
+      handlePendingStatusLocked(slot: pendingSlot, pendingOwner: client, state: state, detail: detail)
+      return
+    }
+    guard let slot = channels.values.first(where: { $0.client === client }) else {
+      lock.unlock()
+      return
+    }
+    var res: RCTPromiseResolveBlock?
+    var rej: RCTPromiseRejectBlock?
+    if state == "connected" || state == "error" || state == "disconnected" {
+      res = slot.connectResolve
+      rej = slot.connectReject
+      slot.connectResolve = nil
+      slot.connectReject = nil
+    }
+    slot.lastStatus = state
+    slot.lastStatusDetail = detail
+    let key = slot.key
+    let rid = slot.roomId
+    lock.unlock()
+
+    if state == "connected" { res?(true) }
+    else if state == "error" { rej?("E_CONNECT", detail ?? "聊天室连接失败", nil) }
+    else if state == "disconnected" { rej?("E_CONNECT", detail ?? "聊天室已断开", nil) }
+
+    emitSlotStatus(key, roomId: rid, state: state, detail: detail)
+  }
+
+  private func handlePendingStatusLocked(slot: ChannelSlot, pendingOwner: NimChatroomClient, state: String, detail: String?) {
+    if state == "connected" {
+      let prev = slot.client
+      let res = slot.switchResolve
+      let timer = slot.switchTimer
+      slot.pendingClient = nil
+      slot.switchResolve = nil
+      slot.switchReject = nil
+      slot.switchTimer = nil
+      slot.client = pendingOwner
+      slot.roomId = slot.pendingRoomId
+      slot.pendingRoomId = ""
+      slot.lastStatus = "connected"
+      slot.lastStatusDetail = ""
+      let key = slot.key
+      let rid = slot.roomId
+      lock.unlock()
+
+      timer?.cancel()
+      stopAsync(prev)
+      emitSlotStatus(key, roomId: rid, state: "connected", detail: "")
+      res?(true)
+    } else if state == "error" || state == "disconnected" {
+      let rej = slot.switchReject
+      let timer = slot.switchTimer
+      let fallback = state == "error" ? "切换成员聊天室失败" : "成员聊天室连接中断"
+      let resolved = (detail?.isEmpty == false) ? detail! : fallback
+      slot.pendingClient = nil
+      slot.switchResolve = nil
+      slot.switchReject = nil
+      slot.switchTimer = nil
+      slot.pendingRoomId = ""
+      slot.lastStatus = state
+      slot.lastStatusDetail = resolved
+      let key = slot.key
+      let rid = slot.roomId
+      lock.unlock()
+
+      timer?.cancel()
+      stopAsync(pendingOwner)
+      emitSlotStatus(key, roomId: rid, state: state, detail: resolved)
+      rej?("E_SWITCH", resolved, nil)
+    } else {
+      lock.unlock()
+    }
+  }
+
+  func onChatroomMessage(_ client: NimChatroomClient, message: NimChatroomMessage) {
+    lock.lock()
+    guard let slot = channels.values.first(where: { $0.client === client }) else {
+      lock.unlock()
+      return
+    }
+    let key = slot.key
+    let rid = slot.roomId
+    lock.unlock()
+
+    if key == Self.defaultChannel {
+      emit("PocketNimChatroom:message", [
+        "uuid": message.uuid,
+        "msgType": message.msgType,
+        "text": message.text,
+        "fromNick": message.fromNick,
+        "fromAvatar": message.fromAvatar,
+        "fromAccount": message.fromAccount,
+        "time": Double(message.time),
+        "ext": message.extJson,
+      ])
+    } else {
+      emit("PocketNimChatroom:channelMessage", [
+        "channelKey": key,
+        "roomId": rid,
+        "uuid": message.uuid,
+        "msgType": message.msgType,
+        "text": message.text,
+        "fromNick": message.fromNick,
+        "fromAvatar": message.fromAvatar,
+        "fromAccount": message.fromAccount,
+        "time": Double(message.time),
+        "ext": message.extJson,
+        "customRaw": message.customRaw,
+      ])
+    }
+  }
+
+  func onChatroomOnlineCount(_ client: NimChatroomClient, count: Int) {
+    lock.lock()
+    guard let slot = channels.values.first(where: { $0.client === client }), slot.key == Self.defaultChannel else {
+      lock.unlock()
+      return
+    }
+    lock.unlock()
+    emit("PocketNimChatroom:online", ["count": count])
+  }
+
+  func onChatroomSendResult(_ client: NimChatroomClient, idClient: String, ok: Bool, detail: String?) {
+    lock.lock()
+    let slot = channels.values.first(where: { $0.client === client })
+    let cb = slot?.sendCallbacks.removeValue(forKey: idClient)
+    let isDefault = slot?.key == Self.defaultChannel
+    lock.unlock()
+
+    if ok { cb?.0(idClient) }
+    else { cb?.1("E_SEND", detail ?? "发送弹幕失败", nil) }
+
+    if isDefault {
+      emit("PocketNimChatroom:sendResult", [
+        "idClient": idClient,
+        "ok": ok,
+        "detail": detail ?? "",
+      ])
+    }
+  }
+
+  // MARK: - React Methods
+
+  private func validRoomId(_ roomId: String) -> Bool {
+    return !roomId.isEmpty && roomId.count <= 32 && roomId.allSatisfy(\.isNumber)
+  }
+
+  private func connectInternal(
+    channelKey: String,
+    appKey: String,
+    account: String,
+    token: String,
+    roomId: String,
+    autoReconnect: Bool,
+    resolve: @escaping RCTPromiseResolveBlock,
+    reject: @escaping RCTPromiseRejectBlock
+  ) {
+    disconnectSlot(channelKey: channelKey, emitDisconnected: false)
+    guard !appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          validRoomId(roomId) else {
+      reject("E_PARAM", "缺少有效的 appKey/account/token/roomId", nil)
+      return
+    }
+    let next = NimChatroomClient(
+      appKey: appKey,
+      account: account,
+      token: token,
+      roomId: roomId,
+      listener: self,
+      autoReconnect: autoReconnect,
+      pollOnlineCount: channelKey == Self.defaultChannel
+    )
+    lock.lock()
+    let slot = getOrCreateSlotLocked(channelKey)
+    let oldReject = slot.connectReject
+    slot.client = next
+    slot.roomId = roomId
+    slot.connectResolve = resolve
+    slot.connectReject = reject
+    slot.lastStatus = "connecting"
+    slot.lastStatusDetail = nil
+    lock.unlock()
+
+    oldReject?("E_CANCELLED", "已重连", nil)
+    next.start()
   }
 
   @objc(connect:account:token:roomId:resolver:rejecter:)
   func connect(
-    _ appKey: String?,
-    account: String?,
-    token: String?,
-    roomId: String?,
+    _ appKey: String,
+    account: String,
+    token: String,
+    roomId: String,
     resolver resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    disconnectInternal()
-    let k = (appKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let acc = (account ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let tok = (token ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let rid = (roomId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !k.isEmpty, !acc.isEmpty, !tok.isEmpty, !rid.isEmpty, rid.count <= 32, rid.allSatisfy({ $0.isNumber }) else {
-      reject("E_PARAM", "缺少有效的 appKey/account/token/roomId", nil)
+    connectInternal(
+      channelKey: Self.defaultChannel,
+      appKey: appKey,
+      account: account,
+      token: token,
+      roomId: roomId,
+      autoReconnect: true,
+      resolve: resolve,
+      reject: reject
+    )
+  }
+
+  @objc(connectChannel:appKey:account:token:roomId:resolver:rejecter:)
+  func connectChannel(
+    _ channelKey: String,
+    appKey: String,
+    account: String,
+    token: String,
+    roomId: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let key = channelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty, key != Self.defaultChannel else {
+      reject("E_PARAM", "无效的聊天室通道标识", nil)
       return
     }
-    let next = NimChatroomClient(appKey: k, account: acc, token: tok, roomId: rid, listener: self)
+    connectInternal(
+      channelKey: key,
+      appKey: appKey,
+      account: account,
+      token: token,
+      roomId: roomId,
+      autoReconnect: false,
+      resolve: resolve,
+      reject: reject
+    )
+  }
+
+  @objc(connectChannelAuto:appKey:account:token:roomId:autoReconnect:resolver:rejecter:)
+  func connectChannelAuto(
+    _ channelKey: String,
+    appKey: String,
+    account: String,
+    token: String,
+    roomId: String,
+    autoReconnect: Bool,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let key = channelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty, key != Self.defaultChannel else {
+      reject("E_PARAM", "无效的聊天室通道标识", nil)
+      return
+    }
+    connectInternal(
+      channelKey: key,
+      appKey: appKey,
+      account: account,
+      token: token,
+      roomId: roomId,
+      autoReconnect: autoReconnect,
+      resolve: resolve,
+      reject: reject
+    )
+  }
+
+  @objc(fetchChannelHistory:limit:anchorTime:resolver:rejecter:)
+  func fetchChannelHistory(
+    _ channelKey: String,
+    limit: Int,
+    anchorTime: Double,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let key = channelKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultChannel : channelKey.trimmingCharacters(in: .whitespacesAndNewlines)
     lock.lock()
-    let prevReject = connectReject
-    client = next
-    connectResolve = resolve
-    connectReject = reject
+    let slot = channels[key]
+    let active = slot?.client
+    let rid = slot?.roomId ?? ""
     lock.unlock()
-    prevReject?("E_CANCELLED", "已重连", nil)
-    next.start()
+    guard let active else {
+      reject("E_STATE", "聊天室通道尚未连接", nil)
+      return
+    }
+    let safeAnchor = anchorTime > 0 ? Int64(anchorTime) : NimProtocol.nowMs()
+    ioQueue.async {
+      active.fetchHistory(limit: max(1, min(100, limit)), anchorTime: safeAnchor) { ok, list, err in
+        if !ok {
+          reject("E_HISTORY", err ?? "拉取聊天室历史失败", nil)
+          return
+        }
+        let arr: [[String: Any]] = list.map { m in
+          [
+            "channelKey": key,
+            "roomId": rid,
+            "uuid": m.uuid,
+            "msgType": m.msgType,
+            "text": m.text,
+            "fromNick": m.fromNick,
+            "fromAvatar": m.fromAvatar,
+            "fromAccount": m.fromAccount,
+            "time": Double(m.time),
+            "ext": m.extJson,
+            "customRaw": m.customRaw,
+          ]
+        }
+        resolve(arr)
+      }
+    }
+  }
+
+  @objc(switchChannelRoom:appKey:account:token:nextRoomId:resolver:rejecter:)
+  func switchChannelRoom(
+    _ channelKey: String,
+    appKey: String,
+    account: String,
+    token: String,
+    nextRoomId: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let key = channelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty, key != Self.defaultChannel else {
+      reject("E_PARAM", "无效的聊天室通道标识", nil)
+      return
+    }
+    guard !appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          validRoomId(nextRoomId) else {
+      reject("E_PARAM", "口袋入场响应没有返回有效的成员聊天室", nil)
+      return
+    }
+    let nextClient = NimChatroomClient(
+      appKey: appKey,
+      account: account,
+      token: token,
+      roomId: nextRoomId,
+      listener: self,
+      autoReconnect: false,
+      pollOnlineCount: false
+    )
+
+    let timeoutItem = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.lock.lock()
+      guard let slot = self.channels[key], slot.pendingClient === nextClient else {
+        self.lock.unlock()
+        return
+      }
+      let rej = slot.switchReject
+      slot.pendingClient = nil
+      slot.switchResolve = nil
+      slot.switchReject = nil
+      slot.switchTimer = nil
+      slot.pendingRoomId = ""
+      slot.lastStatus = "error"
+      slot.lastStatusDetail = "连接成员聊天室超时"
+      let rid = slot.roomId
+      self.lock.unlock()
+
+      self.stopAsync(nextClient)
+      self.emitSlotStatus(key, roomId: rid, state: "error", detail: "连接成员聊天室超时")
+      rej?("E_TIMEOUT", "连接成员聊天室超时", nil)
+    }
+
+    lock.lock()
+    let slot = getOrCreateSlotLocked(key)
+    if slot.pendingClient != nil {
+      lock.unlock()
+      reject("E_BUSY", "正在连接成员聊天室，请稍候", nil)
+      return
+    }
+    slot.pendingClient = nextClient
+    slot.pendingRoomId = nextRoomId
+    slot.switchResolve = resolve
+    slot.switchReject = reject
+    slot.switchTimer = timeoutItem
+    lock.unlock()
+
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.switchTimeoutSec, execute: timeoutItem)
+    nextClient.start()
   }
 
   @objc(send:customJson:resolver:rejecter:)
@@ -411,29 +839,29 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
     lock.lock()
-    let active = client
+    let slot = channels[Self.defaultChannel]
+    let active = slot?.client
     lock.unlock()
-    guard let active else {
+    guard let slot, let active else {
       reject("E_STATE", "聊天室尚未连接", nil)
       return
     }
-    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-      guard let self else { return }
-      var registeredId: String?
-      do {
-        let normCustom = customJson.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "{}" : customJson
-        _ = try active.sendText(text, customJson: normCustom) { id in
-          registeredId = id
-          self.lock.lock()
-          self.sendPromises[id] = SendCallbacks(resolve: resolve, reject: reject)
-          self.lock.unlock()
-        }
-      } catch {
-        if let rid = registeredId {
-          self.lock.lock()
-          self.sendPromises.removeValue(forKey: rid)
-          self.lock.unlock()
-        }
+    var registeredId: String?
+    do {
+      _ = try active.sendText(text, customJson: customJson) { id in
+        registeredId = id
+        self.lock.lock()
+        slot.sendCallbacks[id] = (resolve, reject)
+        self.lock.unlock()
+      }
+    } catch {
+      var shouldReject = true
+      if let id = registeredId {
+        lock.lock()
+        shouldReject = slot.sendCallbacks.removeValue(forKey: id) != nil
+        lock.unlock()
+      }
+      if shouldReject {
         reject("E_SEND", error.localizedDescription, error)
       }
     }
@@ -441,8 +869,14 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
 
   @objc(disconnect)
   func disconnect() {
-    disconnectInternal()
-    emitStatus(state: "disconnected", detail: nil)
+    disconnectSlot(channelKey: Self.defaultChannel, emitDisconnected: true)
+  }
+
+  @objc(disconnectChannel:)
+  func disconnectChannel(_ channelKey: String) {
+    let key = channelKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !key.isEmpty, key != Self.defaultChannel else { return }
+    disconnectSlot(channelKey: key, emitDisconnected: true)
   }
 
   @objc(status:rejecter:)
@@ -450,37 +884,65 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
     _ resolve: @escaping RCTPromiseResolveBlock,
     rejecter reject: @escaping RCTPromiseRejectBlock
   ) {
-    lock.lock()
-    let st = lastStatus
-    let dt = lastDetail
-    lock.unlock()
-    resolve([
-      "state": st,
-      "detail": dt,
-      "connected": st == "connected",
-    ])
+    channelStatus(Self.defaultChannel, resolver: resolve, rejecter: reject)
   }
 
-  private func disconnectInternal() {
+  @objc(channelStatus:resolver:rejecter:)
+  func channelStatus(
+    _ channelKey: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let key = channelKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.defaultChannel : channelKey.trimmingCharacters(in: .whitespacesAndNewlines)
     lock.lock()
-    let oldClient = client
-    client = nil
-    let rej = connectReject
-    connectResolve = nil
-    connectReject = nil
-    let pendingList = Array(sendPromises.values)
-    sendPromises.removeAll()
+    let slot = channels[key]
+    let st = slot?.lastStatus ?? "idle"
+    let dt = slot?.lastStatusDetail ?? ""
+    lock.unlock()
+    resolve(["state": st, "detail": dt, "connected": st == "connected"])
+  }
+
+  private func disconnectSlot(channelKey: String, emitDisconnected: Bool) {
+    lock.lock()
+    guard let slot = channels[channelKey] else {
+      lock.unlock()
+      return
+    }
+    let oldClient = slot.client
+    let pendingClient = slot.pendingClient
+    let oldConnectRej = slot.connectReject
+    let oldSwitchRej = slot.switchReject
+    let timer = slot.switchTimer
+    let pendingSends = Array(slot.sendCallbacks.values)
+    slot.client = nil
+    slot.pendingClient = nil
+    slot.roomId = ""
+    slot.pendingRoomId = ""
+    slot.connectResolve = nil
+    slot.connectReject = nil
+    slot.switchResolve = nil
+    slot.switchReject = nil
+    slot.switchTimer = nil
+    slot.sendCallbacks.removeAll()
+    slot.lastStatus = "disconnected"
+    slot.lastStatusDetail = nil
+    let key = slot.key
     lock.unlock()
 
-    oldClient?.stop()
-    rej?("E_CANCELLED", "已断开", nil)
-    for p in pendingList {
-      p.reject("E_CANCELLED", "已断开", nil)
-    }
+    timer?.cancel()
+    stopAsync(pendingClient)
+    stopAsync(oldClient)
+    oldConnectRej?("E_CANCELLED", "已断开", nil)
+    oldSwitchRej?("E_CANCELLED", "已断开", nil)
+    for (_, rej) in pendingSends { rej("E_CANCELLED", "已断开", nil) }
+    if emitDisconnected { emitSlotStatus(key, roomId: "", state: "disconnected", detail: nil) }
   }
 
   override func invalidate() {
-    disconnectInternal()
+    lock.lock()
+    let keys = Array(channels.keys)
+    lock.unlock()
+    for k in keys { disconnectSlot(channelKey: k, emitDisconnected: false) }
     super.invalidate()
   }
 }

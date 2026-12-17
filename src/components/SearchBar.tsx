@@ -1,4 +1,4 @@
-import React, { useRef, type ReactNode } from 'react';
+import React, { useRef, useState, type ReactNode } from 'react';
 import {
   Keyboard,
   Platform,
@@ -40,6 +40,7 @@ export function SearchBar({
   const palette = usePalette();
   const { t } = useI18n();
   const inputRef = useRef<TextInput>(null);
+  const [focused, setFocused] = useState(false);
   const placeholderCol =
     Platform.OS === 'ios'
       ? palette.name === 'dark'
@@ -48,17 +49,29 @@ export function SearchBar({
       : palette.labelTertiary;
   return (
     <GlassSurface
-      radius={20}
+      radius={Platform.OS === 'ios' ? 20 : 22}
       role={Platform.OS === 'ios' ? 'bar' : 'chip'}
       interactive={false}
       frostedOnly={Platform.OS !== 'ios'}
-      style={[styles.bar, style]}
+      style={[
+        styles.bar,
+        Platform.OS !== 'ios' && {
+          borderColor: focused ? palette.tintBorder : palette.hairline,
+        },
+        style,
+      ]}
     >
-      <MaterialCommunityIcons name="magnify" size={18} color={placeholderCol} />
+      <MaterialCommunityIcons
+        name="magnify"
+        size={Platform.OS === 'ios' ? 18 : 19}
+        color={focused ? palette.tint : placeholderCol}
+      />
       <TextInput
         ref={inputRef}
         value={value}
         onChangeText={onChangeText}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         placeholder={placeholder}
         placeholderTextColor={placeholderCol}
         style={[styles.input, { color: palette.label }]}
@@ -66,6 +79,7 @@ export function SearchBar({
         autoCorrect={autoCorrect}
         returnKeyType={returnKeyType}
         onSubmitEditing={onSubmitEditing}
+        accessibilityRole="search"
         accessibilityLabel={placeholder}
       />
       {value ? (
@@ -76,13 +90,13 @@ export function SearchBar({
             Keyboard.dismiss();
             onClear?.();
           }}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           pressedScale={0.9}
           activeOpacity={0.6}
           accessibilityRole="button"
           accessibilityLabel={t('清除')}
         >
-          <MaterialCommunityIcons name="close-circle" size={16} color={palette.labelTertiary} />
+          <MaterialCommunityIcons name="close-circle" size={18} color={palette.labelTertiary} />
         </ScalePressable>
       ) : null}
       {right ?? null}
@@ -95,9 +109,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderCurve: 'continuous',
   },
-  input: { flex: 1, fontSize: 15, fontFamily: fontFamily.system, padding: 0, minHeight: 40 },
+  input: {
+    flex: 1,
+    fontSize: 15,
+    fontFamily: fontFamily.system,
+    padding: 0,
+    minHeight: 44,
+    textAlignVertical: 'center',
+    includeFontPadding: false,
+  },
 });

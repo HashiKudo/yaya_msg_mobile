@@ -3,12 +3,15 @@ import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PlayerSource, PlayerMeta, DanmakuSource } from '../types';
 import { isRtmpUrl } from '../resolve/streamResolver';
+import type { VodDiagnosis } from '../resolve/vodRecovery';
 
 import {
   claimAudioFocus,
   registerAudioHandler,
   releaseAudioFocus,
 } from '../../services/audioFocus';
+import { clampVodPlaybackRate } from '../../services/settings';
+import { useSettingsStore } from '../../store';
 
 export type PlaybackState = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
 
@@ -25,6 +28,7 @@ interface PlayerState {
   position: number;
   duration: number;
   error: string;
+  errorMeta: VodDiagnosis | null;
 
   controlsVisible: boolean;
   cleanScreen: boolean;
@@ -46,6 +50,7 @@ interface PlayerState {
 
   detectedLandscape: boolean;
   detectedAspect: { w: number; h: number } | null;
+  firstFrameUrl: string;
 
   seekTarget: number;
 
@@ -73,8 +78,9 @@ interface PlayerState {
   setEnded: (ended: boolean) => void;
   setPosition: (p: number) => void;
   setDuration: (d: number) => void;
-  setError: (e: string) => void;
+  setError: (e: string, meta?: VodDiagnosis | null) => void;
   clearError: () => void;
+  applyRecoveredSource: (patch: { url: string; headers?: Record<string, string> }) => void;
   toggleControls: (visible?: boolean) => void;
   setCleanScreen: (value: boolean) => void;
   setFullscreen: (v: boolean) => void;
@@ -88,6 +94,7 @@ interface PlayerState {
   setRotateDeg: (deg: number) => void;
   setMirrorMode: (m: 'none' | 'horizontal' | 'vertical') => void;
   setVideoMeta: (aspect: { w: number; h: number } | null, isLandscape: boolean) => void;
+  markFirstFrame: (url: string) => void;
   setSeekTarget: (t: number) => void;
 
   clearSeekTarget: () => void;
@@ -111,7 +118,7 @@ interface PlayerState {
 }
 
 export function kernelForSource(source: PlayerSource): 'exo' | 'native' {
-  if (Platform.OS === 'ios') return 'native';
+  if (Platform.OS !== 'android') return 'native';
   const u = String((source && source.url) || '').toLowerCase();
   if (source?.needsNativeExo) return 'exo';
   if (isRtmpUrl(u)) return 'exo';
@@ -132,6 +139,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   position: 0,
   duration: 0,
   error: '',
+  errorMeta: null,
   controlsVisible: true,
   cleanScreen: false,
   fullscreen: false,
@@ -145,6 +153,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   mirrorMode: 'none' as const,
   detectedLandscape: false,
   detectedAspect: null,
+  firstFrameUrl: '',
   seekTarget: 0,
   seekNonce: 0,
   openToken: 0,
@@ -166,6 +175,10 @@ export const usePlayerStore = create<PlayerState>((set) => ({
     } catch {}
     return set((s) => {
       const urls = (source.urls && source.urls.length ? source.urls : [source.url]).filter(Boolean);
+      const initialRate =
+        source.kind === 'vod'
+          ? clampVodPlaybackRate(useSettingsStore.getState().settings.yaya_vod_playback_rate)
+          : 1;
       return {
         source,
         meta,
@@ -175,6 +188,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         position: 0,
         duration: 0,
         error: '',
+        errorMeta: null,
         controlsVisible: true,
         cleanScreen: false,
         fullscreen: false,
@@ -183,11 +197,12 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         forceWebOnce: false,
         activeKernel: kernelForSource(source),
         qualityQn: null,
-        rate: 1,
+        rate: initialRate,
         rotateDeg: 0,
         mirrorMode: 'none' as const,
         detectedLandscape: false,
         detectedAspect: null,
+        firstFrameUrl: '',
         seekTarget: 0,
         danmakuOn: true,
         tabletopMoreNonce: 0,
@@ -214,11 +229,13 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       position: 0,
       duration: 0,
       error: '',
+      errorMeta: null,
       cleanScreen: false,
       fullscreen: false,
       videoFillMode: 'contain',
       detectedLandscape: false,
       detectedAspect: null,
+      firstFrameUrl: '',
       tabletopMoreNonce: 0,
       abLoopStart: null,
       abLoopEnd: null,
@@ -237,8 +254,24 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       return { position };
     }),
   setDuration: (duration) => set({ duration }),
-  setError: (error) => set({ error, state: 'error' }),
-  clearError: () => set({ error: '', state: 'loading' }),
+  setError: (error, errorMeta = null) => set({ error, errorMeta, state: 'error' }),
+  clearError: () => set({ error: '', errorMeta: null, state: 'loading' }),
+  applyRecoveredSource: (patch) =>
+    set((s) => {
+      if (!s.source) return {};
+      const nextSource: PlayerSource = {
+        ...s.source,
+        url: patch.url,
+        ...(patch.headers !== undefined ? { headers: patch.headers } : {}),
+      };
+      return {
+        source: nextSource,
+        state: 'loading',
+        error: '',
+        errorMeta: null,
+        activeKernel: kernelForSource(nextSource),
+      };
+    }),
   toggleControls: (visible) =>
     set((s) => ({ controlsVisible: visible === undefined ? !s.controlsVisible : visible })),
   setCleanScreen: (cleanScreen) => set({ cleanScreen }),
@@ -254,6 +287,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   setRotateDeg: (rotateDeg) => set({ rotateDeg: ((rotateDeg % 360) + 360) % 360 }),
   setMirrorMode: (mirrorMode) => set({ mirrorMode }),
   setVideoMeta: (detectedAspect, detectedLandscape) => set({ detectedAspect, detectedLandscape }),
+  markFirstFrame: (url) =>
+    set((s) => (!url || s.firstFrameUrl === url ? s : { firstFrameUrl: url })),
 
   setSeekTarget: (seekTarget) =>
     set((s) => ({
@@ -274,7 +309,13 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       stickyFrom: s.position,
       stickyUntil: Date.now() + 1500,
     })),
-  requestKernelRebuild: () => set((s) => ({ rebuildNonce: s.rebuildNonce + 1 })),
+  requestKernelRebuild: () =>
+    set((s) => ({
+      error: '',
+      errorMeta: null,
+      state: 'loading',
+      rebuildNonce: s.rebuildNonce + 1,
+    })),
   toggleDanmaku: () => set((s) => ({ danmakuOn: !s.danmakuOn })),
   toggleEnter: () =>
     set((s) => {
@@ -304,6 +345,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         source: { ...s.source, url: s.candidateUrls[nextIdx] },
         state: 'loading',
         error: '',
+        errorMeta: null,
         position: 0,
         duration: 0,
       };

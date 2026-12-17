@@ -8,9 +8,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassSurface } from './GlassSurface';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { useDuoLayout } from '../hooks/useDuoLayout';
+import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useBottomDockVisible } from './DockPortal';
 import { shouldRenderToast, toastDurationMs, useUiStore } from '../store';
 import { usePalette } from '../theme';
@@ -49,6 +50,7 @@ export default function AppToast({
   const hideToast = useUiStore((state) => state.hideToast);
   const palette = usePalette();
   const isDark = palette.name === 'dark';
+  const { reduceMotion } = useAccessibilityPrefs();
   const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
@@ -72,32 +74,45 @@ export default function AppToast({
 
   useEffect(() => {
     if (!shouldShow) {
-      ty.value = 10;
+      ty.value = reduceMotion ? 0 : 10;
       op.value = initialOp;
-      sc.value = 0.96;
+      sc.value = reduceMotion ? 1 : 0.96;
       return;
     }
 
-    ty.value = 10;
-    op.value = initialOp;
-    sc.value = 0.96;
-    const enterEase = Easing.out(Easing.cubic);
-    ty.value = withTiming(0, { duration: 180, easing: enterEase });
-    op.value = withTiming(1, { duration: 180, easing: enterEase });
-    sc.value = withTiming(1, { duration: 180, easing: enterEase });
+    if (reduceMotion) {
+      ty.value = 0;
+      op.value = 1;
+      sc.value = 1;
+    } else {
+      ty.value = 10;
+      op.value = initialOp;
+      sc.value = 0.96;
+      const enterEase = Easing.out(Easing.cubic);
+      ty.value = withTiming(0, { duration: 180, easing: enterEase });
+      op.value = withTiming(1, { duration: 180, easing: enterEase });
+      sc.value = withTiming(1, { duration: 180, easing: enterEase });
+    }
 
     const duration = toastDurationMs(message);
     let clearTimer: ReturnType<typeof setTimeout> | null = null;
     const exitTimer = setTimeout(() => {
-      const exitEase = Easing.in(Easing.cubic);
-      ty.value = withTiming(8, { duration: EXIT_DURATION_MS, easing: exitEase });
-      op.value = withTiming(0, { duration: EXIT_DURATION_MS, easing: exitEase });
-      sc.value = withTiming(0.97, { duration: EXIT_DURATION_MS, easing: exitEase });
+      if (reduceMotion) {
+        op.value = 0;
+      } else {
+        const exitEase = Easing.in(Easing.cubic);
+        ty.value = withTiming(8, { duration: EXIT_DURATION_MS, easing: exitEase });
+        op.value = withTiming(0, { duration: EXIT_DURATION_MS, easing: exitEase });
+        sc.value = withTiming(0.97, { duration: EXIT_DURATION_MS, easing: exitEase });
+      }
       if (!passive) {
-        clearTimer = setTimeout(() => {
-          clearTimer = null;
-          hideToast(toastId);
-        }, EXIT_DURATION_MS + 30);
+        clearTimer = setTimeout(
+          () => {
+            clearTimer = null;
+            hideToast(toastId);
+          },
+          reduceMotion ? 0 : EXIT_DURATION_MS + 30,
+        );
       }
     }, duration);
     return () => {
@@ -107,7 +122,7 @@ export default function AppToast({
         clearTimer = null;
       }
     };
-  }, [hideToast, initialOp, message, op, passive, sc, shouldShow, toastId, ty]);
+  }, [hideToast, initialOp, message, op, passive, reduceMotion, sc, shouldShow, toastId, ty]);
 
   if (!shouldShow) return null;
 
@@ -116,13 +131,9 @@ export default function AppToast({
     tone === 'error' ? palette.danger : tone === 'success' ? palette.success : palette.tint;
   const toneSoft =
     tone === 'error'
-      ? isDark
-        ? 'rgba(255,69,58,0.22)'
-        : 'rgba(255,59,48,0.14)'
+      ? palette.dangerSoft
       : tone === 'success'
-        ? isDark
-          ? 'rgba(48,209,88,0.22)'
-          : 'rgba(52,199,89,0.16)'
+        ? palette.successSoft
         : palette.tintSoft;
   const iconName =
     tone === 'error' ? 'alert-circle' : tone === 'success' ? 'check-circle' : 'information-outline';

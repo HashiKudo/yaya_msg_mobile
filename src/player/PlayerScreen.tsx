@@ -6,6 +6,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  StatusBar,
   StyleSheet,
   View,
   useWindowDimensions,
@@ -22,7 +23,9 @@ import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { logInfo } from '../utils/runtimeLog';
 import { setPipAspect, setPipAspectLive, setPipPlaying } from '../utils/pip';
+import { setIosKeepScreenAwake } from '../native/LivePlayer';
 import { isSharePageUrl, resolveSharePageUrl } from './resolve/sharePage';
+import { computeRotatedMediaBox } from './utils/rotationLayout';
 
 interface Props extends PlayerScreenProps {
   children?: ReactNode;
@@ -60,6 +63,7 @@ export function PlayerScreen({
   dualPane = false,
   paneExpanded = false,
   onTogglePaneFullscreen,
+  onTrimAbLoop,
 }: Props) {
   const dbgState = usePlayerStore((s) => s.state);
   const autoRetryLeft = useRef(2);
@@ -85,7 +89,8 @@ export function PlayerScreen({
   useEffect(() => {
     if (dbgState !== 'error' || !onRetryRef.current) return;
 
-    if (usePlayerStore.getState().activeKernel === 'web') return;
+    const st = usePlayerStore.getState();
+    if (st.activeKernel === 'web' || st.errorMeta?.terminal) return;
     if (autoRetryLeft.current <= 0) return;
     autoRetryLeft.current -= 1;
     try {
@@ -135,38 +140,56 @@ export function PlayerScreen({
     return () => sub.remove();
   }, []);
 
+  const rotateDeg = usePlayerStore((s) => s.rotateDeg);
   const win = useWindowDimensions();
-  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
-    w: win.width,
-    h: win.height,
-  });
   const tabletop = useTabletopLayout();
   const safeInsets = useSafeAreaInsets();
   const kbHeight = useKeyboardHeight(true);
   const tabletopActive =
     tabletop.isTabletop && !inline && !inPip && source.kind !== 'audio' && !source.audioOnly;
   useEffect(() => {
+    const quarter = ((rotateDeg % 180) + 180) % 180 !== 0;
     if (detectedAspect && detectedAspect.w > 0 && detectedAspect.h > 0) {
+      const w = quarter ? detectedAspect.h : detectedAspect.w;
+      const h = quarter ? detectedAspect.w : detectedAspect.h;
       if (source.kind === 'live') {
-        if (detectedLandscape) setPipAspectLive(true);
-        else setPipAspect(detectedAspect.w, detectedAspect.h);
+        const effectiveLandscape = quarter ? !detectedLandscape : detectedLandscape;
+        if (effectiveLandscape) setPipAspectLive(true);
+        else setPipAspect(w, h);
       } else {
-        setPipAspect(detectedAspect.w, detectedAspect.h);
+        setPipAspect(w, h);
       }
       return;
     }
-    if (win.width > 0 && win.height > 0) setPipAspectLive(win.width > win.height);
-  }, [detectedAspect, detectedLandscape, source.kind, win.width, win.height]);
+    if (source.kind === 'live' && detectedLandscape) {
+      setPipAspectLive(!quarter);
+      return;
+    }
+    if (win.width > 0 && win.height > 0) {
+      const baseLandscape = win.width > win.height;
+      setPipAspectLive(quarter ? !baseLandscape : baseLandscape);
+    }
+  }, [detectedAspect, detectedLandscape, rotateDeg, source.kind, win.width, win.height]);
 
   useEffect(() => {
     if (Platform.OS === 'ios' || dualPane) return;
     if (!sourceUrl || !detectedLandscape) return;
     if (inline || source.kind === 'audio' || source.audioOnly || inPip) return;
+    if (features.autoLandscape === false) return;
     if (autoLandscapeRef.current === sourceUrl) return;
     autoLandscapeRef.current = sourceUrl;
     const st = usePlayerStore.getState();
     if (!st.fullscreen) st.setFullscreen(true);
-  }, [sourceUrl, detectedLandscape, inline, dualPane, source.kind, source.audioOnly, inPip]);
+  }, [
+    sourceUrl,
+    detectedLandscape,
+    inline,
+    dualPane,
+    source.kind,
+    source.audioOnly,
+    inPip,
+    features.autoLandscape,
+  ]);
 
   useEffect(() => {
     if (source.kind !== 'vod' || !sourceUrl || dbgState === 'idle' || dbgState === 'error') return;
@@ -174,24 +197,36 @@ export function PlayerScreen({
     return () => setPipPlaying(false, 'player-screen-vod');
   }, [source.kind, sourceUrl, dbgState]);
 
-  const rotateDeg = usePlayerStore((s) => s.rotateDeg);
+  const isKeepAwakeActive =
+    Boolean(sourceUrl) &&
+    (dbgState === 'playing' || dbgState === 'loading' || (dbgState as string) === 'buffering');
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return () => {};
+    setIosKeepScreenAwake(isKeepAwakeActive);
+    return () => {
+      setIosKeepScreenAwake(false);
+    };
+  }, [isKeepAwakeActive]);
+
   const mirrorMode = usePlayerStore((s) => s.mirrorMode);
-  const isQuarterTurn = rotateDeg === 90 || rotateDeg === 270;
-  const stageW = stageSize.w > 0 ? stageSize.w : win.width;
-  const stageH = stageSize.h > 0 ? stageSize.h : win.height;
+  const [stageLayout, setStageLayout] = useState({ width: 0, height: 0 });
+  const stageW = stageLayout.width > 0 ? stageLayout.width : win.width;
+  const stageH = stageLayout.height > 0 ? stageLayout.height : win.height;
+  const rotatedBox = computeRotatedMediaBox(stageW, stageH, rotateDeg);
   const mediaTransform: any = [];
   if (mirrorMode === 'horizontal') mediaTransform.push({ scaleX: -1 });
   if (mirrorMode === 'vertical') mediaTransform.push({ scaleY: -1 });
   if (rotateDeg) mediaTransform.push({ rotate: `${rotateDeg}deg` });
-  const rotatedMediaBox = isQuarterTurn
+  const mediaBoxStyle = rotatedBox.swapped
     ? {
         position: 'absolute' as const,
-        width: stageH,
-        height: stageW,
-        left: (stageW - stageH) / 2,
-        top: (stageH - stageW) / 2,
+        width: rotatedBox.width,
+        height: rotatedBox.height,
+        left: rotatedBox.left,
+        top: rotatedBox.top,
+        transform: mediaTransform,
       }
-    : StyleSheet.absoluteFill;
+    : [StyleSheet.absoluteFill, { transform: mediaTransform }];
 
   useEffect(() => {
     if (openedFor.current === sourceUrl) return;
@@ -241,16 +276,20 @@ export function PlayerScreen({
   }, [sourceUrl]);
 
   const storeOpenToken = usePlayerStore((s) => s.openToken);
+  const storeSource = usePlayerStore((s) => s.source);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   useEffect(() => {
     if (!sourceUrl || openedFor.current !== sourceUrl) return;
     if (openingPending.current || openTokenAtOpen.current <= 0) return;
-    if (usePlayerStore.getState().openToken !== openTokenAtOpen.current && onCloseRef.current) {
+    if (
+      (usePlayerStore.getState().openToken !== openTokenAtOpen.current || !storeSource) &&
+      onCloseRef.current
+    ) {
       openedFor.current = '';
       onCloseRef.current();
     }
-  }, [storeOpenToken, sourceUrl]);
+  }, [storeOpenToken, storeSource, sourceUrl]);
 
   const content = tabletopActive ? (
     <View style={styles.container}>
@@ -278,6 +317,7 @@ export function PlayerScreen({
               onTogglePaneFullscreen={onTogglePaneFullscreen}
               onRetry={onRetry}
               tabletopMode
+              onTrimAbLoop={onTrimAbLoop}
             />
           )}
         </View>
@@ -320,26 +360,33 @@ export function PlayerScreen({
           {children}
         </View>
       ) : null}
-      <FullscreenManager />
     </View>
   ) : (
     <View style={[styles.container, inline && !fullscreen ? styles.inline : null]}>
+      {!inline || fullscreen ? (
+        <StatusBar
+          barStyle="light-content"
+          translucent
+          backgroundColor="transparent"
+          hidden={fullscreen && Platform.OS === 'ios'}
+        />
+      ) : null}
       <View
         ref={captureHostRef}
         collapsable={false}
-        style={[StyleSheet.absoluteFill, styles.captureClip]}
+        style={[StyleSheet.absoluteFill, styles.stageClip]}
         onLayout={(e) => {
           const { width, height } = e.nativeEvent.layout;
           if (width > 0 && height > 0) {
-            setStageSize((prev) =>
-              Math.abs(prev.w - width) < 1 && Math.abs(prev.h - height) < 1
+            setStageLayout((prev) =>
+              Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5
                 ? prev
-                : { w: width, h: height },
+                : { width, height },
             );
           }
         }}
       >
-        <View style={[rotatedMediaBox, { transform: mediaTransform }]}>
+        <View style={mediaBoxStyle}>
           <PlayerCore onVideoSize={onVideoSize} resumeAt={resumeAt} />
         </View>
       </View>
@@ -363,30 +410,36 @@ export function PlayerScreen({
             onRetry={onRetry}
             barrageInput={barrageInput}
             getCaptureViewTag={getCaptureViewTag}
+            onTrimAbLoop={onTrimAbLoop}
           />
         )}
       </View>
-      <FullscreenManager />
     </View>
   );
 
-  if (inline && fullscreen && !inPip) {
-    return (
-      <Modal
-        visible
-        animationType="fade"
-        onRequestClose={() => usePlayerStore.getState().setFullscreen(false)}
-      >
-        <View style={styles.container}>{content}</View>
-      </Modal>
-    );
-  }
-  return content;
+  return (
+    <>
+      <FullscreenManager />
+      {inline && fullscreen && !inPip ? (
+        <Modal
+          visible
+          animationType="fade"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => usePlayerStore.getState().setFullscreen(false)}
+        >
+          <View style={styles.container}>{content}</View>
+        </Modal>
+      ) : (
+        content
+      )}
+    </>
+  );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#000', overflow: 'hidden' },
-  captureClip: { overflow: 'hidden', backgroundColor: '#000' },
+  stageClip: { overflow: 'hidden', backgroundColor: '#000' },
   inline: { backgroundColor: 'transparent' },
   tabletopTop: { width: '100%', backgroundColor: '#000', overflow: 'hidden' },
   tabletopCrease: { width: '100%', backgroundColor: '#000' },

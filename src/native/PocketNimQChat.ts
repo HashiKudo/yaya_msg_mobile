@@ -11,6 +11,7 @@ interface PocketNimQChatNative {
     attachment: string,
     extJson: string,
   ): Promise<string>;
+  getRTCChannelOnlineMembers?(serverId: string, channelId: string): Promise<QChatRtcOnlineMember[]>;
   status?(): Promise<{
     state: string;
     nimState: string;
@@ -23,7 +24,7 @@ interface PocketNimQChatNative {
 const native: PocketNimQChatNative | undefined = (NativeModules as any)?.PocketNimQChat;
 let iosEmitter: NativeEventEmitter | null = null;
 function getIosEmitter(): NativeEventEmitter | null {
-  if (Platform.OS !== 'ios' || !native) return null;
+  if (Platform.OS !== 'ios' || !native || typeof NativeEventEmitter !== 'function') return null;
   if (!iosEmitter) iosEmitter = new NativeEventEmitter(native as any);
   return iosEmitter;
 }
@@ -101,6 +102,36 @@ export async function qchatSendCustom(
 ): Promise<string> {
   if (!native?.sendCustom) throw new Error('当前设备不支持发送表情包');
   return native.sendCustom(serverId, channelId, attachment, extJson);
+}
+
+export interface QChatRtcOnlineMember {
+  serverId: string;
+  accid: string;
+  nick: string;
+  avatar: string;
+  custom: string;
+  type: number;
+  joinTime: number;
+  valid: boolean;
+}
+
+export async function qchatGetRTCChannelOnlineMembers(
+  serverId: string,
+  channelId: string,
+): Promise<QChatRtcOnlineMember[]> {
+  if (!native?.getRTCChannelOnlineMembers) return [];
+  const raw = await native.getRTCChannelOnlineMembers(String(serverId), String(channelId));
+  if (!Array.isArray(raw)) return [];
+  return raw.map((m: any) => ({
+    serverId: String(m?.serverId || serverId),
+    accid: String(m?.accid || ''),
+    nick: String(m?.nick || ''),
+    avatar: String(m?.avatar || ''),
+    custom: String(m?.custom || ''),
+    type: Number(m?.type ?? 0),
+    joinTime: Number(m?.joinTime) || 0,
+    valid: m?.valid !== false,
+  }));
 }
 
 export interface QChatCustomNotification {
@@ -184,18 +215,7 @@ export function onQChatMessage(listener: (message: QChatNativeMessage) => void):
     msgIdClient: String(e?.msgIdClient || e?.uuid || ''),
     msgIdServer: String(e?.msgIdServer || ''),
   });
-  if (Platform.OS === 'ios') {
-    const emitter = getIosEmitter();
-    if (!emitter) return () => {};
-    const sub = emitter.addListener('PocketNimQChat:message', (e: any) => {
-      listener(mapOne(e));
-    });
-    return () => sub.remove();
-  }
-  const subOld = DeviceEventEmitter.addListener('PocketNimQChat:message', (e: any) => {
+  return addQChatListener('PocketNimQChat:message', (e: any) => {
     listener(mapOne(e));
   });
-  return () => {
-    subOld.remove();
-  };
 }

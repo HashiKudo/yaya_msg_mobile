@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassToggle } from './GlassToggle';
 import { IosLiquidSheet } from './IosLiquidSheet';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useDanmakuSettings, DanmakuArea } from '../store/danmakuSettings';
+import { useDanmakuSettings, DanmakuArea, DanmakuFeedHeight } from '../store/danmakuSettings';
 import { useI18n } from '../i18n';
 import { usePalette, radii, spacing, fontFamily } from '../theme';
 import { typography } from '../theme/typography';
@@ -49,12 +49,18 @@ const OPACITIES: { v: number; label: string }[] = [
   { v: 0.7, label: '中' },
   { v: 1, label: '高' },
 ];
+const FEED_HEIGHTS: { key: DanmakuFeedHeight; label: string }[] = [
+  { key: 'compact', label: '紧凑' },
+  { key: 'normal', label: '标准' },
+  { key: 'tall', label: '较高' },
+];
 
 export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = false }: Props) {
   const palette = usePalette();
   const insets = useSafeAreaInsets();
   const { t } = useI18n();
-  const { enabled, area, speed, fontSize, opacity, set, reset } = useDanmakuSettings();
+  const { enabled, area, speed, fontSize, opacity, hideGift, feedHeight, set, reset } =
+    useDanmakuSettings();
 
   const iosInk = (
     Platform.OS === 'ios' ? PlatformColor('label') : palette.label
@@ -291,6 +297,33 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
                     label: t(s.label),
                     active: speed === s.v,
                     onPress: () => set({ speed: s.v }),
+                  })),
+                )}
+              </>
+            )}
+
+            {staticFeed && (
+              <>
+                <View style={styles.row}>
+                  <Text style={[typography.subhead, { color: palette.label, fontWeight: '600' }]}>
+                    {t('屏蔽礼物刷屏')}
+                  </Text>
+                  <GlassToggle
+                    value={hideGift}
+                    onValueChange={(v) => set({ hideGift: v })}
+                    accessibilityLabel={t('屏蔽礼物刷屏')}
+                  />
+                </View>
+
+                <Text style={[styles.section, { color: palette.labelTertiary }]}>
+                  {t('弹幕区高度')}
+                </Text>
+                {chipRow(
+                  FEED_HEIGHTS.map((h) => ({
+                    key: h.key,
+                    label: t(h.label),
+                    active: feedHeight === h.key,
+                    onPress: () => set({ feedHeight: h.key }),
                   })),
                 )}
               </>

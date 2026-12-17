@@ -51,6 +51,8 @@ final class RadioAudioCoordinator {
   private var radioIsPlaying: Bool = false
   private var radioPosition: Double = 0
   private var radioDuration: Double = 0
+  private var radioRate: Double = 1.0
+  private var radioIsLive: Bool = false
   private var radioArtwork: MPMediaItemArtwork?
 
   private var artworkCache: [String: MPMediaItemArtwork] = [:]
@@ -364,6 +366,39 @@ final class RadioAudioCoordinator {
     ]
   }
 
+  func getCachedMusicSnapshot() -> [String: Any] {
+    return [
+      "usedBytes": Double(URLCache.shared.currentDiskUsage),
+      "limitMb": cacheLimitMb,
+      "fullyCachedUrls": [String](),
+      "partialUrls": [String](),
+      "activeUrl": "",
+      "queuedCount": 0,
+    ]
+  }
+
+  func precacheTracks(urlsJson: String, headersJson: String) -> [String: Any] {
+    let urls: [String]
+    if let data = urlsJson.data(using: .utf8),
+       let arr = try? JSONSerialization.jsonObject(with: data) as? [Any] {
+      urls = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    } else {
+      urls = []
+    }
+    return [
+      "queued": 0,
+      "skipped": urls.count,
+    ]
+  }
+
+  func removeCachedTrack(url: String) -> [String: Any] {
+    let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let parsed = URL(string: trimmed) {
+      URLCache.shared.removeCachedResponse(for: URLRequest(url: parsed))
+    }
+    return getCachedMusicSnapshot()
+  }
+
   func setCacheLimitMb(_ mb: Int) {
     cacheLimitMb = max(100, min(1024, mb))
   }
@@ -387,6 +422,14 @@ final class RadioAudioCoordinator {
 
   func setFavoriteState(_ active: Bool) {
     favoriteState = active
+    MPRemoteCommandCenter.shared().likeCommand.isActive = active
+  }
+
+  func setRadioPlaybackMeta(rate: Double, isLive: Bool) {
+    radioRate = max(0.25, rate)
+    radioIsLive = isLive
+    guard !isExoActive else { return }
+    applyRadioNowPlaying()
   }
 
   func updateRadioMedia(
@@ -448,7 +491,9 @@ final class RadioAudioCoordinator {
       MPMediaItemPropertyArtist: radioArtist,
       MPMediaItemPropertyAlbumTitle: radioAlbum,
       MPNowPlayingInfoPropertyElapsedPlaybackTime: radioPosition,
-      MPNowPlayingInfoPropertyPlaybackRate: radioIsPlaying ? 1.0 : 0.0,
+      MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+      MPNowPlayingInfoPropertyPlaybackRate: radioIsPlaying ? max(0.25, radioRate) : 0.0,
+      MPNowPlayingInfoPropertyIsLiveStream: radioIsLive || radioDuration <= 0,
     ]
     if radioDuration > 0 {
       info[MPMediaItemPropertyPlaybackDuration] = radioDuration
@@ -977,6 +1022,39 @@ final class RadioExoModule: RCTEventEmitter {
     }
   }
 
+  @objc(getCachedMusicSnapshot:rejecter:)
+  func getCachedMusicSnapshot(
+    _ resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    Task { @MainActor in
+      resolve(RadioAudioCoordinator.shared.getCachedMusicSnapshot())
+    }
+  }
+
+  @objc(precacheTracks:headersJson:resolver:rejecter:)
+  func precacheTracks(
+    _ urlsJson: String?,
+    headersJson: String?,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    Task { @MainActor in
+      resolve(RadioAudioCoordinator.shared.precacheTracks(urlsJson: urlsJson ?? "[]", headersJson: headersJson ?? "{}"))
+    }
+  }
+
+  @objc(removeCachedTrack:resolver:rejecter:)
+  func removeCachedTrack(
+    _ url: String?,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    Task { @MainActor in
+      resolve(RadioAudioCoordinator.shared.removeCachedTrack(url: url ?? ""))
+    }
+  }
+
   @objc(setMusicCacheLimitMb:)
   func setMusicCacheLimitMb(_ mb: Int) {
     Task { @MainActor in
@@ -1044,6 +1122,13 @@ final class RadioServiceModule: RCTEventEmitter {
   func setFavoriteState(_ active: Bool) {
     Task { @MainActor in
       RadioAudioCoordinator.shared.setFavoriteState(active)
+    }
+  }
+
+  @objc(setPlaybackMeta:isLive:)
+  func setPlaybackMeta(_ rate: Double, isLive: Bool) {
+    Task { @MainActor in
+      RadioAudioCoordinator.shared.setRadioPlaybackMeta(rate: rate, isLive: isLive)
     }
   }
 

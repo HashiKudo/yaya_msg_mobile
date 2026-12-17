@@ -83,6 +83,8 @@ export interface PlayerFeatures {
   resume?: boolean;
 
   kernelSwitch?: boolean;
+
+  autoLandscape?: boolean;
 }
 
 export interface PlayerScreenProps {
@@ -106,4 +108,5 @@ export interface PlayerScreenProps {
   dualPane?: boolean;
   paneExpanded?: boolean;
   onTogglePaneFullscreen?: () => void;
+  onTrimAbLoop?: (startSec: number, endSec: number) => void;
 }

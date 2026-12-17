@@ -10,9 +10,10 @@ import React, {
 import { DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
 import Video, { ViewType } from 'react-native-video';
 import { PlayerSource } from '../types';
+import { usePlayerStore } from '../store/playerStore';
 import { logInfo } from '../../utils/runtimeLog';
 import { useSettingsStore } from '../../store';
-import { usePlayerStore } from '../store/playerStore';
+import { registerIosPipController } from '../../utils/pip';
 
 function formatNativeVideoError(event: any): string {
   const err = event?.error || event;
@@ -42,6 +43,8 @@ function formatNativeVideoError(event: any): string {
 
 export interface NativeKernelHandle {
   seek: (t: number) => void;
+  enterPictureInPicture?: () => void;
+  exitPictureInPicture?: () => void;
 }
 
 interface Props {
@@ -221,6 +224,21 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
     );
     return () => sub.remove();
   }, []);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return () => {};
+    return registerIosPipController({
+      enter: () => {
+        try {
+          (videoRef.current as any)?.enterPictureInPicture?.();
+        } catch {}
+      },
+      exit: () => {
+        try {
+          (videoRef.current as any)?.exitPictureInPicture?.();
+        } catch {}
+      },
+    });
+  }, []);
   const isLocalFile = /^file:\/\//i.test(String(source.url || ''));
   const videoSource = useMemo(
     () => ({
@@ -240,11 +258,22 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
     }),
     [isLocalFile],
   );
+  const isQuarterRotated = usePlayerStore((s) => ((s.rotateDeg % 180) + 180) % 180 !== 0);
   useImperativeHandle(ref, () => ({
     seek: (t: number) => {
       endedRef.current = false;
       try {
         videoRef.current?.seek?.(t);
+      } catch {}
+    },
+    enterPictureInPicture: () => {
+      try {
+        (videoRef.current as any)?.enterPictureInPicture?.();
+      } catch {}
+    },
+    exitPictureInPicture: () => {
+      try {
+        (videoRef.current as any)?.exitPictureInPicture?.();
       } catch {}
     },
   }));
@@ -276,7 +305,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
           }
         : null)}
       resizeMode={
-        inPip
+        inPip || isQuarterRotated
           ? 'contain'
           : tabletopMode
             ? tabletopFill
@@ -292,6 +321,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       ignoreSilentSwitch="ignore"
       playInBackground
       playWhenInactive
+      allowsExternalPlayback={Platform.OS === 'ios'}
       onLoad={(e) => {
         const dur = Number(e?.duration) || 0;
         try {

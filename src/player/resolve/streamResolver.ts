@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import { StreamKind, PlayerSource } from '../types';
 import { normalizeUrl, pickText, unwrapList } from '../../utils/data';
 import { USER_AGENT } from '../../constants';
@@ -36,16 +35,24 @@ export function classifyUrl(url: string, msgType = '', text = ''): StreamKind {
   return 'link';
 }
 
+function isIosRuntime(): boolean {
+  try {
+    return (require('react-native') as { Platform?: { OS?: string } })?.Platform?.OS === 'ios';
+  } catch {
+    return false;
+  }
+}
+
 export function streamScore(url: string, preferLive = false): number {
   const lower = String(url || '').toLowerCase();
-  if (Platform.OS === 'ios') {
+  if (isIosRuntime()) {
     // AVPlayer natively hardware-decodes HLS (.m3u8) & MP4/M4A with PiP support,
     // whereas raw RTMP / FLV are unsupported by AVPlayer.
-    if (lower.includes('.m3u8') || lower.includes('format=hls')) return preferLive ? 140 : 120;
+    if (lower.includes('.m3u8') || lower.includes('format=hls')) return 200;
+    if (isRtmpUrl(lower) || lower.includes('.flv')) return -100;
+    if (lower.includes('hls')) return 200;
     if (RE_VIDEO_EXT.test(lower)) return 100;
     if (RE_AUDIO_EXT.test(lower)) return 95;
-    if (lower.includes('.flv')) return 35;
-    if (isRtmpUrl(lower)) return 25;
     return 40;
   }
   if (preferLive && isRtmpUrl(lower)) return 130;
@@ -174,7 +181,7 @@ export function pickPlayableUrls(raw: any, preferLive = false): string[] {
 }
 
 export function needsNativeExo(url: string): boolean {
-  if (Platform.OS === 'ios') return false;
+  if (isIosRuntime()) return false;
   const lower = String(url || '').toLowerCase();
   return isRtmpUrl(lower) || lower.includes('.flv');
 }

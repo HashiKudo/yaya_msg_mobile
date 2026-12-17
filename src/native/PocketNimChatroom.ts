@@ -12,6 +12,19 @@ interface PocketNimChatroomNative {
     token: string,
     roomId: string,
   ): Promise<boolean>;
+  connectChannelAuto?(
+    channelKey: string,
+    appKey: string,
+    account: string,
+    token: string,
+    roomId: string,
+    autoReconnect: boolean,
+  ): Promise<boolean>;
+  fetchChannelHistory?(
+    channelKey: string,
+    limit: number,
+    anchorTime: number,
+  ): Promise<ChatroomChannelNativeMessage[]>;
   switchChannelRoom?(
     channelKey: string,
     appKey: string,
@@ -28,7 +41,7 @@ interface PocketNimChatroomNative {
 const native: PocketNimChatroomNative | undefined = (NativeModules as any)?.PocketNimChatroom;
 let iosEmitter: NativeEventEmitter | null = null;
 function getIosEmitter(): NativeEventEmitter | null {
-  if (Platform.OS !== 'ios' || !native) return null;
+  if (Platform.OS !== 'ios' || !native || typeof NativeEventEmitter !== 'function') return null;
   if (!iosEmitter) iosEmitter = new NativeEventEmitter(native as any);
   return iosEmitter;
 }
@@ -119,6 +132,44 @@ export async function chatroomConnectChannel(
   await native.connectChannel(channelKey, appKey, account, token, roomId);
 }
 
+export async function chatroomConnectChannelAuto(
+  channelKey: string,
+  appKey: string,
+  account: string,
+  token: string,
+  roomId: string,
+  autoReconnect = true,
+): Promise<void> {
+  if (native?.connectChannelAuto) {
+    await native.connectChannelAuto(channelKey, appKey, account, token, roomId, autoReconnect);
+    return;
+  }
+  await chatroomConnectChannel(channelKey, appKey, account, token, roomId);
+}
+
+export async function chatroomFetchChannelHistory(
+  channelKey: string,
+  limit = 30,
+  anchorTime = 0,
+): Promise<ChatroomChannelNativeMessage[]> {
+  if (!native?.fetchChannelHistory) return [];
+  const raw = await native.fetchChannelHistory(channelKey, limit, anchorTime);
+  if (!Array.isArray(raw)) return [];
+  return raw.map((e: any) => ({
+    channelKey: String(e?.channelKey || channelKey),
+    roomId: String(e?.roomId || ''),
+    uuid: String(e?.uuid || ''),
+    msgType: Number(e?.msgType ?? -1),
+    text: String(e?.text || ''),
+    fromNick: String(e?.fromNick || ''),
+    fromAvatar: String(e?.fromAvatar || ''),
+    fromAccount: String(e?.fromAccount || ''),
+    time: Number(e?.time) || 0,
+    ext: String(e?.ext || '{}'),
+    customRaw: String(e?.customRaw || ''),
+  }));
+}
+
 export async function chatroomSwitchChannelRoom(
   channelKey: string,
   appKey: string,
@@ -173,7 +224,7 @@ export function onChatroomChannelMessage(
       fromNick: String(e?.fromNick || ''),
       fromAvatar: String(e?.fromAvatar || ''),
       fromAccount: String(e?.fromAccount || ''),
-      time: Number(e?.time) || Date.now(),
+      time: Number(e?.time) || 0,
       ext: String(e?.ext || '{}'),
       customRaw: String(e?.customRaw || ''),
     });
@@ -198,7 +249,7 @@ export function onChatroomMessage(listener: (message: ChatroomNativeMessage) => 
       fromNick: String(e?.fromNick || ''),
       fromAvatar: String(e?.fromAvatar || ''),
       fromAccount: String(e?.fromAccount || ''),
-      time: Number(e?.time) || Date.now(),
+      time: Number(e?.time) || 0,
       ext: String(e?.ext || '{}'),
     });
   });

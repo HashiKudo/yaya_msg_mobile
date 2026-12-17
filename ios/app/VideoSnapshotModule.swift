@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Foundation
+import ImageIO
 import Photos
 import React
 import UIKit
@@ -331,9 +332,130 @@ final class VideoSnapshotModule: NSObject, RCTBridgeModule {
           return
         }
         try jpeg.write(to: outUrl, options: .atomic)
+        self.pruneCacheDirectory(dir, maxFiles: 200, extensionFilter: "jpg")
         resolve(outUrl.absoluteString)
       } catch {
         resolve("")
+      }
+    }
+  }
+
+  private func sha256Hex(_ input: String) -> String {
+    let digest = SHA256.hash(data: Data(input.utf8))
+    return digest.map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func readImageDimensions(at fileURL: URL) -> (width: Int, height: Int)? {
+    guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+          let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+          width > 0,
+          height > 0 else {
+      return nil
+    }
+    return (width, height)
+  }
+
+  private func pruneCacheDirectory(_ dir: URL, maxFiles: Int, extensionFilter: String? = nil) {
+    let fm = FileManager.default
+    let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
+    guard let urls = try? fm.contentsOfDirectory(
+      at: dir,
+      includingPropertiesForKeys: keys,
+      options: [.skipsHiddenFiles]
+    ) else {
+      return
+    }
+    let files = urls.filter { url in
+      if let ext = extensionFilter, url.pathExtension.lowercased() != ext {
+        return false
+      }
+      let values = try? url.resourceValues(forKeys: Set(keys))
+      return values?.isRegularFile == true
+    }
+    guard files.count > maxFiles else { return }
+    let sorted = files.sorted { a, b in
+      let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+      let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+      return da > db
+    }
+    for url in sorted.dropFirst(maxFiles) {
+      try? fm.removeItem(at: url)
+    }
+  }
+
+  @objc(extractVideoThumbnail:resolver:rejecter:)
+  func extractVideoThumbnail(
+    _ videoUrl: String,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter _reject: @escaping RCTPromiseRejectBlock
+  ) {
+    let trimmed = videoUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
+      resolve(nil)
+      return
+    }
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      guard let self else {
+        resolve(nil)
+        return
+      }
+      let fm = FileManager.default
+      guard let baseDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+              ?? fm.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+        resolve(nil)
+        return
+      }
+      var thumbDir = baseDir.appendingPathComponent("yaya_video_thumbs", isDirectory: true)
+      try? fm.createDirectory(at: thumbDir, withIntermediateDirectories: true)
+      var rv = URLResourceValues()
+      rv.isExcludedFromBackup = true
+      try? thumbDir.setResourceValues(rv)
+
+      let fileURL = thumbDir.appendingPathComponent("\(self.sha256Hex(trimmed)).jpg")
+      if fm.fileExists(atPath: fileURL.path),
+         let dims = self.readImageDimensions(at: fileURL) {
+        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
+        resolve(["uri": fileURL.absoluteString, "width": dims.width, "height": dims.height])
+        return
+      }
+
+      var headers: [String: String] = [
+        "User-Agent": "PocketFans201807/7.1.45 (iPhone; iOS 17.5; Scale/3.00)",
+      ]
+      if let host = url.host?.lowercased(),
+         host == "48.cn" || host.hasSuffix(".48.cn") || host == "snh48.com" || host.hasSuffix(".snh48.com") {
+        headers["Referer"] = "https://h5.48.cn/"
+      }
+
+      let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+      let gen = AVAssetImageGenerator(asset: asset)
+      gen.appliesPreferredTrackTransform = true
+      gen.maximumSize = CGSize(width: 480, height: 480)
+      gen.requestedTimeToleranceBefore = .positiveInfinity
+      gen.requestedTimeToleranceAfter = .positiveInfinity
+      do {
+        let cgImage: CGImage
+        if let zeroImg = try? gen.copyCGImage(at: .zero, actualTime: nil) {
+          cgImage = zeroImg
+        } else {
+          cgImage = try gen.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil)
+        }
+        let uiImage = UIImage(cgImage: cgImage)
+        guard let jpegData = uiImage.jpegData(compressionQuality: 0.82) else {
+          resolve(nil)
+          return
+        }
+        try jpegData.write(to: fileURL, options: .atomic)
+        self.pruneCacheDirectory(thumbDir, maxFiles: 200, extensionFilter: "jpg")
+        resolve([
+          "uri": fileURL.absoluteString,
+          "width": cgImage.width,
+          "height": cgImage.height,
+        ])
+      } catch {
+        resolve(nil)
       }
     }
   }

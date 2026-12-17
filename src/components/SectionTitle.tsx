@@ -8,12 +8,14 @@ export function SectionTitle({
   title,
   icon,
   actionLabel,
+  actionIcon = 'chevron-right',
   onAction,
   style,
 }: {
   title: string;
   icon?: string;
   actionLabel?: string;
+  actionIcon?: string;
   onAction?: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -32,20 +34,24 @@ export function SectionTitle({
         ) : (
           <View style={[styles.dot, { backgroundColor: palette.tint }]} />
         )}
-        <Text style={[styles.title, { color: palette.label }]}>{title}</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: palette.label }]}>
+          {title}
+        </Text>
       </View>
       {actionLabel && onAction ? (
         <ScalePressable
           onPress={onAction}
           pressedScale={0.94}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel={actionLabel}
         >
           <View style={styles.left}>
             <Text style={[styles.action, { color: palette.tint }]}>{actionLabel}</Text>
             <MaterialCommunityIcons
-              name="chevron-right"
+              name={actionIcon}
               color={palette.tint}
-              size={Platform.OS === 'ios' ? 18 : 15}
+              size={Platform.OS === 'ios' ? 18 : 16}
             />
           </View>
         </ScalePressable>
@@ -73,14 +79,14 @@ const styles = StyleSheet.create({
   },
   dot: { width: 3, height: 16, borderRadius: 1.5, borderCurve: 'continuous', marginRight: 8 },
   title: {
-    fontSize: Platform.OS === 'ios' ? 19 : 13,
+    fontSize: Platform.OS === 'ios' ? 19 : 14,
     fontFamily: fontFamily.system,
-    fontWeight: Platform.OS === 'ios' ? '800' : '600',
-    letterSpacing: Platform.OS === 'android' ? 0 : Platform.OS === 'ios' ? -0.25 : 0.3,
+    fontWeight: Platform.OS === 'ios' ? '800' : '700',
+    letterSpacing: Platform.OS === 'android' ? 0 : Platform.OS === 'ios' ? -0.25 : 0.2,
     includeFontPadding: false,
   },
   action: {
-    fontSize: Platform.OS === 'ios' ? 14.5 : 11,
+    fontSize: Platform.OS === 'ios' ? 14.5 : 13,
     fontFamily: fontFamily.system,
     fontWeight: '600',
     marginRight: 2,
