@@ -776,7 +776,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
         if (useNativeLiquidGlass) {
           return (
             <LiquidGlassContainer
-              spacing={12}
+              spacing={useSeparateToolbarCircles ? 0 : 12}
               pointerEvents="box-none"
               style={[styles.topGroup, { gap: topGroupGap }]}
             >

@@ -12,6 +12,7 @@ import {
 import { useI18n } from '../i18n';
 import { fontFamily, usePalette } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { LiquidGlassContainer } from 'react-native-liquid-glassmorphism';
 import { ScalePressable } from './Motion';
 import { GlassSurface } from './GlassSurface';
@@ -51,6 +52,11 @@ interface Props {
    * instead of grouping them into one shared capsule.
    */
   separateRightActions?: boolean;
+  /**
+   * Render a soft top gradient mask behind a floating header so scrolled content fades smoothly
+   * beneath the title instead of clashing text-on-text.
+   */
+  topFade?: boolean;
 }
 
 function flattenRightActions(node: React.ReactNode): React.ReactElement[] {
@@ -89,6 +95,7 @@ export default function ScreenHeader({
   frostedOnly,
   fullBleed = false,
   separateRightActions = false,
+  topFade = false,
 }: Props) {
   const navigation = useNavigation();
   const isFocused = useIsFocused();
@@ -181,6 +188,19 @@ export default function ScreenHeader({
       }
     : null;
 
+  const topFadeNode = topFade ? (
+    <LinearGradient
+      pointerEvents="none"
+      colors={
+        isDark
+          ? ['rgba(11,11,15,0.92)', 'rgba(11,11,15,0.62)', 'rgba(11,11,15,0)']
+          : ['rgba(239,238,245,0.95)', 'rgba(239,238,245,0.70)', 'rgba(239,238,245,0)']
+      }
+      locations={[0, 0.58, 1]}
+      style={[styles.topFadeMask, { height: topPad + FLOATING_BAR_HEIGHT + 22 }]}
+    />
+  ) : null;
+
   if (Platform.OS === 'ios') {
     return (
       <View
@@ -190,6 +210,7 @@ export default function ScreenHeader({
           style,
         ]}
       >
+        {topFadeNode}
         <View style={styles.iosLeftRow}>
           {showInlineBack ? (
             <Pressable
@@ -345,6 +366,7 @@ export default function ScreenHeader({
         style,
       ]}
     >
+      {topFadeNode}
       <ScalePressable
         onPress={showInlineBack ? goBack : undefined}
         disabled={!showInlineBack}
@@ -407,6 +429,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingBottom: 10,
     gap: 10,
+  },
+  topFadeMask: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   islandShadow: {
     borderRadius: FLOATING_BAR_HEIGHT / 2,

@@ -183,6 +183,25 @@ private enum LiquidGlassMaterializationGuard {
     guard #available(iOS 26.0, *) else { return }
     guard let cls: AnyClass = NSClassFromString("LiquidGlassmorphismView") else { return }
 
+    // 0) Hook makeEffectWithTint:explicitTint: so UIGlassEffect never enables UIKit's
+    // interactive touch-spotlight recognizer inside React Native Fabric (where RCTSurfaceTouchHandler
+    // can cancel/interrupt touch-up and leave an opaque circular press blob + bloated glass bridge
+    // stuck on buttons across the app).
+    let makeEffectSel = NSSelectorFromString("makeEffectWithTint:explicitTint:")
+    if let makeMethod = class_getInstanceMethod(cls, makeEffectSel) {
+      typealias MakeIMP = @convention(c) (AnyObject, Selector, UIColor?, ObjCBool) -> UIVisualEffect?
+      let origImp = unsafeBitCast(method_getImplementation(makeMethod), to: MakeIMP.self)
+      let block: @convention(block) (UIView, UIColor?, ObjCBool) -> UIVisualEffect? = {
+        view, tint, explicitTint in
+        let effect = origImp(view, makeEffectSel, tint, explicitTint)
+        if #available(iOS 26.0, *), let glass = effect as? UIGlassEffect {
+          glass.isInteractive = false
+        }
+        return effect
+      }
+      method_setImplementation(makeMethod, imp_implementationWithBlock(block))
+    }
+
     // 1) Hook didMoveToWindow (added directly on LiquidGlassmorphismView without mutating UIView).
     let moveSel = #selector(UIView.didMoveToWindow)
     if let superCls = class_getSuperclass(cls),
@@ -274,10 +293,14 @@ private enum LiquidGlassMaterializationGuard {
     DispatchQueue.main.async { [weak view] in
       guard let view = view, view.window != nil, !view.bounds.isEmpty else { return }
       guard let ev = findPrimaryGlassEffectView(in: view), let current = ev.effect else { return }
+      let fresh = (current.copy() as? UIVisualEffect) ?? current
+      if #available(iOS 26.0, *), let glass = fresh as? UIGlassEffect {
+        glass.isInteractive = false
+      }
       UIView.performWithoutAnimation {
         ev.frame = view.bounds
         ev.effect = nil
-        ev.effect = current
+        ev.effect = fresh
         ev.setNeedsLayout()
         ev.layoutIfNeeded()
       }

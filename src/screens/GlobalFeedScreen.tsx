@@ -275,6 +275,7 @@ export default function GlobalFeedScreen() {
     savedFeedUiState.active ? savedFeedUiState.keyword : '',
   );
   const [teamMenuOpen, setTeamMenuOpen] = useState(false);
+  const [msgTypeMenuOpen, setMsgTypeMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [followedSet, setFollowedSet] = useState<Set<string>>(() => new Set());
   const [groupTabs, setGroupTabs] = useState<string[]>(FALLBACK_GROUPS);
@@ -1132,78 +1133,87 @@ export default function GlobalFeedScreen() {
         ) : null}
 
         <View style={[styles.typeAndTeamRow, stagePadStyle]}>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.typeScrollFlex}
-            contentContainerStyle={styles.chipRow}
-          >
-            {msgTypeOptions.map((opt) => {
-              const active = msgTypeFilter === opt.key;
-              if (isIos) {
-                return (
-                  <Pressable
-                    key={opt.key}
-                    onPress={() => setMsgTypeFilter(opt.key)}
-                    accessibilityRole="button"
-                    accessibilityLabel={opt.label}
-                    accessibilityState={{ selected: active }}
-                    style={styles.iosGlassChipWrap}
-                  >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={18}
-                      tintColor={active ? palette.tint : undefined}
-                      style={styles.iosGlassTypeChip}
-                    >
-                      <MaterialCommunityIcons
-                        name={opt.icon}
-                        size={14}
-                        color={active ? palette.onTint : palette.labelSecondary}
-                      />
-                      <Text
-                        style={[
-                          styles.iosGlassChipText,
-                          { color: active ? palette.onTint : palette.label },
-                          active && styles.iosGlassChipTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </LiquidGlassView>
-                  </Pressable>
-                );
-              }
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => setMsgTypeFilter(opt.key)}
-                  style={[
-                    styles.typeFilterChip,
-                    {
-                      backgroundColor: active ? palette.tintSoft : palette.fill2,
-                      borderColor: active ? palette.tintBorder : palette.hairline,
-                    },
-                  ]}
+          {(() => {
+            const activeTypeOpt =
+              msgTypeOptions.find((o) => o.key === msgTypeFilter) ?? msgTypeOptions[0];
+            const typeFiltered = msgTypeFilter !== 'all';
+            const typeLabel = typeFiltered ? activeTypeOpt.label : t('消息类型');
+            return isIos ? (
+              <ScalePressable
+                onPress={() => setMsgTypeMenuOpen(true)}
+                pressedScale={0.94}
+                accessibilityRole="button"
+                accessibilityLabel={typeLabel}
+                style={[styles.iosGlassChipWrap, styles.filterMenuBtnFlex]}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={18}
+                  tintColor={typeFiltered ? palette.tintSoft : undefined}
+                  style={styles.filterMenuBtnIos}
                 >
                   <MaterialCommunityIcons
-                    name={opt.icon}
-                    size={13}
-                    color={active ? palette.tint : palette.labelSecondary}
+                    name={activeTypeOpt.icon}
+                    size={15}
+                    color={typeFiltered ? palette.tint : palette.labelSecondary}
                   />
                   <Text
+                    numberOfLines={1}
                     style={[
-                      styles.filterChipText,
-                      { color: active ? palette.tint : palette.labelSecondary },
+                      styles.iosGlassChipText,
+                      styles.filterMenuBtnLabel,
+                      { color: typeFiltered ? palette.tint : palette.label },
+                      typeFiltered && styles.iosGlassChipTextActive,
                     ]}
                   >
-                    {opt.label}
+                    {typeLabel}
                   </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+                  <MaterialCommunityIcons
+                    name="chevron-down"
+                    size={14}
+                    color={typeFiltered ? palette.tint : palette.labelTertiary}
+                  />
+                </LiquidGlassView>
+              </ScalePressable>
+            ) : (
+              <ScalePressable
+                onPress={() => setMsgTypeMenuOpen(true)}
+                pressedScale={0.94}
+                accessibilityRole="button"
+                accessibilityLabel={typeLabel}
+                style={[
+                  styles.typeFilterChip,
+                  styles.filterMenuBtnAndroid,
+                  {
+                    backgroundColor: typeFiltered ? palette.tintSoft : palette.fill2,
+                    borderColor: typeFiltered ? palette.tintBorder : palette.hairline,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={activeTypeOpt.icon}
+                  size={14}
+                  color={typeFiltered ? palette.tint : palette.labelSecondary}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.filterChipText,
+                    styles.filterMenuBtnLabel,
+                    { color: typeFiltered ? palette.tint : palette.labelSecondary },
+                  ]}
+                >
+                  {typeLabel}
+                </Text>
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={13}
+                  color={typeFiltered ? palette.tint : palette.labelTertiary}
+                />
+              </ScalePressable>
+            );
+          })()}
 
           {isIos ? (
             <ScalePressable
@@ -1211,14 +1221,14 @@ export default function GlobalFeedScreen() {
               pressedScale={0.94}
               accessibilityRole="button"
               accessibilityLabel={selectedTab === 'ALL' ? t('队伍') : selectedTab}
-              style={styles.iosGlassChipWrap}
+              style={[styles.iosGlassChipWrap, styles.filterMenuBtnFlex]}
             >
               <LiquidGlassView
                 variant="regular"
                 interactive
                 borderRadius={18}
                 tintColor={selectedTab !== 'ALL' ? palette.tintSoft : undefined}
-                style={styles.teamFilterBtnIos}
+                style={styles.filterMenuBtnIos}
               >
                 <MaterialCommunityIcons
                   name="filter-variant"
@@ -1229,6 +1239,7 @@ export default function GlobalFeedScreen() {
                   numberOfLines={1}
                   style={[
                     styles.iosGlassChipText,
+                    styles.filterMenuBtnLabel,
                     { color: selectedTab !== 'ALL' ? palette.tint : palette.label },
                     selectedTab !== 'ALL' && styles.iosGlassChipTextActive,
                   ]}
@@ -1250,7 +1261,7 @@ export default function GlobalFeedScreen() {
               accessibilityLabel={selectedTab === 'ALL' ? t('队伍') : selectedTab}
               style={[
                 styles.typeFilterChip,
-                styles.teamFilterBtnAndroid,
+                styles.filterMenuBtnAndroid,
                 {
                   backgroundColor: selectedTab !== 'ALL' ? palette.tintSoft : palette.fill2,
                   borderColor: selectedTab !== 'ALL' ? palette.tintBorder : palette.hairline,
@@ -1266,6 +1277,7 @@ export default function GlobalFeedScreen() {
                 numberOfLines={1}
                 style={[
                   styles.filterChipText,
+                  styles.filterMenuBtnLabel,
                   { color: selectedTab !== 'ALL' ? palette.tint : palette.labelSecondary },
                 ]}
               >
@@ -1370,6 +1382,7 @@ export default function GlobalFeedScreen() {
         frostedOnly={!isIos}
         fullBleed
         separateRightActions
+        topFade
         style={styles.floatingHeader}
         leading={
           <View
@@ -1474,6 +1487,111 @@ export default function GlobalFeedScreen() {
           removeClippedSubviews={Platform.OS !== 'android'}
         />
       </View>
+
+      {msgTypeMenuOpen ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setMsgTypeMenuOpen(false)}
+        >
+          <Pressable style={styles.teamMenuMask} onPress={() => setMsgTypeMenuOpen(false)}>
+            <Pressable onPress={() => {}}>
+              {isIos ? (
+                <LiquidGlassView variant="regular" borderRadius={22} style={styles.teamMenuCard}>
+                  <ScrollView style={styles.teamMenuScroll} showsVerticalScrollIndicator={false}>
+                    {msgTypeOptions.map((opt) => {
+                      const active = msgTypeFilter === opt.key;
+                      return (
+                        <ScalePressable
+                          key={opt.key}
+                          pressedScale={0.97}
+                          onPress={() => {
+                            setMsgTypeFilter(opt.key);
+                            setMsgTypeMenuOpen(false);
+                          }}
+                          style={[
+                            styles.teamMenuRow,
+                            active && { backgroundColor: palette.tintSoft },
+                          ]}
+                        >
+                          <View style={styles.menuRowLeft}>
+                            <MaterialCommunityIcons
+                              name={opt.icon}
+                              size={17}
+                              color={active ? palette.tint : palette.labelSecondary}
+                            />
+                            <Text
+                              style={[
+                                styles.teamMenuLabel,
+                                {
+                                  color: active ? palette.tint : palette.label,
+                                  fontWeight: active ? '700' : '600',
+                                },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </View>
+                          {active ? (
+                            <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
+                          ) : null}
+                        </ScalePressable>
+                      );
+                    })}
+                  </ScrollView>
+                </LiquidGlassView>
+              ) : (
+                <GlassSurface role="modal" radius={22} style={styles.teamMenuCard}>
+                  <ScrollView style={styles.teamMenuScroll} showsVerticalScrollIndicator={false}>
+                    {msgTypeOptions.map((opt) => {
+                      const active = msgTypeFilter === opt.key;
+                      return (
+                        <ScalePressable
+                          key={opt.key}
+                          pressedScale={0.97}
+                          onPress={() => {
+                            setMsgTypeFilter(opt.key);
+                            setMsgTypeMenuOpen(false);
+                          }}
+                          style={[
+                            styles.teamMenuRow,
+                            active && { backgroundColor: palette.tintSoft },
+                          ]}
+                        >
+                          <View style={styles.menuRowLeft}>
+                            <MaterialCommunityIcons
+                              name={opt.icon}
+                              size={17}
+                              color={active ? palette.tint : palette.labelSecondary}
+                            />
+                            <Text
+                              style={[
+                                styles.teamMenuLabel,
+                                {
+                                  color: active ? palette.tint : palette.label,
+                                  fontWeight: active ? '700' : '600',
+                                },
+                              ]}
+                            >
+                              {opt.label}
+                            </Text>
+                          </View>
+                          {active ? (
+                            <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
+                          ) : null}
+                        </ScalePressable>
+                      );
+                    })}
+                  </ScrollView>
+                </GlassSurface>
+              )}
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
 
       {teamMenuOpen ? (
         <Modal
@@ -1617,24 +1735,37 @@ const styles = StyleSheet.create({
   typeAndTeamRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
-  typeScrollFlex: {
+  filterMenuBtnFlex: {
     flex: 1,
     minWidth: 0,
   },
-  teamFilterBtnIos: {
-    height: 36,
-    paddingHorizontal: 12,
+  filterMenuBtnIos: {
+    height: 38,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    maxWidth: 132,
+    justifyContent: 'space-between',
+    gap: 6,
   },
-  teamFilterBtnAndroid: {
-    flexShrink: 0,
-    maxWidth: 132,
+  filterMenuBtnAndroid: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  filterMenuBtnLabel: {
+    flex: 1,
+    minWidth: 0,
+  },
+  menuRowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   teamMenuMask: {
     flex: 1,
