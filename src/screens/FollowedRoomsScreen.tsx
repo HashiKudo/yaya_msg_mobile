@@ -2346,6 +2346,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
   memberId,
   roomKeyboardHeight,
   bottomInset,
+  compactHeight = false,
   paddingLeft = 12,
   paddingRight = 12,
   stickerBottomInset,
@@ -2367,6 +2368,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
   memberId: string;
   roomKeyboardHeight: number;
   bottomInset: number;
+  compactHeight?: boolean;
   paddingLeft?: number;
   paddingRight?: number;
   stickerBottomInset: number;
@@ -2431,7 +2433,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
         >
           <GlassSurface
             role="bar"
-            radius={25}
+            radius={compactHeight ? 22 : 25}
             frostedOnly={Platform.OS !== 'ios'}
             tintColor={
               Platform.OS === 'ios'
@@ -2441,8 +2443,8 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
                   : 'rgba(244,245,251,0.88)'
             }
             style={{
-              width: 50,
-              height: 50,
+              width: compactHeight ? 44 : 50,
+              height: compactHeight ? 44 : 50,
               alignItems: 'center',
               justifyContent: 'center',
               borderColor:
@@ -2450,12 +2452,12 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
               borderWidth: Platform.OS === 'ios' ? 0 : StyleSheet.hairlineWidth,
             }}
           >
-            <MaterialCommunityIcons name="gift-outline" size={23} color={palette.tint} />
+            <MaterialCommunityIcons name="gift-outline" size={compactHeight ? 22 : 23} color={palette.tint} />
           </GlassSurface>
         </ScalePressable>
         <GlassSurface
           role="bar"
-          radius={25}
+          radius={compactHeight ? 22 : 25}
           frostedOnly={Platform.OS !== 'ios'}
           tintColor={
             Platform.OS === 'ios'
@@ -2466,6 +2468,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
           }
           style={[
             styles.roomInputBar,
+            compactHeight ? { minHeight: 44, borderRadius: 22 } : null,
             {
               flex: 1,
               marginHorizontal: 0,
@@ -13090,8 +13093,11 @@ export default function FollowedRoomsScreen() {
                         >
                           <GlassSurface
                             role="bar"
-                            radius={20}
-                            style={styles.iosRoomBackCircle}
+                            radius={isDualRoomLiveIos ? 22 : 20}
+                            style={[
+                              styles.iosRoomBackCircle,
+                              isDualRoomLiveIos ? { width: 44, height: 44 } : null,
+                            ]}
                           >
                             <MaterialCommunityIcons
                               name="chevron-left"
@@ -13103,9 +13109,12 @@ export default function FollowedRoomsScreen() {
                       ) : null}
                       <GlassSurface
                         role="bar"
-                        radius={20}
+                        radius={isDualRoomLiveIos ? 22 : 20}
                         interactive={false}
-                        style={styles.iosRoomTitlePill}
+                        style={[
+                          styles.iosRoomTitlePill,
+                          isDualRoomLiveIos ? { height: 44 } : null,
+                        ]}
                       >
                         <Text
                           numberOfLines={1}
@@ -13123,8 +13132,11 @@ export default function FollowedRoomsScreen() {
                       >
                         <GlassSurface
                           role="bar"
-                          radius={20}
-                          style={styles.iosRoomBackCircle}
+                          radius={isDualRoomLiveIos ? 22 : 20}
+                          style={[
+                            styles.iosRoomBackCircle,
+                            isDualRoomLiveIos ? { width: 44, height: 44 } : null,
+                          ]}
                         >
                           <MaterialCommunityIcons
                             name="star"
@@ -13266,7 +13278,7 @@ export default function FollowedRoomsScreen() {
                         options={roomModeOptions}
                         value={roomMode}
                         onChange={handleRoomModeChange}
-                        height={40}
+                        height={isDualRoomLiveIos ? 44 : 40}
                         labelFontSize={13}
                         style={{ width: isInlineRoomBar ? 148 : 138 }}
                       />
@@ -13943,7 +13955,12 @@ export default function FollowedRoomsScreen() {
                   channelId={activeRoomRef.current.channelId}
                   memberId={activeRoomRef.current.memberId}
                   roomKeyboardHeight={roomKeyboardHeight}
-                  bottomInset={roomComposerBottomInset}
+                  bottomInset={
+                    isDualRoomLiveIos
+                      ? Math.max(insets.bottom > 0 ? Math.min(insets.bottom, 20) : 14, 12)
+                      : roomComposerBottomInset
+                  }
+                  compactHeight={isDualRoomLiveIos}
                   paddingLeft={
                     isDualRoomLiveIos ? 12 : Platform.OS === 'ios' ? composerLeftInset : 12
                   }

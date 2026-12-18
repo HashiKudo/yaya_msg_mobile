@@ -201,7 +201,6 @@ export default function BilibiliLiveScreen() {
   const [roomInfo, setRoomInfo] = useState<Record<string, { title: string; cover: string }>>({});
   const [loading, setLoading] = useState(false);
   const [listRefreshing, setListRefreshing] = useState(false);
-  const [status, setStatus] = useState('');
   const [fetchError, setFetchError] = useState('');
   const [configError, setConfigError] = useState('');
 
@@ -287,16 +286,16 @@ export default function BilibiliLiveScreen() {
       const data = await externalApi.fetchBilibiliConfig();
       setRooms(data || []);
       setConfigError('');
-      setStatus(
-        data?.length
-          ? t('已加载 {count} 个直播间', { count: data.length })
-          : t('没有加载到直播间配置'),
-      );
+      if (data?.length) {
+        showToast(t('已加载 {count} 个直播间', { count: data.length }), 'success');
+      } else {
+        showToast(t('没有加载到直播间配置'), 'info');
+      }
     } catch (error) {
       setConfigError(errorMessage(error));
-      setStatus(t('直播间列表加载失败：{msg}', { msg: errorMessage(error) }));
+      showToast(t('直播间列表加载失败：{msg}', { msg: errorMessage(error) }), 'error');
     }
-  }, [t]);
+  }, [showToast, t]);
 
   useEffect(() => {
     loadConfig();
@@ -424,7 +423,6 @@ export default function BilibiliLiveScreen() {
       refreshingRef.current = true;
       if (!silent) {
         setListRefreshing(true);
-        setStatus(t('正在刷新开播状态...'));
       }
       try {
         const pocketPromise = fetchActiveOpenLives(true).catch(() => null);
@@ -489,15 +487,15 @@ export default function BilibiliLiveScreen() {
         if (Array.isArray(pocketList)) {
           setActiveOpenLives(pocketList);
         }
-        if (!silent) setStatus(t('状态刷新完成'));
+        if (!silent) showToast(t('状态刷新完成'), 'success');
       } catch {
-        if (!silent) setStatus(t('加载失败'));
+        if (!silent) showToast(t('加载失败'), 'error');
       } finally {
         setListRefreshing(false);
         refreshingRef.current = false;
       }
     },
-    [rooms, t],
+    [rooms, showToast, t],
   );
 
   const didAutoCheck = useRef(false);
@@ -737,7 +735,6 @@ export default function BilibiliLiveScreen() {
         (isPocketSynthetic && targetOpenId ? 'pocket' : 'bilibili');
 
       setLoading(true);
-      setStatus(t('正在获取直播流：{name}', { name: room.name || rawRoomId || targetOpenId }));
       setCandidates([]);
       setCandidateIndex(0);
       setQualities([]);
@@ -783,14 +780,12 @@ export default function BilibiliLiveScreen() {
           setPocketStreams(loaded.streams);
           setPocketStreamIdx(loaded.selectedIdx);
           setPocketStreamUrlOverride(loaded.firstUrl);
-          setStatus('');
         } else {
           const store = usePlayerStore.getState();
           store.setForceWebOnce(true);
           store.setUseWebKernel(true);
           await loadBilibiliStream(room, watchSeq);
           if (watchSeq !== watchSeqRef.current) return;
-          setStatus('');
 
           // Discover/preload Pocket48 openLive metadata in the background so gifting & source switching work immediately.
           void (async () => {
@@ -818,12 +813,12 @@ export default function BilibiliLiveScreen() {
       } catch (error) {
         if (watchSeq !== watchSeqRef.current) return;
         setFetchError(errorMessage(error));
-        setStatus(t('获取直播流失败：{msg}', { msg: errorMessage(error) }));
+        showToast(t('获取直播流失败：{msg}', { msg: errorMessage(error) }), 'error');
       } finally {
         if (watchSeq === watchSeqRef.current) setLoading(false);
       }
     },
-    [loadBilibiliStream, loadPocketOpenLive, t],
+    [loadBilibiliStream, loadPocketOpenLive, showToast, t],
   );
 
   const lastRouteWatchRef = useRef('');
@@ -1191,20 +1186,6 @@ export default function BilibiliLiveScreen() {
           onChange={(k) => setStatusFilter(k === 'live' ? 'live' : 'all')}
         />
       </View>
-      {status && !loading && !listRefreshing ? (
-        <Text
-          style={[
-            styles.status,
-            {
-              color: palette.labelSecondary,
-              backgroundColor: palette.surfaceGlassStrong,
-              borderColor: palette.innerStroke,
-            },
-          ]}
-        >
-          {status}
-        </Text>
-      ) : null}
       {fetchError ? (
         <TouchableOpacity
           activeOpacity={0.7}
@@ -1353,20 +1334,6 @@ export default function BilibiliLiveScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
-  status: {
-    marginHorizontal: 14,
-    marginTop: 4,
-    marginBottom: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 22,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    textAlign: 'center',
-  },
   retryBtn: {
     alignSelf: 'center',
     marginTop: -4,

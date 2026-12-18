@@ -1922,22 +1922,9 @@ export default function FlipScreen() {
 
       <View style={styles.sectionHeaderRow}>
         <Text style={[styles.detailSectionTitle, { color: palette.label }]}>{t('翻牌明细')}</Text>
-        {Platform.OS === 'ios' ? (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={14}
-            style={styles.sectionCountBadgeIos}
-          >
-            <Text style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}>
-              {t('共 {count} 条', { count: flipStatsView.totalCount })}
-            </Text>
-          </LiquidGlassView>
-        ) : (
-          <Text style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}>
-            {t('共 {count} 条', { count: flipStatsView.totalCount })}
-          </Text>
-        )}
+        <Text style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}>
+          {t('共 {count} 条', { count: flipStatsView.totalCount })}
+        </Text>
       </View>
 
       {flipMemberNames.length > 2 || memberFilter ? (
@@ -3011,7 +2998,11 @@ export default function FlipScreen() {
                       }}
                       trailingAction={
                         <ScalePressable
-                          style={[styles.answerDlBtn, { backgroundColor: palette.fill2 }]}
+                          style={
+                            Platform.OS === 'ios'
+                              ? undefined
+                              : [styles.answerDlBtn, { backgroundColor: palette.fill2 }]
+                          }
                           pressedScale={0.95}
                           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           accessibilityLabel={t('下载')}
@@ -3046,11 +3037,26 @@ export default function FlipScreen() {
                               );
                           }}
                         >
-                          <MaterialCommunityIcons
-                            name="download-outline"
-                            size={16}
-                            color={palette.labelSecondary}
-                          />
+                          {Platform.OS === 'ios' ? (
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={17}
+                              style={styles.answerDlBtnIos}
+                            >
+                              <MaterialCommunityIcons
+                                name="download-outline"
+                                size={16}
+                                color={palette.labelSecondary}
+                              />
+                            </LiquidGlassView>
+                          ) : (
+                            <MaterialCommunityIcons
+                              name="download-outline"
+                              size={16}
+                              color={palette.labelSecondary}
+                            />
+                          )}
                         </ScalePressable>
                       }
                     />
@@ -3114,7 +3120,11 @@ export default function FlipScreen() {
                       {answerUrl && flipAnswerType === 3 ? (
                         <View style={styles.answerActions}>
                           <ScalePressable
-                            style={[styles.answerPlayPill, { backgroundColor: palette.tintSoft }]}
+                            style={
+                              Platform.OS === 'ios'
+                                ? undefined
+                                : [styles.answerPlayPill, { backgroundColor: palette.tintSoft }]
+                            }
                             onPress={() => {
                               logFlipAnswer(flip);
                               setPlayingAnswerUrl((prev) => (prev === answerUrl ? '' : answerUrl));
@@ -3122,20 +3132,47 @@ export default function FlipScreen() {
                             pressedScale={0.95}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           >
-                            <MaterialCommunityIcons
-                              name={playingAnswerUrl === answerUrl ? 'chevron-up' : 'play'}
-                              size={16}
-                              color={palette.tint}
-                            />
-                            {durText ? (
-                              <Text style={[styles.answerPlayText, { color: palette.tint }]}>
-                                {durText}
-                              </Text>
-                            ) : null}
+                            {Platform.OS === 'ios' ? (
+                              <LiquidGlassView
+                                variant="regular"
+                                interactive
+                                borderRadius={16}
+                                tintColor={palette.tintSoft}
+                                style={styles.answerPlayPillIos}
+                              >
+                                <MaterialCommunityIcons
+                                  name={playingAnswerUrl === answerUrl ? 'chevron-up' : 'play'}
+                                  size={16}
+                                  color={palette.tint}
+                                />
+                                {durText ? (
+                                  <Text style={[styles.answerPlayText, { color: palette.tint }]}>
+                                    {durText}
+                                  </Text>
+                                ) : null}
+                              </LiquidGlassView>
+                            ) : (
+                              <>
+                                <MaterialCommunityIcons
+                                  name={playingAnswerUrl === answerUrl ? 'chevron-up' : 'play'}
+                                  size={16}
+                                  color={palette.tint}
+                                />
+                                {durText ? (
+                                  <Text style={[styles.answerPlayText, { color: palette.tint }]}>
+                                    {durText}
+                                  </Text>
+                                ) : null}
+                              </>
+                            )}
                           </ScalePressable>
 
                           <ScalePressable
-                            style={[styles.answerDlBtn, { backgroundColor: palette.fill2 }]}
+                            style={
+                              Platform.OS === 'ios'
+                                ? undefined
+                                : [styles.answerDlBtn, { backgroundColor: palette.fill2 }]
+                            }
                             pressedScale={0.95}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                             onPress={() => {
@@ -3169,11 +3206,26 @@ export default function FlipScreen() {
                                 );
                             }}
                           >
-                            <MaterialCommunityIcons
-                              name="download"
-                              size={15}
-                              color={palette.labelSecondary}
-                            />
+                            {Platform.OS === 'ios' ? (
+                              <LiquidGlassView
+                                variant="regular"
+                                interactive
+                                borderRadius={17}
+                                style={styles.answerDlBtnIos}
+                              >
+                                <MaterialCommunityIcons
+                                  name="download"
+                                  size={15}
+                                  color={palette.labelSecondary}
+                                />
+                              </LiquidGlassView>
+                            ) : (
+                              <MaterialCommunityIcons
+                                name="download"
+                                size={15}
+                                color={palette.labelSecondary}
+                              />
+                            )}
                           </ScalePressable>
                         </View>
                       ) : null}
@@ -3910,9 +3962,9 @@ const styles = StyleSheet.create({
   rankBarFill: { height: '100%', borderRadius: 2, borderCurve: 'continuous' },
   sectionHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-end',
     justifyContent: 'flex-start',
-    gap: 10,
+    gap: 8,
     marginHorizontal: 16,
     marginTop: 12,
     marginBottom: 8,
@@ -3925,18 +3977,12 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     includeFontPadding: false,
   },
-  sectionCountBadgeIos: {
-    height: 28,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
   sectionCountBadgeText: {
     fontSize: 13,
     fontFamily: fontFamily.system,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    paddingBottom: 2,
     includeFontPadding: false,
   },
   memberFilterRow: {
@@ -4338,6 +4384,13 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderCurve: 'continuous',
   },
+  answerPlayPillIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    height: 32,
+    paddingHorizontal: 10,
+  },
   answerPlayText: {
     fontSize: 12,
     fontFamily: fontFamily.system,
@@ -4349,6 +4402,12 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  answerDlBtnIos: {
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
   },

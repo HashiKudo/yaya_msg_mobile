@@ -134,7 +134,7 @@ export default function ScreenHeader({
   useLayoutEffect(() => {
     if (portalRightToVerticalBar && isFocused && right) {
       wasVerticalRightMountedRef.current = true;
-      setVerticalToolbarEntry(portalId, right);
+      setVerticalToolbarEntry(portalId, right, { separate: separateRightActions });
     } else if (wasVerticalRightMountedRef.current) {
       wasVerticalRightMountedRef.current = false;
       removeVerticalToolbarEntry(portalId);
@@ -145,7 +145,7 @@ export default function ScreenHeader({
         removeVerticalToolbarEntry(portalId);
       }
     };
-  }, [portalRightToVerticalBar, isFocused, right, portalId]);
+  }, [portalRightToVerticalBar, isFocused, right, portalId, separateRightActions]);
 
   const topPad = topBarInsets.top + 8;
   const isSlabIphone = Platform.OS === 'ios' && !duo.isUnfolded && !isVerticalBar;

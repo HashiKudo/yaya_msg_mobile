@@ -24,7 +24,6 @@ import { NetworkImage } from '../components/NetworkImage';
 import { Skeleton } from '../components/Skeleton';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { RoomGateCard } from '../components/RoomGateCard';
-import { useBottomDockVisible } from '../components/DockPortal';
 import { RootStackParamList } from '../navigation/types';
 import { Member } from '../types';
 import pocketApi from '../api/pocket48';
@@ -57,7 +56,6 @@ import { isRecordingForMember, useOnMicRecordStore } from '../store/onMicRecordS
 import { useI18n } from '../i18n';
 import { fontFamily, radii, usePalette } from '../theme';
 import { useDockInset } from '../hooks/useDockInset';
-import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { formatDuration } from '../utils/format';
 import { errorMessage } from '../utils/data';
 import {
@@ -164,9 +162,6 @@ export default function RoomRadioScreen() {
   const palette = usePalette();
   const { t } = useI18n();
   const bottomInset = useDockInset(24, false, 'RoomRadioScreen');
-  const duo = useDuoLayout();
-  const dockVisible = useBottomDockVisible();
-  const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const members = useMemberStore((s) => s.members);
   const showToast = useUiStore((s) => s.showToast);
 
@@ -1454,24 +1449,22 @@ export default function RoomRadioScreen() {
     <View style={styles.container}>
       <ScreenHeader
         title={headerTitle}
-        style={{
-          paddingLeft: duoStageInsets.left + 12,
-          paddingRight: duoStageInsets.right + 12,
-        }}
+        separateRightActions
         right={
-          <View style={styles.headerActions}>
+          <>
             <HeaderAction
               icon={pickerOpen ? 'chevron-up' : 'account-switch-outline'}
               label={pickerOpen ? t('收起') : t('切换成员')}
               onPress={() => setPickerOpen((v) => !v)}
             />
             <HeaderAction
+              icon="refresh"
               label={t('刷新')}
               loading={loading}
               disabled={!selectedMember || loading}
               onPress={() => selectedMember && void loadMember(selectedMember, roomMode)}
             />
-          </View>
+          </>
         }
       />
 
@@ -1530,8 +1523,6 @@ export default function RoomRadioScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingLeft: 16 + duoStageInsets.left,
-            paddingRight: 16 + duoStageInsets.right,
             paddingBottom: bottomInset,
           },
         ]}
@@ -1608,11 +1599,6 @@ export default function RoomRadioScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
   hiddenPlayer: {
     position: 'absolute',
     width: 1,

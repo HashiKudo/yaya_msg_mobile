@@ -39,6 +39,7 @@ final class YayaAirPlayPickerContainerView: UIView {
   private func parseColor(_ raw: String) -> UIColor? {
     let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if s.isEmpty || s == "transparent" { return nil }
+    if s == "label" || s == "adaptive" { return UIColor.label }
     if s.hasPrefix("#") {
       let hex = String(s.dropFirst())
       var val: UInt64 = 0

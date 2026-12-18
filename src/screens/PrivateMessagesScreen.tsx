@@ -49,6 +49,7 @@ import { CenterSpinner } from '../components/Loaders';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import ScreenHeader from '../components/ScreenHeader';
 import { HeaderAction } from '../components/HeaderAction';
+import { SearchBar } from '../components/SearchBar';
 import { AdaptiveSplitView, SplitEmptyPane } from '../components/AdaptiveSplitView';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { formatTimestamp, toMs } from '../utils/format';
@@ -3212,30 +3213,11 @@ export default function PrivateMessagesScreen() {
             : null,
         ]}
       >
-        <View
-          style={[
-            styles.convSearchBox,
-            { backgroundColor: listCardBg, borderColor: palette.innerStroke },
-          ]}
-        >
-          <MaterialCommunityIcons name="magnify" size={16} color={palette.labelTertiary} />
-          <TextInput
-            value={convSearch}
-            onChangeText={setConvSearch}
-            placeholder={t('搜索成员昵称 / 队伍…')}
-            placeholderTextColor={palette.labelTertiary}
-            style={[styles.convSearchInput, { color: palette.label }]}
-          />
-          {convSearch ? (
-            <TouchableOpacity onPress={() => setConvSearch('')}>
-              <MaterialCommunityIcons
-                name="close-circle"
-                size={15}
-                color={palette.labelTertiary}
-              />
-            </TouchableOpacity>
-          ) : null}
-        </View>
+        <SearchBar
+          value={convSearch}
+          onChangeText={setConvSearch}
+          placeholder={t('搜索成员昵称 / 队伍…')}
+        />
         <GlassSegmented
           role="chip"
           frostedOnly
@@ -3533,6 +3515,7 @@ export default function PrivateMessagesScreen() {
               onBack={closeConv}
               hideBack={isSplitPane}
               paneRole={isSplitPane ? 'detail' : 'full'}
+              separateRightActions
               leading={
                 <ScalePressable onPress={openPeerProfile} accessibilityLabel={t('查看资料')}>
                   {dmPeerAvatar ? (
@@ -3562,47 +3545,34 @@ export default function PrivateMessagesScreen() {
               }
               right={
                 <>
-                  <ScalePressable
-                    pressedScale={0.92}
+                  <HeaderAction
+                    icon="magnify"
+                    label={t('搜索聊天记录')}
+                    active={chatSearchOpen}
                     onPress={() => {
                       setChatSearchOpen((prev) => {
                         if (prev) setChatSearchQuery('');
                         return !prev;
                       });
                     }}
-                    style={[
-                      styles.headerIconBtn,
-                      chatSearchOpen ? { backgroundColor: palette.tintSoft } : null,
-                    ]}
-                    accessibilityLabel={t('搜索聊天记录')}
-                  >
-                    <MaterialCommunityIcons
-                      name="magnify"
-                      size={19}
-                      color={chatSearchOpen ? palette.tint : palette.label}
-                    />
-                  </ScalePressable>
-                  <ScalePressable
-                    pressedScale={0.92}
+                  />
+                  <HeaderAction
+                    icon="file-export-outline"
+                    label={t('导出私信记录')}
                     onPress={handleExportPmChat}
-                    style={styles.headerIconBtn}
-                    accessibilityLabel={t('导出私信记录')}
-                  >
-                    <MaterialCommunityIcons
-                      name="file-export-outline"
-                      size={19}
-                      color={palette.label}
-                    />
-                  </ScalePressable>
+                  />
                 </>
               }
             />
 
             {chatSearchOpen ? (
-              <View
+              <SearchBar
+                value={chatSearchQuery}
+                onChangeText={setChatSearchQuery}
+                placeholder={t('搜私信内容或已转写语音…')}
+                autoFocus
                 style={[
-                  styles.chatSearchBar,
-                  { backgroundColor: palette.fill2, borderColor: palette.innerStroke },
+                  styles.chatSearchBarWrap,
                   detailStageLeft > 0 || detailStageRight > 0
                     ? {
                         marginLeft: 14 + detailStageLeft,
@@ -3610,31 +3580,14 @@ export default function PrivateMessagesScreen() {
                       }
                     : null,
                 ]}
-              >
-                <MaterialCommunityIcons name="magnify" size={16} color={palette.labelTertiary} />
-                <TextInput
-                  value={chatSearchQuery}
-                  onChangeText={setChatSearchQuery}
-                  placeholder={t('搜私信内容或已转写语音…')}
-                  placeholderTextColor={palette.labelTertiary}
-                  autoFocus
-                  style={[styles.convSearchInput, { color: palette.label }]}
-                />
-                {chatSearchQuery.trim() ? (
-                  <Text style={[styles.chatSearchCount, { color: palette.tint }]}>
-                    {t('{count} 条', { count: filteredDmIms.length })}
-                  </Text>
-                ) : null}
-                {chatSearchQuery ? (
-                  <TouchableOpacity onPress={() => setChatSearchQuery('')}>
-                    <MaterialCommunityIcons
-                      name="close-circle"
-                      size={15}
-                      color={palette.labelTertiary}
-                    />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
+                right={
+                  chatSearchQuery.trim() ? (
+                    <Text style={[styles.chatSearchCount, { color: palette.tint }]}>
+                      {t('{count} 条', { count: filteredDmIms.length })}
+                    </Text>
+                  ) : undefined
+                }
+              />
             ) : null}
 
             <View
@@ -4338,11 +4291,11 @@ const styles = StyleSheet.create({
   screenContainer: { flex: 1, zIndex: 20 },
   convList: { paddingHorizontal: 14, paddingTop: 4 },
   groupTitle: {
-    fontSize: 12,
+    fontSize: 15,
     fontFamily: fontFamily.system,
     fontWeight: '700',
-    marginTop: 12,
-    marginBottom: 6,
+    marginTop: 14,
+    marginBottom: 8,
     paddingLeft: 4,
   },
   convItemOuter: { marginBottom: 8 },
@@ -4400,14 +4353,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     maxWidth: 88,
     includeFontPadding: false,
-  },
-  headerIconBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   iosFloatingComposerWrap: {
     position: 'absolute',
@@ -4863,35 +4808,9 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
     gap: 8,
   },
-  convSearchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  convSearchInput: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: fontFamily.system,
-    paddingVertical: 0,
-    includeFontPadding: false,
-    textAlignVertical: 'center',
-  },
-  chatSearchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 36,
+  chatSearchBarWrap: {
     marginHorizontal: 14,
     marginBottom: 8,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
   },
   chatSearchCount: {
     fontSize: 11,

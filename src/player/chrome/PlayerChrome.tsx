@@ -1188,21 +1188,19 @@ export function PlayerChrome({
   }, [inline, dualPane, onTogglePaneFullscreen, pocket, showControls]);
 
   const giftAction = extraActions.find((action) => action.key === 'gift');
-  // On Duo outer screen portrait and inner-landscape dual-pane live playback, the area
-  // to the right of the send button (under the right vertical status bar) is empty; move
-  // the gift button from the vertical rail down next to the send button for balanced ergonomics.
-  const moveLiveGiftToBottomBar = Boolean(
+  // Keep the gift button positioned to the left of the live barrage input in all postures;
+  // on outer portrait and dual-pane right live playback, extend the dock into the empty space
+  // beneath the right vertical status bar so the input row aligns cleanly with screen edges.
+  const extendLiveBottomIntoRail = Boolean(
     Platform.OS === 'ios' &&
       useVerticalPlayerBar &&
       isLive &&
-      giftAction &&
       duo.railPlacement === 'right' &&
       ((duo.isCompact && !duo.isLandscape) || isDualRightPane),
   );
   const hasReplayDanmaku = Boolean(replayItems && replayItems.length > 0);
   const closeLabel = t('关闭');
   const moreLabel = t('更多');
-  const giftLabel = t('礼物');
   const cleanLabel = t('清屏播放');
   const danmakuSearchLabel = t('搜弹幕空降');
   const snapshotLabel = t('纯净截图');
@@ -1243,17 +1241,6 @@ export function PlayerChrome({
     setVerticalToolbarEntry(
       portalId,
       <>
-        {isLive && giftAction && !moveLiveGiftToBottomBar ? (
-          <FloatingHeaderAction
-            icon="gift-outline"
-            iconColor={adaptiveFg}
-            accessibilityLabel={giftLabel}
-            onPress={() => {
-              Keyboard.dismiss();
-              giftAction.onPress();
-            }}
-          />
-        ) : null}
         {!isLive && hasReplayDanmaku ? (
           <FloatingHeaderAction
             icon="magnify"
@@ -1332,9 +1319,6 @@ export function PlayerChrome({
     closeLabel,
     adaptiveFg,
     isLive,
-    giftAction,
-    moveLiveGiftToBottomBar,
-    giftLabel,
     hasReplayDanmaku,
     danmakuSearchLabel,
     relocateVodActionsToRail,
@@ -1496,7 +1480,7 @@ export function PlayerChrome({
     Platform.OS === 'ios' &&
     duo.railPlacement === 'right' &&
     !inline &&
-    (!isLive || moveLiveGiftToBottomBar);
+    (!isLive || extendLiveBottomIntoRail);
   const extendDockLeftIntoRail =
     Platform.OS === 'ios' && duo.railPlacement === 'left' && !isLive && !inline && !isDualRightPane;
   const effectiveDockPadLeft = isDualRightPane
@@ -1567,7 +1551,11 @@ export function PlayerChrome({
             isCompactTop && styles.pocketTopCompact,
             {
               ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
-              top: isUnfoldedPortrait ? unfoldedPortraitTopEdge : duoTopBar.top + 4,
+              top: isUnfoldedPortrait
+                ? unfoldedPortraitTopEdge
+                : isDualRightPane
+                  ? duoTopBar.top + 8
+                  : duoTopBar.top + 4,
               left: isDualRightPane
                 ? 12
                 : isUnfoldedPortrait
@@ -1850,7 +1838,7 @@ export function PlayerChrome({
             >
               <IosAirPlayButton
                 prioritizesVideoDevices
-                tintColorHex="#FFFFFF"
+                tintColorHex="label"
                 activeTintColorHex="#FF5E99"
                 style={{ width: 28, height: 28 }}
               />
@@ -1962,7 +1950,7 @@ export function PlayerChrome({
             >
               <IosAirPlayButton
                 prioritizesVideoDevices
-                tintColorHex="#FFFFFF"
+                tintColorHex="label"
                 activeTintColorHex="#FF5E99"
                 style={{ width: 28, height: 28 }}
               />
@@ -2283,6 +2271,31 @@ export function PlayerChrome({
                   isIosTwoRowPocketReplay && styles.pocketActionsAboveProgress,
                 ]}
               >
+                {!tabletopMode && isLive && giftAction ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      giftAction.onPress();
+                    }}
+                    activeOpacity={0.85}
+                    accessibilityLabel={t('礼物')}
+                  >
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={22}
+                        style={[styles.pocketCircle, styles.pocketGlassHost]}
+                      >
+                        <MaterialCommunityIcons name="gift-outline" size={23} color={adaptiveFg} />
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={styles.pocketCircle}>
+                        <MaterialCommunityIcons name="gift-outline" size={24} color="#fff" />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ) : null}
                 {!tabletopMode && isLive && barrageInput ? (
                   <View style={styles.pocketInputWrap}>{barrageInput}</View>
                 ) : !useVerticalPlayerBar && (Platform.OS !== 'ios' || isLive) ? (
@@ -2432,53 +2445,6 @@ export function PlayerChrome({
                     )}
                   </TouchableOpacity>
                 ) : null}
-                {!useVerticalPlayerBar ? (
-                  <TouchableOpacity
-                    onPress={() => setMoreVisible(true)}
-                    activeOpacity={0.85}
-                    accessibilityLabel={t('更多')}
-                  >
-                    {Platform.OS === 'ios' ? (
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={22}
-                        style={[styles.pocketCircle, styles.pocketGlassHost]}
-                      >
-                        <MaterialCommunityIcons name="dots-vertical" size={23} color={adaptiveFg} />
-                      </LiquidGlassView>
-                    ) : (
-                      <View style={styles.pocketCircle}>
-                        <MaterialCommunityIcons name="dots-vertical" size={24} color="#fff" />
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                ) : null}
-                {(!useVerticalPlayerBar || moveLiveGiftToBottomBar) && isLive && giftAction ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      giftAction.onPress();
-                    }}
-                    activeOpacity={0.85}
-                    accessibilityLabel={t('礼物')}
-                  >
-                    {Platform.OS === 'ios' ? (
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={22}
-                        style={[styles.pocketCircle, styles.pocketGlassHost]}
-                      >
-                        <MaterialCommunityIcons name="gift-outline" size={23} color={adaptiveFg} />
-                      </LiquidGlassView>
-                    ) : (
-                      <View style={styles.pocketCircle}>
-                        <MaterialCommunityIcons name="gift-outline" size={24} color="#fff" />
-                      </View>
-                    )}
-                  </TouchableOpacity>
-                ) : null}
                 {!useVerticalPlayerBar && !source.audioOnly ? (
                   <TouchableOpacity
                     onPress={() => {
@@ -2501,6 +2467,28 @@ export function PlayerChrome({
                     ) : (
                       <View style={styles.pocketCircle}>
                         <MaterialCommunityIcons name="eye-off-outline" size={23} color="#fff" />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                ) : null}
+                {!useVerticalPlayerBar ? (
+                  <TouchableOpacity
+                    onPress={() => setMoreVisible(true)}
+                    activeOpacity={0.85}
+                    accessibilityLabel={t('更多')}
+                  >
+                    {Platform.OS === 'ios' ? (
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={22}
+                        style={[styles.pocketCircle, styles.pocketGlassHost]}
+                      >
+                        <MaterialCommunityIcons name="dots-vertical" size={23} color={adaptiveFg} />
+                      </LiquidGlassView>
+                    ) : (
+                      <View style={styles.pocketCircle}>
+                        <MaterialCommunityIcons name="dots-vertical" size={24} color="#fff" />
                       </View>
                     )}
                   </TouchableOpacity>

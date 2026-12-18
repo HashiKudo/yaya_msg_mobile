@@ -5,12 +5,16 @@ import {
   Keyboard,
   Modal,
   Platform,
+  PlatformColor,
   Pressable,
   StatusBar,
   StyleSheet,
+  TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { usePlayerStore } from './store/playerStore';
 import { useMiniPlayerStore } from '../store/miniPlayerStore';
 import { PlayerCore } from './core/PlayerCore';
@@ -339,19 +343,52 @@ export function PlayerScreen({
         />
       ) : null}
       {barrageInput ? (
-        <View
-          pointerEvents="box-none"
-          style={[
-            styles.tabletopInputOverlay,
-            {
-              left: Math.max(16, safeInsets.left + 12),
-              right: Math.max(16, safeInsets.right + 12),
-              bottom: kbHeight > 0 ? kbHeight + 8 : Math.max(14, safeInsets.bottom + 8),
-            },
-          ]}
-        >
-          {barrageInput}
-        </View>
+        (() => {
+          const giftAction = extraActions?.find((a) => a.key === 'gift');
+          const adaptiveFg = (
+            Platform.OS === 'ios' ? PlatformColor('label') : '#FFFFFF'
+          ) as unknown as string;
+          return (
+            <View
+              pointerEvents="box-none"
+              style={[
+                styles.tabletopInputOverlay,
+                {
+                  left: Math.max(16, safeInsets.left + 12),
+                  right: Math.max(16, safeInsets.right + 12),
+                  bottom: kbHeight > 0 ? kbHeight + 8 : Math.max(14, safeInsets.bottom + 8),
+                },
+              ]}
+            >
+              {giftAction ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    giftAction.onPress();
+                  }}
+                  activeOpacity={0.85}
+                  accessibilityLabel={giftAction.label || 'Gift'}
+                >
+                  {Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={22}
+                      style={styles.tabletopGiftBtn}
+                    >
+                      <MaterialCommunityIcons name="gift-outline" size={22} color={adaptiveFg} />
+                    </LiquidGlassView>
+                  ) : (
+                    <View style={[styles.tabletopGiftBtn, styles.tabletopGiftBtnAndroid]}>
+                      <MaterialCommunityIcons name="gift-outline" size={22} color="#fff" />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              ) : null}
+              <View style={styles.tabletopInputFlex}>{barrageInput}</View>
+            </View>
+          );
+        })()
       ) : null}
       {!cleanScreen && children ? (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -449,6 +486,23 @@ const styles = StyleSheet.create({
   tabletopInputOverlay: {
     position: 'absolute',
     zIndex: 45,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  tabletopInputFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  tabletopGiftBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabletopGiftBtnAndroid: {
+    backgroundColor: 'rgba(0,0,0,0.52)',
   },
 });
 

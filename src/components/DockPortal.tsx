@@ -85,6 +85,7 @@ export function useBottomDockVisible(): boolean {
 interface VerticalNodeEntry {
   id: string;
   node: React.ReactNode;
+  separate?: boolean;
 }
 
 const topDockMap = new Map<string, TopDockEntry>();
@@ -120,17 +121,25 @@ function getTopDockSnapshot() {
   return topDockSnapshot;
 }
 
-const verticalToolbarMap = new Map<string, React.ReactNode>();
+const verticalToolbarMap = new Map<string, { node: React.ReactNode; separate?: boolean }>();
 let verticalToolbarSnapshot: VerticalNodeEntry[] = [];
 const verticalToolbarListeners = new Set<() => void>();
 
 function emitVerticalToolbar() {
-  verticalToolbarSnapshot = Array.from(verticalToolbarMap, ([id, node]) => ({ id, node }));
+  verticalToolbarSnapshot = Array.from(verticalToolbarMap, ([id, entry]) => ({
+    id,
+    node: entry.node,
+    separate: entry.separate,
+  }));
   for (const listener of verticalToolbarListeners) listener();
 }
 
-export function setVerticalToolbarEntry(id: string, node: React.ReactNode) {
-  verticalToolbarMap.set(id, node);
+export function setVerticalToolbarEntry(
+  id: string,
+  node: React.ReactNode,
+  options?: { separate?: boolean },
+) {
+  verticalToolbarMap.set(id, { node, separate: options?.separate });
   emitVerticalToolbar();
 }
 

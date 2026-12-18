@@ -1,4 +1,5 @@
 internal import Expo
+import ObjectiveC.runtime
 import React
 import ReactAppDependencyProvider
 import UIKit
@@ -27,6 +28,7 @@ class AppDelegate: ExpoAppDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    LiquidGlassMaterializationGuard.installIfNeeded()
     self.launchOptions = launchOptions
     _ = ensureReactNativeFactory()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
@@ -164,5 +166,121 @@ class ReactNativeDelegate: ExpoReactNativeFactoryDelegate {
 #else
     return Bundle.main.url(forResource: "main", withExtension: "jsbundle")
 #endif
+  }
+}
+
+/// Ensures iOS 26+ UIGlassEffect views mounted in Fabric lists/transitions always materialize their
+/// live glass backdrop once attached to a window with non-empty bounds, and clears stale effects
+/// during Fabric view recycling.
+private enum LiquidGlassMaterializationGuard {
+  private static var installed = false
+  private static var materializedKey: UInt8 = 0
+
+  static func installIfNeeded() {
+    guard !installed else { return }
+    installed = true
+
+    guard #available(iOS 26.0, *) else { return }
+    guard let cls: AnyClass = NSClassFromString("LiquidGlassmorphismView") else { return }
+
+    // 1) Hook didMoveToWindow (added directly on LiquidGlassmorphismView without mutating UIView).
+    let moveSel = #selector(UIView.didMoveToWindow)
+    if let superCls = class_getSuperclass(cls),
+       let superMethod = class_getInstanceMethod(superCls, moveSel) {
+      typealias VoidIMP = @convention(c) (AnyObject, Selector) -> Void
+      let origMethod = class_getInstanceMethod(cls, moveSel)
+      let superImp = unsafeBitCast(method_getImplementation(superMethod), to: VoidIMP.self)
+      let block: @convention(block) (UIView) -> Void = { view in
+        superImp(view, moveSel)
+        handleStateChange(view)
+      }
+      let imp = imp_implementationWithBlock(block)
+      if !class_addMethod(cls, moveSel, imp, method_getTypeEncoding(superMethod)),
+         let existing = origMethod {
+        let existingImp = unsafeBitCast(method_getImplementation(existing), to: VoidIMP.self)
+        let wrapBlock: @convention(block) (UIView) -> Void = { view in
+          existingImp(view, moveSel)
+          handleStateChange(view)
+        }
+        method_setImplementation(existing, imp_implementationWithBlock(wrapBlock))
+      }
+    }
+
+    // 2) Hook layoutSubviews on LiquidGlassmorphismView directly.
+    let layoutSel = #selector(UIView.layoutSubviews)
+    if let layoutMethod = class_getInstanceMethod(cls, layoutSel) {
+      typealias VoidIMP = @convention(c) (AnyObject, Selector) -> Void
+      let origImp = unsafeBitCast(method_getImplementation(layoutMethod), to: VoidIMP.self)
+      let block: @convention(block) (UIView) -> Void = { view in
+        origImp(view, layoutSel)
+        handleStateChange(view)
+      }
+      method_setImplementation(layoutMethod, imp_implementationWithBlock(block))
+    }
+
+    // 3) Hook prepareForRecycle to clear stale UIGlassEffect & reset materialization state.
+    let recycleSel = NSSelectorFromString("prepareForRecycle")
+    if let recycleMethod = class_getInstanceMethod(cls, recycleSel) {
+      typealias VoidIMP = @convention(c) (AnyObject, Selector) -> Void
+      let origImp = unsafeBitCast(method_getImplementation(recycleMethod), to: VoidIMP.self)
+      let block: @convention(block) (UIView) -> Void = { view in
+        setMaterialized(view, false)
+        for subview in view.subviews {
+          if let ev = subview as? UIVisualEffectView {
+            ev.effect = nil
+          }
+        }
+        origImp(view, recycleSel)
+      }
+      method_setImplementation(recycleMethod, imp_implementationWithBlock(block))
+    }
+  }
+
+  private static func isMaterialized(_ view: UIView) -> Bool {
+    (objc_getAssociatedObject(view, &materializedKey) as? NSNumber)?.boolValue ?? false
+  }
+
+  private static func setMaterialized(_ view: UIView, _ value: Bool) {
+    objc_setAssociatedObject(
+      view,
+      &materializedKey,
+      NSNumber(value: value),
+      .OBJC_ASSOCIATION_RETAIN_NONATOMIC
+    )
+  }
+
+  private static func findPrimaryGlassEffectView(in view: UIView) -> UIVisualEffectView? {
+    for subview in view.subviews.reversed() {
+      if let ev = subview as? UIVisualEffectView, let effect = ev.effect {
+        let name = NSStringFromClass(type(of: effect))
+        if name.contains("Glass") {
+          return ev
+        }
+      }
+    }
+    return nil
+  }
+
+  private static func handleStateChange(_ view: UIView) {
+    guard view.window != nil else {
+      setMaterialized(view, false)
+      return
+    }
+    guard !view.bounds.isEmpty else { return }
+    guard !isMaterialized(view) else { return }
+    guard findPrimaryGlassEffectView(in: view) != nil else { return }
+
+    setMaterialized(view, true)
+    DispatchQueue.main.async { [weak view] in
+      guard let view = view, view.window != nil, !view.bounds.isEmpty else { return }
+      guard let ev = findPrimaryGlassEffectView(in: view), let current = ev.effect else { return }
+      UIView.performWithoutAnimation {
+        ev.frame = view.bounds
+        ev.effect = nil
+        ev.effect = current
+        ev.setNeedsLayout()
+        ev.layoutIfNeeded()
+      }
+    }
   }
 }

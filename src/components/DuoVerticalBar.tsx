@@ -28,20 +28,28 @@ const PILL_TIMING = { duration: 170, easing: Easing.out(Easing.cubic) } as const
 const LENS_SPRING = { damping: 24, stiffness: 460, mass: 0.7 } as const;
 const MORPH_SPRING = { damping: 22, stiffness: 340, mass: 0.72 } as const;
 
-function countActionElements(node: React.ReactNode): number {
-  if (node == null || typeof node === 'boolean') return 0;
-  if (Array.isArray(node)) {
-    let total = 0;
-    for (const child of node) total += countActionElements(child);
-    return total;
-  }
-  if (React.isValidElement(node)) {
-    if (node.type === React.Fragment) {
-      return countActionElements((node.props as { children?: React.ReactNode }).children);
+function flattenActionElements(node: React.ReactNode): React.ReactElement[] {
+  const out: React.ReactElement[] = [];
+  const visit = (cur: React.ReactNode) => {
+    if (cur == null || typeof cur === 'boolean') return;
+    if (Array.isArray(cur)) {
+      for (const child of cur) visit(child);
+      return;
     }
-    return 1;
-  }
-  return 0;
+    if (React.isValidElement(cur)) {
+      if (cur.type === React.Fragment) {
+        visit((cur.props as { children?: React.ReactNode }).children);
+      } else {
+        out.push(cur);
+      }
+    }
+  };
+  visit(node);
+  return out;
+}
+
+function countActionElements(node: React.ReactNode): number {
+  return flattenActionElements(node).length;
 }
 
 const VerticalTabCell = React.memo(function VerticalTabCell({
@@ -112,7 +120,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   hideTabsForNative = false,
 }: {
   dockState: BottomDockState | null;
-  toolbarEntries: Array<{ id: string; node: React.ReactNode }>;
+  toolbarEntries: Array<{ id: string; node: React.ReactNode; separate?: boolean }>;
   backAction?: VerticalBackAction | null;
   modeAction?: React.ReactNode | null;
   hideTabsForNative?: boolean;
@@ -139,7 +147,21 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   const barTop = Math.max(verticalBar.y, topBarInsets.top + 8);
   const barHeight = Math.max(96, verticalBar.height - (barTop - verticalBar.y));
   const innerSize = barWidth - BAR_PAD * 2;
-  const toolbarCount = hasToolbar ? Math.max(1, countActionElements(activeToolbar?.node)) : 0;
+  const separatedToolbarItems = useMemo(
+    () => (activeToolbar?.separate ? flattenActionElements(activeToolbar.node) : []),
+    [activeToolbar],
+  );
+  const useSeparateToolbarCircles = Boolean(
+    activeToolbar?.separate && separatedToolbarItems.length > 0,
+  );
+  const toolbarCount = hasToolbar
+    ? Math.max(
+        1,
+        useSeparateToolbarCircles
+          ? separatedToolbarItems.length
+          : countActionElements(activeToolbar?.node),
+      )
+    : 0;
   const baseBtnSize = Math.min(innerSize, 42);
   // Reserve actual bottom tab capsule height so expanded Dynamic Island only compresses gaps
   // when space is genuinely insufficient — and never overflows past the bottom edge on compact heights.
@@ -156,12 +178,17 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
       ? Math.min(idealTabReserve, Math.max(minTabReserve, Math.floor(barHeight * 0.56)))
       : 0;
   const availableTopSpace = Math.max(56, barHeight - tabCapsuleReserve - 8);
-  const topGroupCount = (backAction ? 1 : 0) + (hasModeAction ? 1 : 0) + (hasToolbar ? 1 : 0);
+  const topGroupCount =
+    (backAction ? 1 : 0) +
+    (hasModeAction ? 1 : 0) +
+    (hasToolbar ? (useSeparateToolbarCircles ? separatedToolbarItems.length : 1) : 0);
   const backButtonSize = barWidth;
   const modeButtonHeight = hasModeAction ? barWidth : 0;
 
   const fullToolbarH = hasToolbar
-    ? Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 4 + BAR_PAD * 2)
+    ? useSeparateToolbarCircles
+      ? separatedToolbarItems.length * barWidth
+      : Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 4 + BAR_PAD * 2)
     : 0;
   const neededFullH =
     (backAction ? backButtonSize : 0) +
@@ -170,7 +197,9 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
     Math.max(0, topGroupCount - 1) * 14;
 
   const tightToolbarH = hasToolbar
-    ? Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 2 + 6)
+    ? useSeparateToolbarCircles
+      ? separatedToolbarItems.length * barWidth
+      : Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 2 + 6)
     : 0;
   const neededTightH =
     (backAction ? backButtonSize : 0) +
@@ -191,18 +220,19 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
       modeButtonHeight -
       Math.max(0, topGroupCount - 1) * topGroupGap,
   );
-  const resolvedBtnSize = needsExtremeFit
-    ? Math.min(
-        baseBtnSize,
-        Math.max(
-          30,
-          Math.floor(
-            (availForToolbarBody - toolbarPadV * 2 - Math.max(0, toolbarCount - 1) * toolbarItemGap) /
-              toolbarCount,
+  const resolvedBtnSize =
+    needsExtremeFit && !useSeparateToolbarCircles
+      ? Math.min(
+          baseBtnSize,
+          Math.max(
+            30,
+            Math.floor(
+              (availForToolbarBody - toolbarPadV * 2 - Math.max(0, toolbarCount - 1) * toolbarItemGap) /
+                toolbarCount,
+            ),
           ),
-        ),
-      )
-    : baseBtnSize;
+        )
+      : baseBtnSize;
 
   const actionMetrics = useMemo(
     () => ({
@@ -213,12 +243,15 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   );
 
   const targetToolbarH = hasToolbar
-    ? Math.max(
-        barWidth,
-        toolbarCount * actionMetrics.size +
-          Math.max(0, toolbarCount - 1) * toolbarItemGap +
-          toolbarPadV * 2,
-      )
+    ? useSeparateToolbarCircles
+      ? separatedToolbarItems.length * barWidth +
+        Math.max(0, separatedToolbarItems.length - 1) * topGroupGap
+      : Math.max(
+          barWidth,
+          toolbarCount * actionMetrics.size +
+            Math.max(0, toolbarCount - 1) * toolbarItemGap +
+            toolbarPadV * 2,
+        )
     : 0;
 
   // Adapt tab cell height cleanly when vertical space shrinks under an expanded Dynamic Island
@@ -660,7 +693,43 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
             ) : null}
 
             {hasToolbar ? (
-              useNativeLiquidGlass ? (
+              useSeparateToolbarCircles ? (
+                <VerticalBarActionContext.Provider value={actionMetrics}>
+                  {separatedToolbarItems.map((actionEl, idx) =>
+                    useNativeLiquidGlass ? (
+                      <View
+                        key={actionEl.key ?? `sep-${idx}`}
+                        style={[styles.capsuleShadow, { borderRadius: backButtonSize / 2 }]}
+                      >
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={backButtonSize / 2}
+                          style={[
+                            styles.backCircle,
+                            { width: backButtonSize, height: backButtonSize, overflow: 'visible' },
+                          ]}
+                        >
+                          {actionEl}
+                        </LiquidGlassView>
+                      </View>
+                    ) : (
+                      <GlassSurface
+                        key={actionEl.key ?? `sep-${idx}`}
+                        role="bar"
+                        radius={capsuleRadius}
+                        style={[
+                          styles.backCircle,
+                          styles.capsuleShadow,
+                          { width: barWidth, height: barWidth },
+                        ]}
+                      >
+                        {actionEl}
+                      </GlassSurface>
+                    ),
+                  )}
+                </VerticalBarActionContext.Provider>
+              ) : useNativeLiquidGlass ? (
                 <View
                   style={[
                     styles.capsuleShadow,

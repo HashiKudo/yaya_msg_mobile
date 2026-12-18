@@ -426,35 +426,72 @@ export default function TripScheduleScreen() {
             style={styles.searchFlex}
           />
           {hasFollowedAccess ? (
-            <ScalePressable
-              pressedScale={0.95}
-              onPress={() => setOnlyFollowed((prev) => !prev)}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: onlyFollowed }}
-              accessibilityLabel={t('仅看关注')}
-              style={[
-                styles.followChip,
-                {
-                  backgroundColor: onlyFollowed ? palette.tint : palette.fill1,
-                  borderColor: onlyFollowed ? palette.tint : palette.hairline,
-                },
-              ]}
-            >
-              <MaterialCommunityIcons
-                name={onlyFollowed ? 'heart' : 'heart-outline'}
-                size={14}
-                color={onlyFollowed ? palette.onTint : palette.labelSecondary}
-              />
-              <Text
-                numberOfLines={1}
+            Platform.OS === 'ios' ? (
+              <ScalePressable
+                pressedScale={0.95}
+                onPress={() => setOnlyFollowed((prev) => !prev)}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: onlyFollowed }}
+                accessibilityLabel={t('仅看关注')}
+                style={styles.followChipIosWrap}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={22}
+                  tintColor={onlyFollowed ? palette.tint : undefined}
+                  style={styles.followChipIos}
+                >
+                  <MaterialCommunityIcons
+                    name={onlyFollowed ? 'heart' : 'heart-outline'}
+                    size={16}
+                    color={onlyFollowed ? palette.onTint : palette.labelSecondary}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.followChipText,
+                      {
+                        color: onlyFollowed ? palette.onTint : palette.label,
+                        fontWeight: onlyFollowed ? '700' : '600',
+                      },
+                    ]}
+                  >
+                    {t('仅看关注')}
+                  </Text>
+                </LiquidGlassView>
+              </ScalePressable>
+            ) : (
+              <ScalePressable
+                pressedScale={0.95}
+                onPress={() => setOnlyFollowed((prev) => !prev)}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: onlyFollowed }}
+                accessibilityLabel={t('仅看关注')}
                 style={[
-                  styles.followChipText,
-                  { color: onlyFollowed ? palette.onTint : palette.labelSecondary },
+                  styles.followChip,
+                  {
+                    backgroundColor: onlyFollowed ? palette.tint : palette.fill1,
+                    borderColor: onlyFollowed ? palette.tint : palette.hairline,
+                  },
                 ]}
               >
-                {t('仅看关注')}
-              </Text>
-            </ScalePressable>
+                <MaterialCommunityIcons
+                  name={onlyFollowed ? 'heart' : 'heart-outline'}
+                  size={15}
+                  color={onlyFollowed ? palette.onTint : palette.labelSecondary}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.followChipText,
+                    { color: onlyFollowed ? palette.onTint : palette.labelSecondary },
+                  ]}
+                >
+                  {t('仅看关注')}
+                </Text>
+              </ScalePressable>
+            )
           ) : null}
         </View>
       </View>
@@ -499,15 +536,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    minHeight: 40,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    paddingHorizontal: 14,
     borderRadius: radii.pill,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     flexShrink: 0,
   },
+  followChipIosWrap: {
+    flexShrink: 0,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+  },
+  followChipIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 44,
+    paddingHorizontal: 15,
+  },
   followChipText: {
-    fontSize: 12.5,
+    fontSize: 13.5,
     fontFamily: fontFamily.system,
     fontWeight: '600',
   },

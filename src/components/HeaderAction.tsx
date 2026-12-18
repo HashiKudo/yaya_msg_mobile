@@ -13,9 +13,10 @@ export interface HeaderActionProps {
   disabled?: boolean;
   loading?: boolean;
   icon?: string;
+  active?: boolean;
 }
 
-export function HeaderAction({ label, onPress, disabled, loading, icon }: HeaderActionProps) {
+export function HeaderAction({ label, onPress, disabled, loading, icon, active }: HeaderActionProps) {
   const palette = usePalette();
   const { t } = useI18n();
   const verticalBarAction = useContext(VerticalBarActionContext);
@@ -58,7 +59,7 @@ export function HeaderAction({ label, onPress, disabled, loading, icon }: Header
             <MaterialCommunityIcons
               name={resolvedIcon}
               size={inVerticalBar ? (verticalBarAction?.iconSize ?? 24) : 19}
-              color={resolvedIcon === 'send-outline' ? palette.tint : palette.label}
+              color={active || resolvedIcon === 'send-outline' ? palette.tint : palette.label}
             />
           )}
         </Pressable>
@@ -90,7 +91,7 @@ export function HeaderAction({ label, onPress, disabled, loading, icon }: Header
           <MaterialCommunityIcons
             name={resolvedIcon}
             size={20}
-            color={resolvedIcon === 'send-outline' ? palette.tint : palette.label}
+            color={active || resolvedIcon === 'send-outline' ? palette.tint : palette.label}
           />
         )}
       </ScalePressable>

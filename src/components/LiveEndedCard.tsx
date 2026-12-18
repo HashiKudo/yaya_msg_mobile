@@ -71,30 +71,15 @@ export const LiveEndedCard = React.memo(function LiveEndedCard({
       ? 400
       : 336;
 
-  // High-contrast ink & tinted glass backdrop so text remains razor-sharp over dark video frames
-  // in both Light Mode (frosted light glass + deep ink) and Dark Mode (smoked dark glass + white ink).
-  const glassTint = isDark ? 'rgba(20,22,30,0.56)' : 'rgba(255,255,255,0.78)';
-  const inkPrimary = isIos ? (isDark ? '#FFFFFF' : '#12141A') : '#FFFFFF';
-  const inkSecondary = isIos
-    ? isDark
-      ? 'rgba(255,255,255,0.78)'
-      : 'rgba(18,20,26,0.72)'
-    : 'rgba(255,255,255,0.78)';
-  const surfaceInset = isIos
-    ? isDark
-      ? 'rgba(255,255,255,0.09)'
-      : 'rgba(18,20,26,0.065)'
-    : 'rgba(255,255,255,0.08)';
-  const dividerColor = isIos
-    ? isDark
-      ? 'rgba(255,255,255,0.14)'
-      : 'rgba(18,20,26,0.1)'
-    : 'rgba(255,255,255,0.14)';
-  const cardBorder = isIos
-    ? isDark
-      ? 'rgba(255,255,255,0.22)'
-      : 'rgba(255,255,255,0.75)'
-    : 'rgba(255,255,255,0.12)';
+  // Genuine translucent Liquid Glass over live video frames: smoked glass tint + bright
+  // high-contrast ink keeps the frozen video gently refracting through while ensuring
+  // razor-sharp legibility in both Light Mode and Dark Mode.
+  const glassTint = isDark ? 'rgba(18,20,28,0.34)' : 'rgba(20,24,34,0.28)';
+  const inkPrimary = '#FFFFFF';
+  const inkSecondary = 'rgba(255,255,255,0.82)';
+  const surfaceInset = isIos ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.08)';
+  const dividerColor = 'rgba(255,255,255,0.18)';
+  const cardBorder = 'rgba(255,255,255,0.16)';
 
   const metaParts = [
     String(summary?.member || '').trim(),
@@ -242,14 +227,7 @@ export const LiveEndedCard = React.memo(function LiveEndedCard({
             interactive={false}
             borderRadius={30}
             tintColor={glassTint}
-            style={[
-              styles.card,
-              isWideUnfolded && styles.cardWide,
-              {
-                borderColor: cardBorder,
-                backgroundColor: 'transparent',
-              },
-            ]}
+            style={[styles.cardIos, isWideUnfolded && styles.cardWide]}
           >
             {cardInner}
           </LiquidGlassView>
@@ -289,6 +267,13 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 14 },
     shadowOpacity: 0.28,
     shadowRadius: 28,
+  },
+  cardIos: {
+    width: '100%',
+    alignItems: 'center',
+    paddingHorizontal: 22,
+    paddingVertical: 22,
+    gap: 10,
   },
   card: {
     width: '100%',

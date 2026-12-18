@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, Platform, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Image, Keyboard, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { RouteProp, useRoute } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
 import ScreenHeader from '../components/ScreenHeader';
-import { FloatingHeaderAction } from '../components/FloatingTabHeader';
 import { HeaderAction } from '../components/HeaderAction';
 import { PerfFlatList } from '../components/PerfFlatList';
 import { NetworkImage } from '../components/NetworkImage';
@@ -39,8 +38,92 @@ import { useDuoLayout } from '../hooks/useDuoLayout';
 import { typography } from '../theme/typography';
 import type { Member } from '../types';
 import { useDockInset } from '../hooks/useDockInset';
+import {
+  extractVideoThumbnail,
+  invalidateVideoThumbnail,
+  peekVideoThumbnail,
+} from '../native/VideoSnapshot';
 
 type RoomMode = 'big' | 'small';
+
+const AlbumVideoThumb = React.memo(function AlbumVideoThumb({
+  videoUrl,
+  coverUrl,
+  thumbWidth,
+}: {
+  videoUrl: string;
+  coverUrl?: string;
+  thumbWidth: number;
+}) {
+  const [coverFailed, setCoverFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+  const cached = useMemo(() => peekVideoThumbnail(videoUrl), [videoUrl]);
+  const [extractedUri, setExtractedUri] = useState<string>(() => cached?.uri || '');
+
+  useEffect(() => {
+    setCoverFailed(false);
+    setRetryCount(0);
+  }, [coverUrl, videoUrl]);
+
+  useEffect(() => {
+    if (coverUrl && !coverFailed) {
+      setExtractedUri('');
+      return undefined;
+    }
+    const peeked = peekVideoThumbnail(videoUrl);
+    if (peeked?.uri) {
+      setExtractedUri(peeked.uri);
+      return undefined;
+    }
+    setExtractedUri('');
+    if (!videoUrl) return undefined;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    void extractVideoThumbnail(videoUrl, { force: retryCount > 0 }).then((res) => {
+      if (!alive) return;
+      if (res?.uri) {
+        setExtractedUri(res.uri);
+      } else if (retryCount < 1) {
+        timer = setTimeout(() => {
+          if (alive) setRetryCount((n) => n + 1);
+        }, 2500);
+      }
+    });
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [coverUrl, coverFailed, videoUrl, retryCount]);
+
+  if (coverUrl && !coverFailed) {
+    return (
+      <NetworkImage
+        source={{ uri: coverUrl }}
+        style={StyleSheet.absoluteFill}
+        resizeMode="cover"
+        thumbnail={thumbWidth}
+        fallback={false}
+        onError={() => setCoverFailed(true)}
+      />
+    );
+  }
+  if (extractedUri) {
+    return (
+      <Image
+        source={{ uri: extractedUri }}
+        style={StyleSheet.absoluteFill}
+        resizeMode="cover"
+        fadeDuration={0}
+        onError={() => {
+          setExtractedUri('');
+          invalidateVideoThumbnail(videoUrl);
+          if (retryCount < 1) setRetryCount((n) => n + 1);
+        }}
+      />
+    );
+  }
+  return <View style={styles.videoFallbackBg} pointerEvents="none" />;
+});
 
 type AlbumItem = {
   id: string;
@@ -632,16 +715,11 @@ export default function RoomAlbumScreen() {
             pressedScale={0.96}
           >
             {item.type === 'video' ? (
-              item.coverUrl ? (
-                <NetworkImage
-                  source={{ uri: item.coverUrl }}
-                  style={StyleSheet.absoluteFill}
-                  resizeMode="cover"
-                  thumbnail={THUMB_W}
-                />
-              ) : (
-                <View style={styles.videoFallbackBg} pointerEvents="none" />
-              )
+              <AlbumVideoThumb
+                videoUrl={item.url}
+                coverUrl={item.coverUrl}
+                thumbWidth={THUMB_W}
+              />
             ) : (
               <NetworkImage
                 source={{ uri: item.url }}
@@ -762,29 +840,28 @@ export default function RoomAlbumScreen() {
     <View style={styles.container}>
       <ScreenHeader
         title={headerTitle}
+        separateRightActions
         right={
           member ? (
-            <View style={styles.headerRightRow}>
+            <>
               {items.length > 0 ? (
                 <HeaderAction
+                  icon={selectMode ? 'close' : 'checkbox-multiple-marked-outline'}
                   label={selectMode ? t('取消') : t('多选')}
+                  active={selectMode}
                   onPress={() => {
                     if (selectMode) exitSelectMode();
                     else setSelectMode(true);
                   }}
                 />
               ) : null}
-              {Platform.OS === 'ios' ? (
-                <FloatingHeaderAction
-                  icon="refresh"
-                  active={refreshing}
-                  accessibilityLabel={t('刷新')}
-                  onPress={refresh}
-                />
-              ) : (
-                <HeaderAction label={t('刷新')} onPress={refresh} loading={refreshing} />
-              )}
-            </View>
+              <HeaderAction
+                icon="refresh"
+                label={t('刷新')}
+                onPress={refresh}
+                loading={refreshing}
+              />
+            </>
           ) : undefined
         }
       />
@@ -981,7 +1058,6 @@ function SkeletonGrid({ columns }: { columns: number }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
-  headerRightRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   top: { paddingHorizontal: 16, gap: 10, paddingBottom: 12 },
 
   grid: { paddingHorizontal: 11, paddingTop: 2 },

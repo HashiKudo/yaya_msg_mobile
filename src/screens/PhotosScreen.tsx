@@ -752,11 +752,14 @@ export default function PhotosScreen() {
     <View style={styles.container}>
       <ScreenHeader
         title={t('个人相册')}
+        separateRightActions
         right={
-          <View style={styles.headerRightRow}>
+          <>
             {visiblePhotos.length > 0 ? (
               <HeaderAction
+                icon={selectMode ? 'close' : 'checkbox-multiple-marked-outline'}
                 label={selectMode ? t('取消') : t('多选')}
+                active={selectMode}
                 onPress={() => {
                   if (selectMode) exitSelectMode();
                   else setSelectMode(true);
@@ -765,12 +768,13 @@ export default function PhotosScreen() {
               />
             ) : null}
             <HeaderAction
+              icon="refresh"
               label={t('刷新')}
               onPress={handleRefresh}
               disabled={!selectedMember || loading || batchSaving}
               loading={loading}
             />
-          </View>
+          </>
         }
       />
       <View style={styles.body}>
@@ -998,7 +1002,6 @@ export default function PhotosScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
-  headerRightRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   body: { flex: 1 },
   pickerCard: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4 },
   followedStripWrap: { marginBottom: 8 },

@@ -284,24 +284,21 @@ export function GlassSurface({
     : [{ borderRadius: r, borderCurve: 'continuous', overflow: 'hidden' }, outerStyle];
 
   if (useIosLiquidGlass) {
-    // Strip overflow:'hidden' so Fabric never re-enables clipsToBounds on iOS 26/27
-    // UIGlassEffect(interactive: true), allowing native liquid bloom & rim refraction.
+    // Strip border/corner/overflow style keys so Fabric never overwrites iOS 26/27
+    // UICornerConfiguration or clipsToBounds after `glassCornerRadius` is applied.
     const iosGlassStyle: StyleProp<ViewStyle> = incoming
       ? (() => {
           const {
             borderWidth: _bw,
             borderColor: _bc,
+            borderRadius: _br,
+            borderCurve: _bcv,
             overflow: _ov,
             ...restStyles
           } = incoming;
-          return {
-            ...restStyles,
-            borderRadius: r,
-            borderCurve: 'continuous',
-            overflow: 'visible',
-          } as ViewStyle;
+          return restStyles as ViewStyle;
         })()
-      : { borderRadius: r, borderCurve: 'continuous', overflow: 'visible' };
+      : undefined;
     const isGlassInteractive =
       interactive !== undefined
         ? interactive

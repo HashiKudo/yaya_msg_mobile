@@ -328,7 +328,7 @@ export function TabletopDeck({
               size: 17,
             })
           : null}
-        {giftAction
+        {giftAction && !reserveInputSpace
           ? renderCircleAction({
               icon: 'gift-outline',
               iconColor: TINT,

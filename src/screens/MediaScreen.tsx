@@ -3935,8 +3935,11 @@ export default function MediaScreen() {
           }
           ListFooterComponent={<ListBottomSpacer routeName="Media" />}
           contentContainerStyle={[
-            list.length === 0 ? { flex: 1 } : styles.listContent,
-            { paddingTop: Platform.OS === 'ios' ? 4 : 2 },
+            styles.listContent,
+            {
+              flexGrow: list.length === 0 ? 1 : 0,
+              paddingTop: Platform.OS === 'ios' ? 4 : 2,
+            },
           ]}
           initialNumToRender={tab === 'vod' ? 4 : 6}
           maxToRenderPerBatch={tab === 'vod' ? 4 : 6}
@@ -3979,7 +3982,8 @@ const MediaGridCard = React.memo(function MediaGridCard({
         style={[
           styles.vodGridCard,
           {
-            backgroundColor: 'transparent',
+            borderRadius: compactCard ? 18 : 22,
+            backgroundColor: palette.surfaceGlassStrong,
             borderColor: palette.hairline,
             borderWidth: StyleSheet.hairlineWidth,
           },
@@ -3990,15 +3994,7 @@ const MediaGridCard = React.memo(function MediaGridCard({
         activeOpacity={0.88}
         accessibilityLabel={item.title || item.liveRoomTitle || t('播放')}
       >
-        <View
-          style={{
-            borderRadius: compactCard ? 18 : 22,
-            borderCurve: 'continuous',
-            overflow: 'hidden',
-            backgroundColor: palette.surfaceGlassStrong,
-          }}
-        >
-          <View style={[styles.vodGridCover, { backgroundColor: palette.fill3 }]}>
+        <View style={[styles.vodGridCover, { backgroundColor: palette.fill3 }]}>
             {coverUrl ? (
               <NetworkImage
                 source={{ uri: thumbUrl(coverUrl, GRID_COVER_THUMB) }}
@@ -4074,7 +4070,6 @@ const MediaGridCard = React.memo(function MediaGridCard({
               ) : null}
             </View>
           </View>
-        </View>
       </TouchableOpacity>
     </View>
   );
