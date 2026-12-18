@@ -8,6 +8,9 @@ export const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     marginBottom: 16,
   },
+  sectionOuterCompact: {
+    marginBottom: 12,
+  },
   loginBadge: {
     width: 40,
     height: 40,
@@ -209,6 +212,26 @@ export const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     overflow: 'visible',
   },
+  iosLiquidChipWide: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    height: 46,
+    paddingHorizontal: 14,
+    gap: 10,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  iosLiquidChipToolCompact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 44,
+    paddingHorizontal: 8,
+    gap: 6,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
   iosResumeGlass: {
     padding: 12,
     borderRadius: 22,
@@ -254,6 +277,7 @@ export const styles = StyleSheet.create({
   },
 
   quickRow: { flexDirection: 'row', gap: 8, overflow: 'visible' },
+  quickRowWrap: { flexWrap: 'wrap' },
   quickCell: {},
   quickCellInner: { width: '100%' },
   chipIcon: {
@@ -271,6 +295,10 @@ export const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '600',
     flexShrink: 1,
+  },
+  chipTextWide: {
+    fontSize: 14,
+    lineHeight: 18,
   },
   quickTileIcon: {
     width: 34,
@@ -323,6 +351,9 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  musicControlsCompact: {
+    gap: 5,
+  },
   musicCtrlDivider: {
     width: StyleSheet.hairlineWidth,
     height: 16,
@@ -351,6 +382,11 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  miniBtnCompact: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+  },
   musicCover: {
     width: 52,
     height: 52,
@@ -359,6 +395,10 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+  },
+  musicCoverCompact: {
+    width: 48,
+    height: 48,
   },
   lyricBox: { width: '100%' },
   watchCardGap: { marginTop: 8 },

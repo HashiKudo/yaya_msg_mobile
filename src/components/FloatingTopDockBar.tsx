@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Platform, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import Reanimated, {
   Easing,
@@ -44,6 +45,7 @@ export interface TopDockEntry {
   leftFlush?: boolean;
   right?: React.ReactNode;
   frostedOnly?: boolean;
+  topFade?: boolean;
   hidden?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -66,9 +68,10 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   const { reduceMotion, reduceTransparency } = useAccessibilityPrefs();
   const isVerticalBar = railPlacement !== 'bottom';
   const isSlabIphone = Platform.OS === 'ios' && !duo.isUnfolded && !isVerticalBar;
-  const baseSidePad = isSlabIphone ? 16 : 12;
+  const isCompactVerticalBar = Platform.OS === 'ios' && duo.isCompact && isVerticalBar;
+  const baseSidePad = isSlabIphone || isCompactVerticalBar ? 16 : 12;
   const topPadLeft = Math.max(
-    stageInsets.left > 0 ? stageInsets.left + 12 : baseSidePad,
+    stageInsets.left > 0 ? stageInsets.left + (isCompactVerticalBar ? 16 : 12) : baseSidePad,
     topBarInsets.left > 0 ? topBarInsets.left + 8 : baseSidePad,
   );
   const topPadRight = Math.max(
@@ -273,6 +276,19 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
     </View>
   );
 
+  const topFadeNode = entry.topFade ? (
+    <LinearGradient
+      pointerEvents="none"
+      colors={
+        isDark
+          ? ['rgba(11,11,15,0.92)', 'rgba(11,11,15,0.62)', 'rgba(11,11,15,0)']
+          : ['rgba(239,238,245,0.95)', 'rgba(239,238,245,0.70)', 'rgba(239,238,245,0)']
+      }
+      locations={[0, 0.58, 1]}
+      style={[styles.topFadeMask, { height: topBarInsets.top + 74 }]}
+    />
+  ) : null;
+
   if (Platform.OS === 'ios') {
     if (!visible) return null;
     return (
@@ -280,6 +296,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
         pointerEvents="box-none"
         style={[styles.overlay, { height: topBarInsets.top + 68 }, entry.style]}
       >
+        {topFadeNode}
         <LiquidGlassContainer spacing={12}>{rowNode}</LiquidGlassContainer>
       </View>
     );
@@ -292,6 +309,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       importantForAccessibility={visible ? 'yes' : 'no-hide-descendants'}
       style={[styles.overlay, { height: topBarInsets.top + 68 }, overlayAnimStyle, entry.style]}
     >
+      {topFadeNode}
       {rowNode}
     </Reanimated.View>
   );
@@ -304,6 +322,12 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 20,
+  },
+  topFadeMask: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
   },
   row: {
     flexDirection: 'row',

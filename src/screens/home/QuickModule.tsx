@@ -13,6 +13,8 @@ import type { NavItem } from './types';
 export interface QuickModuleProps {
   quick: NavItem[];
   quickCellW: number;
+  columns?: number;
+  compact?: boolean;
   pmUnread: number;
   showPmBadge: boolean;
   onPressItem: (item: NavItem) => void;
@@ -21,17 +23,20 @@ export interface QuickModuleProps {
 export default React.memo(function QuickModule({
   quick,
   quickCellW,
+  columns = 4,
+  compact = false,
   pmUnread,
   showPmBadge,
   onPressItem,
 }: QuickModuleProps) {
   const { t } = useI18n();
   const palette = usePalette();
+  const isTwoCol = columns <= 2;
 
   return (
-    <View style={styles.sectionOuter}>
-      <SectionTitle icon="view-grid-outline" title={t('快捷入口')} />
-      <View style={styles.quickRow}>
+    <View style={[styles.sectionOuter, compact && styles.sectionOuterCompact]}>
+      <SectionTitle icon="view-grid-outline" title={t('快捷入口')} compact={compact} />
+      <View style={[styles.quickRow, isTwoCol && styles.quickRowWrap]}>
         {quick.map((item) => {
           const badgeNode =
             item.route === 'PrivateMessagesScreen' && pmUnread > 0 && showPmBadge ? (
@@ -75,16 +80,24 @@ export default React.memo(function QuickModule({
                     variant="regular"
                     interactive
                     borderRadius={radii.lg}
-                    style={styles.iosLiquidChip}
+                    style={isTwoCol ? styles.iosLiquidChipWide : styles.iosLiquidChip}
                   >
                     <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
-                      <MaterialCommunityIcons name={item.icon} color={palette.tint} size={17} />
+                      <MaterialCommunityIcons
+                        name={item.icon}
+                        color={palette.tint}
+                        size={isTwoCol ? 18 : 17}
+                      />
                     </View>
                     <Text
-                      style={[styles.chipText, { color: palette.label }]}
+                      style={[
+                        styles.chipText,
+                        isTwoCol && styles.chipTextWide,
+                        { color: palette.label },
+                      ]}
                       numberOfLines={1}
                       adjustsFontSizeToFit
-                      minimumFontScale={0.78}
+                      minimumFontScale={isTwoCol ? 0.88 : 0.78}
                     >
                       {item.title}
                     </Text>

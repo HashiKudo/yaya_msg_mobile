@@ -10,6 +10,7 @@ export function SectionTitle({
   actionLabel,
   actionIcon = 'chevron-right',
   onAction,
+  compact = false,
   style,
 }: {
   title: string;
@@ -17,24 +18,34 @@ export function SectionTitle({
   actionLabel?: string;
   actionIcon?: string;
   onAction?: () => void;
+  compact?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const palette = usePalette();
   return (
-    <View style={[styles.head, style]}>
+    <View style={[styles.head, compact && styles.headCompact, style]}>
       <View style={styles.left}>
         {icon ? (
-          <View style={[styles.iconChip, { backgroundColor: palette.tintSoft }]}>
+          <View
+            style={[
+              styles.iconChip,
+              compact && styles.iconChipCompact,
+              { backgroundColor: palette.tintSoft },
+            ]}
+          >
             <MaterialCommunityIcons
               name={icon}
-              size={Platform.OS === 'ios' ? 16 : 11}
+              size={compact ? 14 : Platform.OS === 'ios' ? 16 : 11}
               color={palette.tint}
             />
           </View>
         ) : (
           <View style={[styles.dot, { backgroundColor: palette.tint }]} />
         )}
-        <Text accessibilityRole="header" style={[styles.title, { color: palette.label }]}>
+        <Text
+          accessibilityRole="header"
+          style={[styles.title, compact && styles.titleCompact, { color: palette.label }]}
+        >
           {title}
         </Text>
       </View>
@@ -47,11 +58,13 @@ export function SectionTitle({
           accessibilityLabel={actionLabel}
         >
           <View style={styles.left}>
-            <Text style={[styles.action, { color: palette.tint }]}>{actionLabel}</Text>
+            <Text style={[styles.action, compact && styles.actionCompact, { color: palette.tint }]}>
+              {actionLabel}
+            </Text>
             <MaterialCommunityIcons
               name={actionIcon}
               color={palette.tint}
-              size={Platform.OS === 'ios' ? 18 : 16}
+              size={compact ? 16 : Platform.OS === 'ios' ? 18 : 16}
             />
           </View>
         </ScalePressable>
@@ -67,6 +80,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: Platform.OS === 'ios' ? 12 : 8,
   },
+  headCompact: {
+    marginBottom: 8,
+  },
   left: { flexDirection: 'row', alignItems: 'center' },
   iconChip: {
     width: Platform.OS === 'ios' ? 28 : 20,
@@ -77,6 +93,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: Platform.OS === 'ios' ? 9 : 7,
   },
+  iconChipCompact: {
+    width: 24,
+    height: 24,
+    borderRadius: 8,
+    marginRight: 7,
+  },
   dot: { width: 3, height: 16, borderRadius: 1.5, borderCurve: 'continuous', marginRight: 8 },
   title: {
     fontSize: Platform.OS === 'ios' ? 19 : 14,
@@ -85,11 +107,18 @@ const styles = StyleSheet.create({
     letterSpacing: Platform.OS === 'android' ? 0 : Platform.OS === 'ios' ? -0.25 : 0.2,
     includeFontPadding: false,
   },
+  titleCompact: {
+    fontSize: 16,
+    letterSpacing: -0.2,
+  },
   action: {
     fontSize: Platform.OS === 'ios' ? 14.5 : 13,
     fontFamily: fontFamily.system,
     fontWeight: '600',
     marginRight: 2,
     includeFontPadding: false,
+  },
+  actionCompact: {
+    fontSize: 13,
   },
 });

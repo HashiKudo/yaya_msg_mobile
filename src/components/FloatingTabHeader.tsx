@@ -47,6 +47,7 @@ interface FloatingTabHeaderProps {
 
   right?: React.ReactNode;
   frostedOnly?: boolean;
+  topFade?: boolean;
   hidden?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -60,6 +61,7 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
   leftFlush = false,
   right,
   frostedOnly = false,
+  topFade = false,
   hidden = false,
   style,
 }: FloatingTabHeaderProps) {
@@ -80,6 +82,7 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
       leftFlush,
       right,
       frostedOnly,
+      topFade,
       hidden,
       style,
     }),
@@ -93,6 +96,7 @@ export const FloatingTabHeader = React.memo(function FloatingTabHeader({
       leftFlush,
       right,
       frostedOnly,
+      topFade,
       hidden,
       style,
     ],

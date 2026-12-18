@@ -25,6 +25,7 @@ export interface PerformancesModuleProps {
   gongyanError: string;
   liveRooms: PerformanceRoomItem[];
   gongyanInfo: Record<string, { title: string; cover: string }>;
+  compact?: boolean;
   onRetry: () => void;
   onPressAll: () => void;
   onPressRoom: (room: PerformanceRoomItem) => void;
@@ -35,6 +36,7 @@ export default React.memo(function PerformancesModule({
   gongyanError,
   liveRooms,
   gongyanInfo,
+  compact = false,
   onRetry,
   onPressAll,
   onPressRoom,
@@ -43,10 +45,11 @@ export default React.memo(function PerformancesModule({
   const palette = usePalette();
 
   return (
-    <View style={styles.sectionOuter}>
+    <View style={[styles.sectionOuter, compact && styles.sectionOuterCompact]}>
       <SectionTitle
         icon="calendar-star"
         title={t('公演直播')}
+        compact={compact}
         actionLabel={t('全部')}
         onAction={onPressAll}
       />

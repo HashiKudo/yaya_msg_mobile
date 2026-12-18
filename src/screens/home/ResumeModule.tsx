@@ -24,6 +24,7 @@ export interface ResumeModuleProps {
   resumeLabel: string;
   lyricLine?: string;
   playbackState: PlaybackState;
+  compact?: boolean;
   recentWatch?: RecentWatchEntry | null;
   onOpenRecentWatch?: (_entry: RecentWatchEntry) => void;
   onDismissRecentWatch?: (_id: string) => void;
@@ -219,6 +220,7 @@ export default React.memo(function ResumeModule({
   resumeLabel,
   lyricLine,
   playbackState,
+  compact = false,
   recentWatch,
   onOpenRecentWatch,
   onDismissRecentWatch,
@@ -253,13 +255,19 @@ export default React.memo(function ResumeModule({
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <ScalePressable onPress={onOpenPlayer} pressedScale={0.94} hitSlop={4}>
-          <View style={[styles.musicCover, { backgroundColor: palette.tintSoft }]}>
+          <View
+            style={[
+              styles.musicCover,
+              compact && styles.musicCoverCompact,
+              { backgroundColor: palette.tintSoft },
+            ]}
+          >
             {currentTrack?.coverUrl || currentTrack?.cover ? (
               <NetworkImage
                 source={{
                   uri: (currentTrack.coverUrl || currentTrack.cover || '') as string,
                 }}
-                style={styles.musicCover}
+                style={[styles.musicCover, compact && styles.musicCoverCompact]}
                 resizeMode="cover"
                 thumbnail={AVATAR_THUMB_WIDTH}
               />
@@ -295,22 +303,24 @@ export default React.memo(function ResumeModule({
           </Text>
         </ScalePressable>
 
-        <View style={styles.musicControls}>
-          <ScalePressable
-            onPress={onPrev}
-            pressedScale={0.9}
-            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-            style={[styles.miniBtn, { backgroundColor: palette.fill1 }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('上一首')}
-          >
-            <MaterialCommunityIcons name="skip-previous" color={palette.label} size={19} />
-          </ScalePressable>
+        <View style={[styles.musicControls, compact && styles.musicControlsCompact]}>
+          {!compact ? (
+            <ScalePressable
+              onPress={onPrev}
+              pressedScale={0.9}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+              style={[styles.miniBtn, { backgroundColor: palette.fill1 }]}
+              accessibilityRole="button"
+              accessibilityLabel={t('上一首')}
+            >
+              <MaterialCommunityIcons name="skip-previous" color={palette.label} size={19} />
+            </ScalePressable>
+          ) : null}
           <ScalePressable
             onPress={onToggle}
             pressedScale={0.9}
             hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-            style={[styles.miniBtn, { backgroundColor: palette.tint }]}
+            style={[styles.miniBtn, compact && styles.miniBtnCompact, { backgroundColor: palette.tint }]}
             accessibilityRole="button"
             accessibilityLabel={
               playbackState === 'playing'
@@ -329,18 +339,22 @@ export default React.memo(function ResumeModule({
                     : 'play'
               }
               color={palette.onTint}
-              size={21}
+              size={compact ? 19 : 21}
             />
           </ScalePressable>
           <ScalePressable
             onPress={onNext}
             pressedScale={0.9}
             hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
-            style={[styles.miniBtn, { backgroundColor: palette.fill1 }]}
+            style={[styles.miniBtn, compact && styles.miniBtnCompact, { backgroundColor: palette.fill1 }]}
             accessibilityRole="button"
             accessibilityLabel={t('下一首')}
           >
-            <MaterialCommunityIcons name="skip-next" color={palette.label} size={19} />
+            <MaterialCommunityIcons
+              name="skip-next"
+              color={palette.label}
+              size={compact ? 18 : 19}
+            />
           </ScalePressable>
           {playbackState === 'playing' || playbackState === 'paused' ? (
             <>
@@ -442,10 +456,11 @@ export default React.memo(function ResumeModule({
   ) : null;
 
   return (
-    <View style={styles.sectionOuter}>
+    <View style={[styles.sectionOuter, compact && styles.sectionOuterCompact]}>
       <SectionTitle
         icon="history"
         title={hasMusic ? t('最近播放') : t('继续观看')}
+        compact={compact}
         actionLabel={hasMusic ? t('曲库') : undefined}
         onAction={hasMusic ? onOpenLibrary : undefined}
       />

@@ -295,7 +295,11 @@ export default function HomeScreen() {
 
   const { width: winW } = useWindowDimensions();
   const effectiveW = Math.max(220, winW - stageInsets.left - stageInsets.right);
-  const quickCellW = (effectiveW - spacing.md * 2 - 24) / 4;
+  const isOuterCompact = Platform.OS === 'ios' && duo.isCompact && effectiveW < 380;
+  const quickCols = isOuterCompact ? 2 : 4;
+  const toolCols = isOuterCompact ? 3 : 4;
+  const quickCellW = (effectiveW - spacing.md * 2 - (quickCols - 1) * 8) / quickCols;
+  const toolCellW = (effectiveW - spacing.md * 2 - (toolCols - 1) * 8) / toolCols;
 
   const [lives, setLives] = useState<LiveCardItem[]>([]);
   const [livesOk, setLivesOk] = useState(false);
@@ -1267,6 +1271,7 @@ export default function HomeScreen() {
         left={headerLeft}
         leftStyle={Platform.OS === 'ios' ? styles.headerBrandGlass : undefined}
         right={headerRight}
+        topFade
       />
       <ScrollView
         ref={scrollRef}
@@ -1404,6 +1409,7 @@ export default function HomeScreen() {
                   lives={lives}
                   livesOk={livesOk}
                   livesError={livesError}
+                  compact={isOuterCompact}
                   stageInsets={stageInsets}
                   onRetry={fetchLives}
                   onPressAll={openLivesAll}
@@ -1418,6 +1424,7 @@ export default function HomeScreen() {
                     gongyanError={gongyanError}
                     liveRooms={liveGongyanRooms}
                     gongyanInfo={mergedGongyanInfo}
+                    compact={isOuterCompact}
                     onRetry={retryGongyan}
                     onPressAll={openGongyanAll}
                     onPressRoom={openGongyanRoom}
@@ -1430,6 +1437,8 @@ export default function HomeScreen() {
                   <QuickModule
                     quick={quick}
                     quickCellW={quickCellW}
+                    columns={quickCols}
+                    compact={isOuterCompact}
                     pmUnread={pmUnread}
                     showPmBadge={settings.yaya_pm_unread_badge !== false}
                     onPressItem={handleNav}
@@ -1445,6 +1454,7 @@ export default function HomeScreen() {
                     trackArtist={trackArtist}
                     resumeLabel={resumeLabel}
                     playbackState={musicPlaybackState}
+                    compact={isOuterCompact}
                     recentWatch={recentWatch}
                     onOpenRecentWatch={handleOpenRecentWatch}
                     onDismissRecentWatch={handleDismissRecentWatch}
@@ -1462,7 +1472,9 @@ export default function HomeScreen() {
                 <ToolsModule
                   key={mod.key}
                   toolChips={toolChips}
-                  quickCellW={quickCellW}
+                  quickCellW={toolCellW}
+                  columns={toolCols}
+                  compact={isOuterCompact}
                   stageInsets={stageInsets}
                   onPressItem={handleNav}
                 />

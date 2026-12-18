@@ -34,6 +34,7 @@ export interface LiveModuleProps {
   livesError: string;
   bannerCount?: number;
   safeBannerIndex?: number;
+  compact?: boolean;
   stageInsets?: { left: number; right: number };
   onRetry: () => void;
   onPressAll: () => void;
@@ -217,6 +218,7 @@ export default React.memo(function LiveModule({
   livesError,
   bannerCount: bannerCountProp,
   safeBannerIndex: safeBannerIndexProp,
+  compact = false,
   stageInsets,
   onRetry,
   onPressAll,
@@ -370,6 +372,7 @@ export default React.memo(function LiveModule({
         <SectionTitle
           icon="broadcast"
           title={t('成员直播')}
+          compact={compact}
           actionLabel={t('全部')}
           onAction={onPressAll}
         />

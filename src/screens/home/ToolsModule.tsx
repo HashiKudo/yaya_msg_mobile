@@ -13,7 +13,7 @@ import { styles } from './styles';
 import type { NavItem } from './types';
 
 const TOOLS_EXPANDED_KEY = 'yaya_home_tools_expanded_v1';
-const COLUMNS = 4;
+const DEFAULT_COLUMNS = 4;
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -22,6 +22,8 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 export interface ToolsModuleProps {
   toolChips: NavItem[];
   quickCellW: number;
+  columns?: number;
+  compact?: boolean;
   stageInsets?: { left: number; right: number };
   onPressItem: (item: NavItem) => void;
 }
@@ -29,6 +31,8 @@ export interface ToolsModuleProps {
 export default React.memo(function ToolsModule({
   toolChips,
   quickCellW,
+  columns = DEFAULT_COLUMNS,
+  compact = false,
   stageInsets,
   onPressItem,
 }: ToolsModuleProps) {
@@ -51,7 +55,8 @@ export default React.memo(function ToolsModule({
     };
   }, []);
 
-  const canToggle = toolChips.length > COLUMNS;
+  const colCount = Math.max(1, columns);
+  const canToggle = toolChips.length > colCount;
   const toggleExpanded = useCallback(() => {
     if (!reduceMotion) {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -64,13 +69,13 @@ export default React.memo(function ToolsModule({
   }, [reduceMotion]);
 
   const rows = useMemo(() => {
-    const visible = expanded || !canToggle ? toolChips : toolChips.slice(0, COLUMNS);
+    const visible = expanded || !canToggle ? toolChips : toolChips.slice(0, colCount);
     const out: NavItem[][] = [];
-    for (let i = 0; i < visible.length; i += COLUMNS) {
-      out.push(visible.slice(i, i + COLUMNS));
+    for (let i = 0; i < visible.length; i += colCount) {
+      out.push(visible.slice(i, i + colCount));
     }
     return out;
-  }, [canToggle, expanded, toolChips]);
+  }, [canToggle, colCount, expanded, toolChips]);
 
   const gridBody = (
     <View style={styles.toolGrid}>
@@ -89,7 +94,7 @@ export default React.memo(function ToolsModule({
                   variant="regular"
                   interactive
                   borderRadius={radii.lg}
-                  style={styles.iosLiquidChip}
+                  style={compact ? styles.iosLiquidChipToolCompact : styles.iosLiquidChip}
                 >
                   <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
                     <MaterialCommunityIcons name={item.icon} color={palette.tint} size={17} />
@@ -98,7 +103,7 @@ export default React.memo(function ToolsModule({
                     style={[styles.chipText, { color: palette.label }]}
                     numberOfLines={1}
                     adjustsFontSizeToFit
-                    minimumFontScale={0.75}
+                    minimumFontScale={compact ? 0.85 : 0.75}
                   >
                     {item.title}
                   </Text>
@@ -150,6 +155,7 @@ export default React.memo(function ToolsModule({
     <View
       style={[
         styles.sectionOuter,
+        compact && styles.sectionOuterCompact,
         insetLeft > 0 || insetRight > 0
           ? {
               paddingLeft: spacing.md + insetLeft,
@@ -161,6 +167,7 @@ export default React.memo(function ToolsModule({
       <SectionTitle
         icon="tools"
         title={t('工具')}
+        compact={compact}
         actionLabel={canToggle ? (expanded ? t('收起') : t('全部')) : undefined}
         actionIcon={expanded ? 'chevron-up' : 'chevron-down'}
         onAction={canToggle ? toggleExpanded : undefined}
