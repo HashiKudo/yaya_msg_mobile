@@ -233,8 +233,6 @@ const styles = StyleSheet.create({
     paddingLeft: 9,
     paddingRight: 16,
     paddingVertical: 7,
-    borderRadius: 22,
-    borderCurve: 'continuous',
     overflow: 'visible',
   },
   banner: {

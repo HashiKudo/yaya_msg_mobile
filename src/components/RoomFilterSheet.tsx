@@ -1,6 +1,5 @@
 import React from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
@@ -64,6 +63,7 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
 
   const countMutedColor = isDark ? 'rgba(235,238,248,0.74)' : 'rgba(30,36,52,0.68)';
   const dividerColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.09)';
+  const subtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
 
   return (
     <IosLiquidSheet visible={visible} onClose={onClose}>
@@ -73,16 +73,11 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
           <Text style={[styles.title, { color: palette.label }]} numberOfLines={1}>
             {t('消息类型筛选')}
           </Text>
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={11}
-            style={styles.countBadge}
-          >
+          <View style={[styles.countBadge, { backgroundColor: subtleFill }]}>
             <Text style={[styles.countBadgeText, { color: palette.label }]}>
               {filteredCount}
             </Text>
-          </LiquidGlassView>
+          </View>
         </View>
         <ScalePressable
           onPress={onClose}
@@ -90,15 +85,9 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           accessibilityRole="button"
           accessibilityLabel={t('关闭')}
+          style={[styles.closeBtn, { backgroundColor: subtleFill }]}
         >
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={18}
-            style={styles.closeBtn}
-          >
-            <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-          </LiquidGlassView>
+          <MaterialCommunityIcons name="close" size={18} color={palette.label} />
         </ScalePressable>
       </View>
 
@@ -113,33 +102,26 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
               key={opt.key}
               pressedScale={0.95}
               onPress={() => onToggleType(opt.key)}
+              style={[styles.chip, { backgroundColor: active ? palette.tint : subtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={18}
-                tintColor={active ? palette.tint : undefined}
-                style={styles.chip}
-              >
-                <MaterialCommunityIcons
-                  name={TYPE_ICONS[opt.key] as any}
-                  size={15}
-                  color={active ? palette.onTint : palette.label}
-                />
-                <Text style={[styles.chipText, { color: active ? palette.onTint : palette.label }]}>
-                  {opt.label}
+              <MaterialCommunityIcons
+                name={TYPE_ICONS[opt.key] as any}
+                size={15}
+                color={active ? palette.onTint : palette.label}
+              />
+              <Text style={[styles.chipText, { color: active ? palette.onTint : palette.label }]}>
+                {opt.label}
+              </Text>
+              {cnt > 0 ? (
+                <Text
+                  style={[
+                    styles.chipCount,
+                    { color: active ? 'rgba(255,255,255,0.88)' : countMutedColor },
+                  ]}
+                >
+                  {cnt}
                 </Text>
-                {cnt > 0 ? (
-                  <Text
-                    style={[
-                      styles.chipCount,
-                      { color: active ? 'rgba(255,255,255,0.88)' : countMutedColor },
-                    ]}
-                  >
-                    {cnt}
-                  </Text>
-                ) : null}
-              </LiquidGlassView>
+              ) : null}
             </ScalePressable>
           );
         })}
@@ -156,43 +138,36 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
               key={opt.key}
               pressedScale={0.95}
               onPress={() => onSelectDate(opt.key)}
+              style={[styles.chip, { backgroundColor: active ? palette.tint : subtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={18}
-                tintColor={active ? palette.tint : undefined}
-                style={styles.chip}
-              >
-                <Text style={[styles.chipText, { color: active ? palette.onTint : palette.label }]}>
-                  {opt.label}
-                </Text>
-              </LiquidGlassView>
+              <Text style={[styles.chipText, { color: active ? palette.onTint : palette.label }]}>
+                {opt.label}
+              </Text>
             </ScalePressable>
           );
         })}
-        <ScalePressable key="__calendar__" pressedScale={0.95} onPress={onOpenCalendar}>
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={18}
-            tintColor={isSpecificDateActive ? palette.tint : undefined}
-            style={styles.chip}
+        <ScalePressable
+          key="__calendar__"
+          pressedScale={0.95}
+          onPress={onOpenCalendar}
+          style={[
+            styles.chip,
+            { backgroundColor: isSpecificDateActive ? palette.tint : subtleFill },
+          ]}
+        >
+          <MaterialCommunityIcons
+            name="calendar-month-outline"
+            size={15}
+            color={isSpecificDateActive ? palette.onTint : palette.tint}
+          />
+          <Text
+            style={[
+              styles.chipText,
+              { color: isSpecificDateActive ? palette.onTint : palette.tint },
+            ]}
           >
-            <MaterialCommunityIcons
-              name="calendar-month-outline"
-              size={15}
-              color={isSpecificDateActive ? palette.onTint : palette.tint}
-            />
-            <Text
-              style={[
-                styles.chipText,
-                { color: isSpecificDateActive ? palette.onTint : palette.tint },
-              ]}
-            >
-              {customDateLabel}
-            </Text>
-          </LiquidGlassView>
+            {customDateLabel}
+          </Text>
         </ScalePressable>
       </View>
 
@@ -210,31 +185,27 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
                 key={d.key}
                 pressedScale={0.95}
                 onPress={() => onSelectDate(d.key)}
+                style={[
+                  styles.recentDateChip,
+                  { backgroundColor: active ? palette.tint : subtleFill },
+                ]}
               >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={16}
-                  tintColor={active ? palette.tint : undefined}
-                  style={styles.recentDateChip}
+                <Text
+                  style={[
+                    styles.recentDateText,
+                    { color: active ? palette.onTint : palette.label },
+                  ]}
                 >
-                  <Text
-                    style={[
-                      styles.recentDateText,
-                      { color: active ? palette.onTint : palette.label },
-                    ]}
-                  >
-                    {d.label}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.recentDateCount,
-                      { color: active ? 'rgba(255,255,255,0.88)' : countMutedColor },
-                    ]}
-                  >
-                    {d.count}
-                  </Text>
-                </LiquidGlassView>
+                  {d.label}
+                </Text>
+                <Text
+                  style={[
+                    styles.recentDateCount,
+                    { color: active ? 'rgba(255,255,255,0.88)' : countMutedColor },
+                  ]}
+                >
+                  {d.count}
+                </Text>
               </ScalePressable>
             );
           })}
@@ -246,27 +217,20 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
           pressedScale={0.97}
           disabled={!hasActiveFilters}
           onPress={onReset}
-          style={[styles.footerSecondaryBtn, { opacity: hasActiveFilters ? 1 : 0.45 }]}
+          style={[
+            styles.footerSecondaryBtn,
+            styles.footerBtn,
+            { backgroundColor: subtleFill, opacity: hasActiveFilters ? 1 : 0.45 },
+          ]}
         >
-          <LiquidGlassView
-            variant="regular"
-            interactive={hasActiveFilters}
-            borderRadius={23}
-            style={styles.footerBtn}
-          >
-            <Text style={[styles.footerBtnText, { color: palette.label }]}>{t('重置')}</Text>
-          </LiquidGlassView>
+          <Text style={[styles.footerBtnText, { color: palette.label }]}>{t('重置')}</Text>
         </ScalePressable>
-        <ScalePressable pressedScale={0.97} onPress={onClose} style={styles.footerPrimaryBtn}>
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={23}
-            tintColor={palette.tint}
-            style={styles.footerBtn}
-          >
-            <Text style={[styles.footerBtnText, { color: palette.onTint }]}>{t('完成')}</Text>
-          </LiquidGlassView>
+        <ScalePressable
+          pressedScale={0.97}
+          onPress={onClose}
+          style={[styles.footerPrimaryBtn, styles.footerBtn, { backgroundColor: palette.tint }]}
+        >
+          <Text style={[styles.footerBtnText, { color: palette.onTint }]}>{t('完成')}</Text>
         </ScalePressable>
       </View>
     </IosLiquidSheet>
@@ -299,9 +263,9 @@ const styles = StyleSheet.create({
     minWidth: 26,
     paddingHorizontal: 8,
     borderRadius: 11,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   countBadgeText: {
     fontSize: 12,
@@ -313,9 +277,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   sectionLabel: {
     fontSize: 12.5,
@@ -333,11 +297,11 @@ const styles = StyleSheet.create({
     height: 36,
     paddingHorizontal: 13,
     borderRadius: 18,
+    borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    overflow: 'visible',
   },
   chipText: {
     fontSize: 13.5,
@@ -370,10 +334,10 @@ const styles = StyleSheet.create({
     height: 32,
     paddingHorizontal: 11,
     borderRadius: 16,
+    borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    overflow: 'visible',
   },
   recentDateText: {
     fontSize: 12.5,
@@ -396,9 +360,9 @@ const styles = StyleSheet.create({
   footerBtn: {
     height: 46,
     borderRadius: 23,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   footerSecondaryBtn: {
     flex: 1,

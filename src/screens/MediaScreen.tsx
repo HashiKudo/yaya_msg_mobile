@@ -68,6 +68,7 @@ import { LiveBarrageBoard } from '../components/LiveBarrageBoard';
 import { useLiveBarrage } from '../hooks/useLiveBarrage';
 import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { MediaCalendarSheet } from '../components/MediaCalendarSheet';
+import { GlassBackdropProvider } from '../components/GlassBackdropContext';
 import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import DanmakuListSheet, {
   type DanmakuListEntry,
@@ -2912,33 +2913,20 @@ export default function MediaScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={t('关闭')}
                     >
-                      {Platform.OS === 'ios' ? (
-                        <LiquidGlassView
-                          variant="regular"
-                          interactive
-                          borderRadius={18}
-                          style={[styles.sheetCloseBtn, { width: 36, height: 36, borderRadius: 18 }]}
-                        >
-                          <MaterialCommunityIcons
-                            name="close"
-                            size={18}
-                            color={iosSheetInk}
-                          />
-                        </LiquidGlassView>
-                      ) : (
-                        <View
-                          style={[
-                            styles.sheetCloseBtn,
-                            { backgroundColor: liveSheetPalette.fill2 },
-                          ]}
-                        >
-                          <MaterialCommunityIcons
-                            name="close"
-                            size={18}
-                            color={liveSheetPalette.labelSecondary}
-                          />
-                        </View>
-                      )}
+                      <View
+                        style={[
+                          styles.sheetCloseBtn,
+                          Platform.OS === 'ios'
+                            ? { width: 34, height: 34, borderRadius: 17, backgroundColor: palette.fill2 }
+                            : { backgroundColor: liveSheetPalette.fill2 },
+                        ]}
+                      >
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={18}
+                          color={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
+                        />
+                      </View>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -2978,62 +2966,54 @@ export default function MediaScreen() {
                         return (
                           <TouchableOpacity
                             key={`${String(gift.giftId || gift.id || 'g')}-${gIdx}`}
-                            style={{ width: isGiftLandscape ? '18.5%' : '31%' }}
+                            style={[
+                              styles.giftItem,
+                              isGiftLandscape && { width: '18.5%', padding: 6 },
+                              active && styles.giftItemActive,
+                              {
+                                borderRadius: 16,
+                                backgroundColor: active ? liveSheetPalette.tint : palette.fill2,
+                                borderColor: active ? liveSheetPalette.tint : palette.hairline,
+                              },
+                            ]}
                             onPress={() => setSelectedGift(gift)}
                             activeOpacity={0.85}
                           >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={16}
-                              tintColor={active ? liveSheetPalette.tint : undefined}
+                            {giftImage(gift) ? (
+                              <NetworkImage
+                                source={{ uri: giftImage(gift) }}
+                                style={[
+                                  styles.giftImage,
+                                  isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
+                                ]}
+                                thumbnail={96}
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.giftImage,
+                                  isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
+                                  { backgroundColor: 'rgba(255,255,255,0.14)' },
+                                ]}
+                              />
+                            )}
+                            <Text
                               style={[
-                                styles.giftItem,
-                                isGiftLandscape && { padding: 6 },
-                                {
-                                  width: '100%',
-                                  borderWidth: 0,
-                                  backgroundColor: 'transparent',
-                                  overflow: 'visible',
-                                },
+                                styles.giftName,
+                                { color: active ? liveSheetPalette.onTint : iosSheetInk },
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {giftName(gift)}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.giftCost,
+                                { color: active ? liveSheetPalette.onTint : iosPriceTint },
                               ]}
                             >
-                              {giftImage(gift) ? (
-                                <NetworkImage
-                                  source={{ uri: giftImage(gift) }}
-                                  style={[
-                                    styles.giftImage,
-                                    isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
-                                  ]}
-                                  thumbnail={96}
-                                />
-                              ) : (
-                                <View
-                                  style={[
-                                    styles.giftImage,
-                                    isGiftLandscape && { width: 34, height: 34, marginBottom: 4 },
-                                    { backgroundColor: 'rgba(255,255,255,0.14)' },
-                                  ]}
-                                />
-                              )}
-                              <Text
-                                style={[
-                                  styles.giftName,
-                                  { color: active ? liveSheetPalette.onTint : iosSheetInk },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {giftName(gift)}
-                              </Text>
-                              <Text
-                                style={[
-                                  styles.giftCost,
-                                  { color: active ? liveSheetPalette.onTint : iosPriceTint },
-                                ]}
-                              >
-                                {t('{count} 鸡腿', { count: giftCost(gift) })}
-                              </Text>
-                            </LiquidGlassView>
+                              {t('{count} 鸡腿', { count: giftCost(gift) })}
+                            </Text>
                           </TouchableOpacity>
                         );
                       }
@@ -3089,133 +3069,74 @@ export default function MediaScreen() {
                   </View>
                 </ScrollView>
                 <View style={styles.giftFooter}>
-                  {Platform.OS === 'ios' ? (
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive={false}
-                      borderRadius={16}
-                      style={{
-                        width: 68,
-                        height: 44,
-                        justifyContent: 'center',
-                        overflow: 'visible',
-                      }}
-                    >
-                      <TextInput
-                        style={[
-                          styles.giftNum,
-                          {
-                            width: '100%',
+                  <TextInput
+                    style={[
+                      styles.giftNum,
+                      Platform.OS === 'ios'
+                        ? {
+                            width: 68,
+                            height: 44,
+                            borderRadius: 16,
                             color: iosSheetInk,
-                            borderWidth: 0,
-                            backgroundColor: 'transparent',
+                            borderColor: palette.hairline,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            backgroundColor: palette.fill2,
                             paddingHorizontal: 0,
                             textAlign: 'center',
                             fontWeight: '700',
                             fontSize: 16,
+                          }
+                        : {
+                            color: liveSheetPalette.label,
+                            borderColor: liveSheetPalette.hairline,
+                            backgroundColor: liveSheetPalette.fill2,
                           },
-                        ]}
-                        keyboardType="numeric"
-                        textAlign="center"
-                        value={giftNum}
-                        maxLength={3}
-                        onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
-                      />
-                    </LiquidGlassView>
-                  ) : (
-                    <TextInput
-                      style={[
-                        styles.giftNum,
-                        {
-                          color: liveSheetPalette.label,
-                          borderColor: liveSheetPalette.hairline,
-                          backgroundColor: liveSheetPalette.fill2,
-                        },
-                      ]}
-                      keyboardType="numeric"
-                      value={giftNum}
-                      maxLength={3}
-                      onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
-                    />
-                  )}
-                  {Platform.OS === 'ios' ? (
-                    <TouchableOpacity
-                      style={{ flex: 1 }}
-                      onPress={sendGift}
-                      disabled={!selectedGift || giftSending}
-                      activeOpacity={0.85}
-                    >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive={Boolean(selectedGift && !giftSending)}
-                        borderRadius={22}
-                        tintColor={
-                          selectedGift && !giftSending ? liveSheetPalette.tint : undefined
-                        }
-                        style={[
-                          styles.sendGiftBtn,
-                          {
-                            width: '100%',
-                            borderRadius: 22,
-                            backgroundColor: 'transparent',
-                            overflow: 'visible',
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.sendGiftText,
-                            {
-                              color:
-                                selectedGift && !giftSending
-                                  ? liveSheetPalette.onTint
-                                  : iosSheetInk,
-                              opacity: selectedGift && !giftSending ? 1 : 0.78,
-                            },
-                          ]}
-                        >
-                          {giftSending
-                            ? t('发送中...')
-                            : selectedGift
-                              ? t('送出 · {count}', { count: selectedGiftTotal })
-                              : t('选择礼物')}
-                        </Text>
-                      </LiquidGlassView>
-                    </TouchableOpacity>
-                  ) : (
-                    <TouchableOpacity
-                      style={[
-                        styles.sendGiftBtn,
-                        {
-                          backgroundColor:
-                            selectedGift && !giftSending
-                              ? liveSheetPalette.tint
+                    ]}
+                    keyboardType="numeric"
+                    textAlign="center"
+                    value={giftNum}
+                    maxLength={3}
+                    onChangeText={(s) => setGiftNum(String(s).replace(/\D/g, '').slice(0, 3))}
+                  />
+                  <TouchableOpacity
+                    style={[
+                      styles.sendGiftBtn,
+                      Platform.OS === 'ios' && { borderRadius: 22 },
+                      {
+                        backgroundColor:
+                          selectedGift && !giftSending
+                            ? liveSheetPalette.tint
+                            : Platform.OS === 'ios'
+                              ? palette.fill3
                               : liveSheetPalette.fill3,
+                      },
+                    ]}
+                    onPress={sendGift}
+                    disabled={!selectedGift || giftSending}
+                    activeOpacity={0.85}
+                  >
+                    <Text
+                      style={[
+                        styles.sendGiftText,
+                        {
+                          color:
+                            selectedGift && !giftSending
+                              ? liveSheetPalette.onTint
+                              : Platform.OS === 'ios'
+                                ? iosSheetInk
+                                : liveSheetPalette.labelTertiary,
+                          opacity:
+                            Platform.OS === 'ios' && !(selectedGift && !giftSending) ? 0.6 : 1,
                         },
                       ]}
-                      onPress={sendGift}
-                      disabled={!selectedGift || giftSending}
-                      activeOpacity={0.85}
                     >
-                      <Text
-                        style={[
-                          styles.sendGiftText,
-                          {
-                            color:
-                              selectedGift && !giftSending
-                                ? liveSheetPalette.onTint
-                                : liveSheetPalette.labelTertiary,
-                          },
-                        ]}
-                      >
-                        {giftSending
-                          ? t('发送中...')
-                          : selectedGift
-                            ? t('送出 · {count}', { count: selectedGiftTotal })
-                            : t('选择礼物')}
-                      </Text>
-                    </TouchableOpacity>
-                  )}
+                      {giftSending
+                        ? t('发送中...')
+                        : selectedGift
+                          ? t('送出 · {count}', { count: selectedGiftTotal })
+                          : t('选择礼物')}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
                 {!isGiftLandscape ? (
                   <TouchableOpacity
@@ -3245,23 +3166,19 @@ export default function MediaScreen() {
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
-                    style={[
-                      styles.giftPanel,
-                      {
-                        borderRadius: 28,
-                        borderCurve: 'continuous',
-                        borderTopWidth: 0,
-                        overflow: 'hidden',
-                        maxHeight: isGiftLandscape ? '92%' : '82%',
-                        marginLeft: Math.max(10, duoStageInsets.left),
-                        marginRight: Math.max(10, duoStageInsets.right),
-                        marginBottom: Math.max(10, insets.bottom),
-                        paddingBottom: isGiftLandscape ? 10 : 14,
-                        ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
-                      },
-                    ]}
+                    style={{
+                      paddingHorizontal: 16,
+                      paddingTop: 10,
+                      overflow: 'visible',
+                      maxHeight: isGiftLandscape ? '92%' : '82%',
+                      marginLeft: Math.max(10, duoStageInsets.left),
+                      marginRight: Math.max(10, duoStageInsets.right),
+                      marginBottom: Math.max(10, insets.bottom),
+                      paddingBottom: isGiftLandscape ? 10 : 14,
+                      ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
+                    }}
                   >
-                    {giftSheetBody}
+                    <GlassBackdropProvider>{giftSheetBody}</GlassBackdropProvider>
                   </LiquidGlassView>
                 ) : (
                   <View
@@ -3326,33 +3243,20 @@ export default function MediaScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={t('关闭')}
                     >
-                      {Platform.OS === 'ios' ? (
-                        <LiquidGlassView
-                          variant="regular"
-                          interactive
-                          borderRadius={18}
-                          style={[styles.sheetCloseBtn, { width: 36, height: 36, borderRadius: 18 }]}
-                        >
-                          <MaterialCommunityIcons
-                            name="close"
-                            size={18}
-                            color={iosSheetInk}
-                          />
-                        </LiquidGlassView>
-                      ) : (
-                        <View
-                          style={[
-                            styles.sheetCloseBtn,
-                            { backgroundColor: liveSheetPalette.fill2 },
-                          ]}
-                        >
-                          <MaterialCommunityIcons
-                            name="close"
-                            size={18}
-                            color={liveSheetPalette.labelSecondary}
-                          />
-                        </View>
-                      )}
+                      <View
+                        style={[
+                          styles.sheetCloseBtn,
+                          Platform.OS === 'ios'
+                            ? { width: 34, height: 34, borderRadius: 17, backgroundColor: palette.fill2 }
+                            : { backgroundColor: liveSheetPalette.fill2 },
+                        ]}
+                      >
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={18}
+                          color={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
+                        />
+                      </View>
                     </TouchableOpacity>
                   </View>
                   <Text
@@ -3391,7 +3295,18 @@ export default function MediaScreen() {
                           <TouchableOpacity
                             key={`${String(row.userId || row.id || 'u')}-${index}`}
                             activeOpacity={0.85}
-                            style={{ marginBottom: 8 }}
+                            style={[
+                              styles.rankRow,
+                              {
+                                marginBottom: 8,
+                                borderBottomWidth: 0,
+                                borderRadius: 16,
+                                borderCurve: 'continuous',
+                                paddingHorizontal: 12,
+                                paddingVertical: 10,
+                                backgroundColor: palette.fill2,
+                              },
+                            ]}
                             onPress={() => {
                               const nextProfile: UserProfileTarget = {
                                 userId: row.userId ? String(row.userId) : undefined,
@@ -3403,68 +3318,53 @@ export default function MediaScreen() {
                               setTimeout(() => setRankProfile(nextProfile), 260);
                             }}
                           >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={16}
+                            <Text
                               style={[
-                                styles.rankRow,
+                                styles.rankNo,
                                 {
-                                  borderBottomWidth: 0,
-                                  paddingHorizontal: 12,
-                                  paddingVertical: 10,
-                                  overflow: 'visible',
+                                  color: noColor,
+                                  fontSize: isTop3 ? 17 : 14,
+                                  fontWeight: isTop3 ? '900' : '700',
+                                  opacity: isTop3 ? 1 : 0.78,
                                 },
                               ]}
                             >
+                              {rankNum}
+                            </Text>
+                            {row.avatar ? (
+                              <NetworkImage
+                                source={{ uri: row.avatar }}
+                                style={[styles.rankAvatar, { backgroundColor: palette.fill3 }]}
+                                thumbnail={64}
+                              />
+                            ) : (
+                              <View
+                                style={[styles.rankAvatar, { backgroundColor: palette.fill3 }]}
+                              />
+                            )}
+                            <View style={styles.rankInfo}>
+                              <Text
+                                style={[styles.rankName, { color: iosSheetInk }]}
+                                numberOfLines={1}
+                              >
+                                {row.name}
+                              </Text>
                               <Text
                                 style={[
-                                  styles.rankNo,
-                                  {
-                                    color: noColor,
-                                    fontSize: isTop3 ? 17 : 14,
-                                    fontWeight: isTop3 ? '900' : '700',
-                                    opacity: isTop3 ? 1 : 0.78,
-                                  },
+                                  styles.rankValue,
+                                  { color: iosSheetInk, opacity: 0.78, fontWeight: '600' },
                                 ]}
+                                numberOfLines={1}
                               >
-                                {rankNum}
+                                {row.value ? t('贡献 {value}', { value: row.value }) : t('贡献用户')}
                               </Text>
-                              {row.avatar ? (
-                                <NetworkImage
-                                  source={{ uri: row.avatar }}
-                                  style={[styles.rankAvatar, { backgroundColor: 'rgba(255,255,255,0.16)' }]}
-                                  thumbnail={64}
-                                />
-                              ) : (
-                                <View
-                                  style={[styles.rankAvatar, { backgroundColor: 'rgba(255,255,255,0.16)' }]}
-                                />
-                              )}
-                              <View style={styles.rankInfo}>
-                                <Text
-                                  style={[styles.rankName, { color: iosSheetInk }]}
-                                  numberOfLines={1}
-                                >
-                                  {row.name}
-                                </Text>
-                                <Text
-                                  style={[
-                                    styles.rankValue,
-                                    { color: iosSheetInk, opacity: 0.78, fontWeight: '600' },
-                                  ]}
-                                  numberOfLines={1}
-                                >
-                                  {row.value ? t('贡献 {value}', { value: row.value }) : t('贡献用户')}
-                                </Text>
-                              </View>
-                              <MaterialCommunityIcons
-                                name="chevron-right"
-                                size={18}
-                                color={iosSheetInk}
-                                style={{ opacity: 0.65 }}
-                              />
-                            </LiquidGlassView>
+                            </View>
+                            <MaterialCommunityIcons
+                              name="chevron-right"
+                              size={18}
+                              color={iosSheetInk}
+                              style={{ opacity: 0.65 }}
+                            />
                           </TouchableOpacity>
                         );
                       }
@@ -3535,22 +3435,19 @@ export default function MediaScreen() {
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
-                    style={[
-                      styles.giftPanel,
-                      {
-                        borderRadius: 28,
-                        borderCurve: 'continuous',
-                        borderTopWidth: 0,
-                        overflow: 'hidden',
-                        marginLeft: Math.max(10, duoStageInsets.left),
-                        marginRight: Math.max(10, duoStageInsets.right),
-                        marginBottom: Math.max(10, insets.bottom),
-                        paddingBottom: 14,
-                        ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
-                      },
-                    ]}
+                    style={{
+                      maxHeight: '82%',
+                      paddingHorizontal: 16,
+                      paddingTop: 10,
+                      overflow: 'visible',
+                      marginLeft: Math.max(10, duoStageInsets.left),
+                      marginRight: Math.max(10, duoStageInsets.right),
+                      marginBottom: Math.max(10, insets.bottom),
+                      paddingBottom: 14,
+                      ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
+                    }}
                   >
-                    {rankSheetBody}
+                    <GlassBackdropProvider>{rankSheetBody}</GlassBackdropProvider>
                   </LiquidGlassView>
                 );
               }

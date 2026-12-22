@@ -1,6 +1,5 @@
 import React from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { FadeInView, ScalePressable } from '../../components/Motion';
 import { SectionTitle } from '../../components/SectionTitle';
@@ -74,13 +73,19 @@ export default React.memo(function QuickModule({
                   onPress={() => onPressItem(item)}
                   accessibilityRole="button"
                   accessibilityLabel={item.title}
-                  style={styles.quickCellInner}
+                  style={({ pressed }) => [styles.quickCellInner, pressed && { opacity: 0.78 }]}
                 >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={radii.lg}
-                    style={isTwoCol ? styles.iosLiquidChipWide : styles.iosLiquidChip}
+                  <View
+                    style={[
+                      isTwoCol ? styles.iosLiquidChipWide : styles.iosLiquidChip,
+                      {
+                        backgroundColor: palette.surface,
+                        borderColor: palette.hairline,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderRadius: radii.lg,
+                        borderCurve: 'continuous',
+                      },
+                    ]}
                   >
                     <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
                       <MaterialCommunityIcons
@@ -101,7 +106,7 @@ export default React.memo(function QuickModule({
                     >
                       {item.title}
                     </Text>
-                  </LiquidGlassView>
+                  </View>
                   {badgeNode}
                 </Pressable>
               </View>

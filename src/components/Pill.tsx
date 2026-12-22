@@ -8,6 +8,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { useInsideGlassBackdrop } from './GlassBackdropContext';
 import { GlassSurface } from './GlassSurface';
 import { ScalePressable } from './Motion';
 import { usePalette } from '../theme';
@@ -19,11 +20,14 @@ export interface PillProps {
   onPress?: () => void;
 
   accent?: boolean;
+  /** Opt-in native iOS Liquid Glass pill (for top-level switchers/filters only). */
+  glass?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
-export function Pill({ label, selected, onPress, accent, style }: PillProps) {
+export function Pill({ label, selected, onPress, accent, glass = false, style }: PillProps) {
   const palette = usePalette();
+  const insideGlass = useInsideGlassBackdrop();
 
   const solid = !!accent;
   const selectedGlass = !!selected && !accent;
@@ -44,7 +48,7 @@ export function Pill({ label, selected, onPress, accent, style }: PillProps) {
     </Text>
   );
 
-  if (Platform.OS === 'ios') {
+  if (Platform.OS === 'ios' && glass && !insideGlass) {
     const activeIos = solid || selectedGlass;
     return (
       <Pressable
@@ -60,7 +64,7 @@ export function Pill({ label, selected, onPress, accent, style }: PillProps) {
           interactive={!!onPress}
           borderRadius={18}
           tintColor={activeIos ? palette.tint : undefined}
-          style={[styles.box, styles.iosGlassBox]}
+          style={[styles.iosGlassBox]}
         >
           <Text
             numberOfLines={1}
@@ -133,6 +137,11 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   iosGlassBox: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'visible',
   },
 });

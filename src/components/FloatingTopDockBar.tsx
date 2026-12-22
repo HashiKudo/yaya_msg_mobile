@@ -172,7 +172,6 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
           <GlassSurface
             role="bar"
             radius={FLOATING_BAR_HEIGHT / 2}
-            frostedOnly={useFrosted}
             style={leftGlassStyle}
           >
             {entry.left}
@@ -203,7 +202,6 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       <GlassSurface
         role="bar"
         radius={FLOATING_BAR_HEIGHT / 2}
-        frostedOnly={useFrosted}
         style={[leftGlassStyle, styles.islandShadow]}
       >
         {entry.left}
@@ -238,19 +236,20 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
     >
       {leftNode}
       {showHorizontalRight ? (
-        Platform.OS === 'ios' && !useFrosted && !reduceTransparency ? (
+        Platform.OS === 'ios' && !reduceTransparency ? (
           <View style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}>
             <LiquidGlassView
               variant="regular"
               interactive
               borderRadius={FLOATING_BAR_HEIGHT / 2}
-              style={StyleSheet.absoluteFill}
-            />
-            <View style={styles.rightMorphClip}>
-              <Reanimated.View style={[styles.rightMorphRow, rightInnerAnimStyle]}>
-                {entry.right}
-              </Reanimated.View>
-            </View>
+              style={styles.rightMorphGlass}
+            >
+              <View style={styles.rightMorphClip}>
+                <Reanimated.View style={[styles.rightMorphRow, rightInnerAnimStyle]}>
+                  {entry.right}
+                </Reanimated.View>
+              </View>
+            </LiquidGlassView>
           </View>
         ) : (
           <View
@@ -381,6 +380,11 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   rightMorphShell: {
+    height: FLOATING_BAR_HEIGHT,
+    overflow: 'visible',
+  },
+  rightMorphGlass: {
+    width: '100%',
     height: FLOATING_BAR_HEIGHT,
     overflow: 'visible',
   },

@@ -19,6 +19,7 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { StatusBar } from 'expo-status-bar';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDuoLayout } from '../hooks/useDuoLayout';
 import { useMusicPlayerStore, LyricLine } from '../store/musicPlayerStore';
@@ -27,6 +28,12 @@ import { useUiStore } from '../store';
 import { MusicEngine, MUSIC_HTTP_HEADERS, getTrackPlayableUrlSync } from '../services/musicPlayer';
 import { lyricIndexAt, lyricTimeForIndex } from '../utils/lyrics';
 import CoverArt from './CoverArt';
+import { IosLiquidSheet } from './IosLiquidSheet';
+import {
+  LiquidGlassPopoverMenu,
+  measureAnchorRect,
+  type PopoverAnchorRect,
+} from './LiquidGlassPopoverMenu';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
 import { usePalette, radii, spacing, motion, fontFamily } from '../theme';
@@ -614,6 +621,8 @@ function FullScreenPlayerInner({
   const [lyricSize, setLyricSize] = useState(18);
   const [showQueue, setShowQueue] = useState(initialSheet === 'queue');
   const [showSleepSheet, setShowSleepSheet] = useState(false);
+  const [sleepAnchor, setSleepAnchor] = useState<PopoverAnchorRect | null>(null);
+  const sleepBtnRef = useRef<View | null>(null);
   const queueListRef = useRef<FlatList<any>>(null);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const coverScale = useRef(new Animated.Value(isPlaying ? 1 : 0.94)).current;
@@ -775,24 +784,50 @@ function FullScreenPlayerInner({
             <Icon name="chevron-down" size={28} color="#FFFFFF" />
           </ScalePressable>
 
-          <View style={styles.modeSegPill}>
-            <Pressable
-              onPress={() => setShowLyrics(false)}
-              style={[styles.modeSegTab, !showLyrics && styles.modeSegTabActive]}
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={18}
+              style={styles.modeSegPillIos}
             >
-              <Text style={[styles.modeSegText, !showLyrics && styles.modeSegTextActive]}>
-                {t('歌曲')}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setShowLyrics(true)}
-              style={[styles.modeSegTab, showLyrics && styles.modeSegTabActive]}
-            >
-              <Text style={[styles.modeSegText, showLyrics && styles.modeSegTextActive]}>
-                {t('歌词')}
-              </Text>
-            </Pressable>
-          </View>
+              <Pressable
+                onPress={() => setShowLyrics(false)}
+                style={[styles.modeSegTab, !showLyrics && styles.modeSegTabActive]}
+              >
+                <Text style={[styles.modeSegText, !showLyrics && styles.modeSegTextActive]}>
+                  {t('歌曲')}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setShowLyrics(true)}
+                style={[styles.modeSegTab, showLyrics && styles.modeSegTabActive]}
+              >
+                <Text style={[styles.modeSegText, showLyrics && styles.modeSegTextActive]}>
+                  {t('歌词')}
+                </Text>
+              </Pressable>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.modeSegPill}>
+              <Pressable
+                onPress={() => setShowLyrics(false)}
+                style={[styles.modeSegTab, !showLyrics && styles.modeSegTabActive]}
+              >
+                <Text style={[styles.modeSegText, !showLyrics && styles.modeSegTextActive]}>
+                  {t('歌曲')}
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setShowLyrics(true)}
+                style={[styles.modeSegTab, showLyrics && styles.modeSegTabActive]}
+              >
+                <Text style={[styles.modeSegText, showLyrics && styles.modeSegTextActive]}>
+                  {t('歌词')}
+                </Text>
+              </Pressable>
+            </View>
+          )}
 
           {showLyrics ? (
             <ScalePressable
@@ -996,21 +1031,28 @@ function FullScreenPlayerInner({
               </Text>
             </ScalePressable>
 
-            <ScalePressable
-              onPress={() => setShowSleepSheet(true)}
-              pressedScale={0.94}
-              style={[styles.utilPill, hasSleep && styles.utilPillActive]}
-            >
-              <Icon
-                name="timer-outline"
-                size={15}
-                color={hasSleep ? palette.tint : 'rgba(255,255,255,0.72)'}
-              />
-              <SleepCountdownBadge
-                sleepTimerEndAt={sleepTimerEndAt}
-                sleepAfterTrack={sleepAfterTrack}
-              />
-            </ScalePressable>
+            <View ref={sleepBtnRef} collapsable={false}>
+              <ScalePressable
+                onPress={() => {
+                  measureAnchorRect(sleepBtnRef.current, (rect) => {
+                    setSleepAnchor(rect);
+                    setShowSleepSheet(true);
+                  });
+                }}
+                pressedScale={0.94}
+                style={[styles.utilPill, hasSleep && styles.utilPillActive]}
+              >
+                <Icon
+                  name="timer-outline"
+                  size={15}
+                  color={hasSleep ? palette.tint : 'rgba(255,255,255,0.72)'}
+                />
+                <SleepCountdownBadge
+                  sleepTimerEndAt={sleepTimerEndAt}
+                  sleepAfterTrack={sleepAfterTrack}
+                />
+              </ScalePressable>
+            </View>
 
             {Platform.OS === 'android' ? (
               <ScalePressable
@@ -1071,246 +1113,416 @@ function FullScreenPlayerInner({
         </View>
       </Animated.View>
 
-      <Modal
-        visible={showQueue}
-        transparent
-        animationType="slide"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setShowQueue(false)}
-      >
-        <TouchableOpacity
-          style={styles.sheetMask}
-          activeOpacity={1}
-          onPress={() => setShowQueue(false)}
+      {Platform.OS === 'ios' ? (
+        <IosLiquidSheet
+          visible={showQueue}
+          onClose={() => setShowQueue(false)}
+          scrollable={false}
+          maxHeightRatio={0.78}
+          contentStyle={styles.iosQueueSheetContent}
         >
-          <View
-            style={[styles.queueSheet, { paddingBottom: Math.max(18, insets.bottom + 12) }]}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.sheetHandle} />
-            <View style={styles.queueHeader}>
-              <TouchableOpacity
-                onPress={() => scrollQueueToCurrent(true)}
-                activeOpacity={0.7}
-                style={styles.queueHeaderTitle}
-              >
-                <Icon name="playlist-music" size={19} color={palette.tint} />
-                <Text style={styles.queueHeaderText}>
-                  {t('播放队列')} ({queue.length})
-                </Text>
-              </TouchableOpacity>
-              <View style={styles.queueActions}>
-                <ScalePressable
-                  onPress={() => MusicEngine.cycleMode()}
-                  pressedScale={0.92}
-                  style={styles.queueActionPill}
-                >
-                  <Icon
-                    name={
-                      playMode === 'single'
-                        ? 'repeat-once'
-                        : playMode === 'random'
-                          ? 'shuffle-variant'
-                          : 'repeat'
-                    }
-                    size={15}
-                    color="rgba(255,255,255,0.85)"
-                  />
-                  <Text style={styles.queueActionPillText}>
-                    {playMode === 'single'
-                      ? t('单曲')
-                      : playMode === 'random'
-                        ? t('随机')
-                        : t('顺序')}
-                  </Text>
-                </ScalePressable>
-                <TouchableOpacity
-                  onPress={() => {
-                    MusicEngine.stop();
-                    useMusicPlayerStore.getState().clearQueue();
-                    setShowQueue(false);
-                    onClose();
-                  }}
-                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('清空')}
-                  style={styles.queueActionBtn}
-                >
-                  <Icon name="trash-can-outline" size={17} color="rgba(255,255,255,0.75)" />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => setShowQueue(false)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  activeOpacity={0.6}
-                  style={styles.queueActionBtn}
-                >
-                  <Icon name="close" size={17} color="rgba(255,255,255,0.75)" />
-                </TouchableOpacity>
-              </View>
-            </View>
-            <FlatList
-              ref={queueListRef}
-              data={queue}
-              extraData={`${currentIndex}:${fullyCachedSet.size}:${activeCacheUrl}`}
-              keyExtractor={(item, i) => String(item.musicId || item.id || i)}
-              initialNumToRender={14}
-              maxToRenderPerBatch={14}
-              getItemLayout={(_, index) => ({
-                length: QUEUE_ROW_HEIGHT,
-                offset: QUEUE_ROW_HEIGHT * index,
-                index,
-              })}
-              onScrollToIndexFailed={(info) => {
-                setTimeout(() => {
-                  queueListRef.current?.scrollToIndex({
-                    index: Math.min(info.index, Math.max(0, queue.length - 1)),
-                    animated: false,
-                  });
-                }, 80);
-              }}
-              renderItem={({ item, index }) => {
-                const active = index === currentIndex;
-                const id = String(item.musicId || item.id || index);
-                const rowUrl = getTrackPlayableUrlSync(item);
-                const rowCached = !!rowUrl && fullyCachedSet.has(rowUrl);
-                const cu = (item.coverUrl || item.cover || item.thumbPath || '') as string;
-                const uri = cu
-                  ? cu.startsWith('http')
-                    ? normalizeImageHost(cu)
-                    : `https://source.48.cn${cu.startsWith('/') ? cu : '/' + cu}`
-                  : undefined;
-                return (
-                  <View style={styles.queueItemRow}>
-                    <TouchableOpacity
-                      style={[styles.queueItem, active && styles.queueItemActive]}
-                      onPress={() => {
-                        void MusicEngine.playAt(index);
-                        setShowQueue(false);
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <CoverArt
-                        uri={uri}
-                        title={item.title || '♪'}
-                        size={42}
-                        borderRadius={10}
-                        thumbnail={110}
-                      />
-                      <View style={styles.queueInfo}>
-                        <Text
-                          style={[
-                            typography.subhead,
-                            { color: active ? palette.tint : '#FFFFFF', fontWeight: '700' },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {item.title || t('未知')}
-                        </Text>
-                        <Text
-                          style={[
-                            typography.caption1,
-                            { color: 'rgba(255,255,255,0.55)', marginTop: 2 },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {formatTrackSubtitle(item) || t('官方音乐')}
-                        </Text>
-                      </View>
-                      {rowCached ? <Icon name="check-circle" size={14} color="#34C759" /> : null}
-                      {active ? <Icon name="volume-high" size={18} color={palette.tint} /> : null}
-                    </TouchableOpacity>
-
-                    <Pressable
-                      onPress={() => {
-                        void MusicEngine.removeFromQueue(id).catch(() => {});
-                      }}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      style={({ pressed }) => [styles.queueRemove, pressed && { opacity: 0.5 }]}
-                    >
-                      <Icon name="close" size={17} color="rgba(255,255,255,0.5)" />
-                    </Pressable>
-                  </View>
-                );
-              }}
-            />
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      <Modal
-        visible={showSleepSheet}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setShowSleepSheet(false)}
-      >
-        <TouchableOpacity
-          style={styles.sheetMask}
-          activeOpacity={1}
-          onPress={() => setShowSleepSheet(false)}
-        >
-          <View
-            style={[styles.sleepSheet, { paddingBottom: Math.max(20, insets.bottom + 12) }]}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.sheetHandle} />
-            <Text style={styles.sleepSheetTitle}>{t('定时关闭')}</Text>
-            {[
-              {
-                label: t('关闭定时'),
-                active: !hasSleep,
-                onPress: () => useMusicPlayerStore.getState().clearSleepTimer(),
-              },
-              {
-                label: t('播完本首后暂停'),
-                active: sleepAfterTrack,
-                onPress: () => useMusicPlayerStore.getState().setSleepAfterTrack(true),
-              },
-              {
-                label: t('{min} 分钟后', { min: 15 }),
-                active: false,
-                onPress: () => useMusicPlayerStore.getState().setSleepTimer(15),
-              },
-              {
-                label: t('{min} 分钟后', { min: 30 }),
-                active: false,
-                onPress: () => useMusicPlayerStore.getState().setSleepTimer(30),
-              },
-              {
-                label: t('{min} 分钟后', { min: 60 }),
-                active: false,
-                onPress: () => useMusicPlayerStore.getState().setSleepTimer(60),
-              },
-            ].map((opt, idx) => (
+          <View style={styles.queueHeader}>
+            <TouchableOpacity
+              onPress={() => scrollQueueToCurrent(true)}
+              activeOpacity={0.7}
+              style={styles.queueHeaderTitle}
+            >
+              <Icon name="playlist-music" size={19} color={palette.tint} />
+              <Text style={[styles.queueHeaderText, { color: palette.label }]}>
+                {t('播放队列')} ({queue.length})
+              </Text>
+            </TouchableOpacity>
+            <View style={styles.queueActions}>
               <ScalePressable
-                key={idx}
-                onPress={() => {
-                  opt.onPress();
-                  setShowSleepSheet(false);
-                }}
-                pressedScale={0.98}
+                onPress={() => MusicEngine.cycleMode()}
+                pressedScale={0.92}
                 style={[
-                  styles.sleepOptRow,
-                  opt.active && { backgroundColor: 'rgba(255,255,255,0.08)' },
+                  styles.queueActionPill,
+                  {
+                    backgroundColor:
+                      palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)',
+                  },
                 ]}
               >
-                <Text
-                  style={[
-                    styles.sleepOptText,
-                    opt.active && { color: palette.tint, fontWeight: '700' },
-                  ]}
-                >
-                  {opt.label}
+                <Icon
+                  name={
+                    playMode === 'single'
+                      ? 'repeat-once'
+                      : playMode === 'random'
+                        ? 'shuffle-variant'
+                        : 'repeat'
+                  }
+                  size={15}
+                  color={palette.label}
+                />
+                <Text style={[styles.queueActionPillText, { color: palette.label }]}>
+                  {playMode === 'single'
+                    ? t('单曲')
+                    : playMode === 'random'
+                      ? t('随机')
+                      : t('顺序')}
                 </Text>
-                {opt.active ? <Icon name="check" size={18} color={palette.tint} /> : null}
               </ScalePressable>
-            ))}
+              <TouchableOpacity
+                onPress={() => {
+                  MusicEngine.stop();
+                  useMusicPlayerStore.getState().clearQueue();
+                  setShowQueue(false);
+                  onClose();
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={t('清空')}
+                style={[
+                  styles.queueActionBtn,
+                  {
+                    backgroundColor:
+                      palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)',
+                  },
+                ]}
+              >
+                <Icon name="trash-can-outline" size={17} color={palette.labelSecondary} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setShowQueue(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                activeOpacity={0.6}
+                style={[
+                  styles.queueActionBtn,
+                  {
+                    backgroundColor:
+                      palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)',
+                  },
+                ]}
+              >
+                <Icon name="close" size={17} color={palette.labelSecondary} />
+              </TouchableOpacity>
+            </View>
           </View>
-        </TouchableOpacity>
-      </Modal>
+          <FlatList
+            ref={queueListRef}
+            data={queue}
+            extraData={`${currentIndex}:${fullyCachedSet.size}:${activeCacheUrl}`}
+            keyExtractor={(item, i) => String(item.musicId || item.id || i)}
+            style={{ maxHeight: Math.max(240, Math.round(screenHeight * 0.56)) }}
+            initialNumToRender={14}
+            maxToRenderPerBatch={14}
+            getItemLayout={(_, index) => ({
+              length: QUEUE_ROW_HEIGHT,
+              offset: QUEUE_ROW_HEIGHT * index,
+              index,
+            })}
+            onScrollToIndexFailed={(info) => {
+              setTimeout(() => {
+                queueListRef.current?.scrollToIndex({
+                  index: Math.min(info.index, Math.max(0, queue.length - 1)),
+                  animated: false,
+                });
+              }, 80);
+            }}
+            renderItem={({ item, index }) => {
+              const active = index === currentIndex;
+              const id = String(item.musicId || item.id || index);
+              const rowUrl = getTrackPlayableUrlSync(item);
+              const rowCached = !!rowUrl && fullyCachedSet.has(rowUrl);
+              const cu = (item.coverUrl || item.cover || item.thumbPath || '') as string;
+              const uri = cu
+                ? cu.startsWith('http')
+                  ? normalizeImageHost(cu)
+                  : `https://source.48.cn${cu.startsWith('/') ? cu : '/' + cu}`
+                : undefined;
+              return (
+                <View style={styles.queueItemRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.queueItem,
+                      active && {
+                        backgroundColor:
+                          palette.name === 'dark'
+                            ? 'rgba(255,255,255,0.09)'
+                            : 'rgba(15,23,42,0.06)',
+                      },
+                    ]}
+                    onPress={() => {
+                      void MusicEngine.playAt(index);
+                      setShowQueue(false);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <CoverArt
+                      uri={uri}
+                      title={item.title || '♪'}
+                      size={42}
+                      borderRadius={10}
+                      thumbnail={110}
+                    />
+                    <View style={styles.queueInfo}>
+                      <Text
+                        style={[
+                          typography.subhead,
+                          { color: active ? palette.tint : palette.label, fontWeight: '700' },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {item.title || t('未知')}
+                      </Text>
+                      <Text
+                        style={[
+                          typography.caption1,
+                          { color: palette.labelSecondary, marginTop: 2 },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {formatTrackSubtitle(item) || t('官方音乐')}
+                      </Text>
+                    </View>
+                    {rowCached ? <Icon name="check-circle" size={14} color="#34C759" /> : null}
+                    {active ? <Icon name="volume-high" size={18} color={palette.tint} /> : null}
+                  </TouchableOpacity>
+
+                  <Pressable
+                    onPress={() => {
+                      void MusicEngine.removeFromQueue(id).catch(() => {});
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={({ pressed }) => [styles.queueRemove, pressed && { opacity: 0.5 }]}
+                  >
+                    <Icon name="close" size={17} color={palette.labelTertiary} />
+                  </Pressable>
+                </View>
+              );
+            }}
+          />
+        </IosLiquidSheet>
+      ) : (
+        <Modal
+          visible={showQueue}
+          transparent
+          animationType="slide"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setShowQueue(false)}
+        >
+          <TouchableOpacity
+            style={styles.sheetMask}
+            activeOpacity={1}
+            onPress={() => setShowQueue(false)}
+          >
+            <View
+              style={[styles.queueSheet, { paddingBottom: Math.max(18, insets.bottom + 12) }]}
+              onStartShouldSetResponder={() => true}
+            >
+              <View style={styles.sheetHandle} />
+              <View style={styles.queueHeader}>
+                <TouchableOpacity
+                  onPress={() => scrollQueueToCurrent(true)}
+                  activeOpacity={0.7}
+                  style={styles.queueHeaderTitle}
+                >
+                  <Icon name="playlist-music" size={19} color={palette.tint} />
+                  <Text style={styles.queueHeaderText}>
+                    {t('播放队列')} ({queue.length})
+                  </Text>
+                </TouchableOpacity>
+                <View style={styles.queueActions}>
+                  <ScalePressable
+                    onPress={() => MusicEngine.cycleMode()}
+                    pressedScale={0.92}
+                    style={styles.queueActionPill}
+                  >
+                    <Icon
+                      name={
+                        playMode === 'single'
+                          ? 'repeat-once'
+                          : playMode === 'random'
+                            ? 'shuffle-variant'
+                            : 'repeat'
+                      }
+                      size={15}
+                      color="rgba(255,255,255,0.85)"
+                    />
+                    <Text style={styles.queueActionPillText}>
+                      {playMode === 'single'
+                        ? t('单曲')
+                        : playMode === 'random'
+                          ? t('随机')
+                          : t('顺序')}
+                    </Text>
+                  </ScalePressable>
+                  <TouchableOpacity
+                    onPress={() => {
+                      MusicEngine.stop();
+                      useMusicPlayerStore.getState().clearQueue();
+                      setShowQueue(false);
+                      onClose();
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('清空')}
+                    style={styles.queueActionBtn}
+                  >
+                    <Icon name="trash-can-outline" size={17} color="rgba(255,255,255,0.75)" />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => setShowQueue(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    activeOpacity={0.6}
+                    style={styles.queueActionBtn}
+                  >
+                    <Icon name="close" size={17} color="rgba(255,255,255,0.75)" />
+                  </TouchableOpacity>
+                </View>
+              </View>
+              <FlatList
+                ref={queueListRef}
+                data={queue}
+                extraData={`${currentIndex}:${fullyCachedSet.size}:${activeCacheUrl}`}
+                keyExtractor={(item, i) => String(item.musicId || item.id || i)}
+                initialNumToRender={14}
+                maxToRenderPerBatch={14}
+                getItemLayout={(_, index) => ({
+                  length: QUEUE_ROW_HEIGHT,
+                  offset: QUEUE_ROW_HEIGHT * index,
+                  index,
+                })}
+                onScrollToIndexFailed={(info) => {
+                  setTimeout(() => {
+                    queueListRef.current?.scrollToIndex({
+                      index: Math.min(info.index, Math.max(0, queue.length - 1)),
+                      animated: false,
+                    });
+                  }, 80);
+                }}
+                renderItem={({ item, index }) => {
+                  const active = index === currentIndex;
+                  const id = String(item.musicId || item.id || index);
+                  const rowUrl = getTrackPlayableUrlSync(item);
+                  const rowCached = !!rowUrl && fullyCachedSet.has(rowUrl);
+                  const cu = (item.coverUrl || item.cover || item.thumbPath || '') as string;
+                  const uri = cu
+                    ? cu.startsWith('http')
+                      ? normalizeImageHost(cu)
+                      : `https://source.48.cn${cu.startsWith('/') ? cu : '/' + cu}`
+                    : undefined;
+                  return (
+                    <View style={styles.queueItemRow}>
+                      <TouchableOpacity
+                        style={[styles.queueItem, active && styles.queueItemActive]}
+                        onPress={() => {
+                          void MusicEngine.playAt(index);
+                          setShowQueue(false);
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <CoverArt
+                          uri={uri}
+                          title={item.title || '♪'}
+                          size={42}
+                          borderRadius={10}
+                          thumbnail={110}
+                        />
+                        <View style={styles.queueInfo}>
+                          <Text
+                            style={[
+                              typography.subhead,
+                              { color: active ? palette.tint : '#FFFFFF', fontWeight: '700' },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {item.title || t('未知')}
+                          </Text>
+                          <Text
+                            style={[
+                              typography.caption1,
+                              { color: 'rgba(255,255,255,0.55)', marginTop: 2 },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {formatTrackSubtitle(item) || t('官方音乐')}
+                          </Text>
+                        </View>
+                        {rowCached ? <Icon name="check-circle" size={14} color="#34C759" /> : null}
+                        {active ? <Icon name="volume-high" size={18} color={palette.tint} /> : null}
+                      </TouchableOpacity>
+
+                      <Pressable
+                        onPress={() => {
+                          void MusicEngine.removeFromQueue(id).catch(() => {});
+                        }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        style={({ pressed }) => [styles.queueRemove, pressed && { opacity: 0.5 }]}
+                      >
+                        <Icon name="close" size={17} color="rgba(255,255,255,0.5)" />
+                      </Pressable>
+                    </View>
+                  );
+                }}
+              />
+            </View>
+          </TouchableOpacity>
+        </Modal>
+      )}
+
+      <LiquidGlassPopoverMenu
+        visible={showSleepSheet}
+        onClose={() => setShowSleepSheet(false)}
+        anchor={sleepAnchor}
+        title={t('定时关闭')}
+        align="center"
+        placement="above"
+        width={228}
+        items={[
+          {
+            key: 'off',
+            label: t('关闭定时'),
+            icon: 'timer-off-outline',
+            selected: !hasSleep,
+            onPress: () => {
+              useMusicPlayerStore.getState().clearSleepTimer();
+              setShowSleepSheet(false);
+            },
+          },
+          {
+            key: 'after-track',
+            label: t('播完本首后暂停'),
+            icon: 'music-note-off-outline',
+            selected: sleepAfterTrack,
+            onPress: () => {
+              useMusicPlayerStore.getState().setSleepAfterTrack(true);
+              setShowSleepSheet(false);
+            },
+          },
+          {
+            key: '15m',
+            label: t('{min} 分钟后', { min: 15 }),
+            icon: 'timer-outline',
+            onPress: () => {
+              useMusicPlayerStore.getState().setSleepTimer(15);
+              setShowSleepSheet(false);
+            },
+          },
+          {
+            key: '30m',
+            label: t('{min} 分钟后', { min: 30 }),
+            icon: 'timer-outline',
+            onPress: () => {
+              useMusicPlayerStore.getState().setSleepTimer(30);
+              setShowSleepSheet(false);
+            },
+          },
+          {
+            key: '60m',
+            label: t('{min} 分钟后', { min: 60 }),
+            icon: 'timer-outline',
+            onPress: () => {
+              useMusicPlayerStore.getState().setSleepTimer(60);
+              setShowSleepSheet(false);
+            },
+          },
+        ]}
+      />
     </View>
   );
 }
@@ -1406,6 +1618,13 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     padding: 3,
     gap: 2,
+  },
+  modeSegPillIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    gap: 2,
+    overflow: 'visible',
   },
   modeSegTab: {
     paddingHorizontal: 14,
@@ -1796,35 +2015,8 @@ const styles = StyleSheet.create({
     marginRight: spacing.xs,
   },
   queueInfo: { flex: 1, minWidth: 0 },
-  sleepSheet: {
-    backgroundColor: 'rgba(22,23,31,0.98)',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(255,255,255,0.14)',
-    borderTopLeftRadius: radii.sheet,
-    borderTopRightRadius: radii.sheet,
-    borderCurve: 'continuous',
-    paddingHorizontal: 18,
-  },
-  sleepSheetTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    paddingVertical: 10,
-  },
-  sleepOptRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    marginBottom: 4,
-  },
-  sleepOptText: {
-    color: 'rgba(255,255,255,0.88)',
-    fontSize: 15,
-    fontFamily: fontFamily.system,
+  iosQueueSheetContent: {
+    paddingHorizontal: 0,
+    paddingBottom: 12,
   },
 });

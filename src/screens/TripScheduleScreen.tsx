@@ -294,41 +294,19 @@ export default function TripScheduleScreen() {
               {title}
             </Text>
             {hasValidTime ? (
-              Platform.OS === 'ios' ? (
-                <ScalePressable
-                  pressedScale={0.93}
-                  onPress={() => void handleAddToCalendar(item)}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('加入日历')}
-                >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={16}
-                    style={[styles.calendarBtn, styles.calendarBtnIos]}
-                  >
-                    <MaterialCommunityIcons name="calendar-plus" size={14} color={palette.tint} />
-                    <Text style={[styles.calendarBtnText, { color: palette.tint }]}>
-                      {t('加入日历')}
-                    </Text>
-                  </LiquidGlassView>
-                </ScalePressable>
-              ) : (
-                <ScalePressable
-                  pressedScale={0.93}
-                  onPress={() => void handleAddToCalendar(item)}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('加入日历')}
-                  style={[styles.calendarBtn, { backgroundColor: palette.tintSoft }]}
-                >
-                  <MaterialCommunityIcons name="calendar-plus" size={14} color={palette.tint} />
-                  <Text style={[styles.calendarBtnText, { color: palette.tint }]}>
-                    {t('加入日历')}
-                  </Text>
-                </ScalePressable>
-              )
+              <ScalePressable
+                pressedScale={0.93}
+                onPress={() => void handleAddToCalendar(item)}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                accessibilityRole="button"
+                accessibilityLabel={t('加入日历')}
+                style={[styles.calendarBtn, { backgroundColor: palette.tintSoft }]}
+              >
+                <MaterialCommunityIcons name="calendar-plus" size={14} color={palette.tint} />
+                <Text style={[styles.calendarBtnText, { color: palette.tint }]}>
+                  {t('加入日历')}
+                </Text>
+              </ScalePressable>
             ) : null}
           </View>
           {when ? (
@@ -591,11 +569,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderCurve: 'continuous',
     flexShrink: 0,
-  },
-  calendarBtnIos: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    overflow: 'visible',
   },
   calendarBtnText: {
     fontSize: 11.5,

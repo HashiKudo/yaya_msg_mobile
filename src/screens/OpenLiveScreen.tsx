@@ -28,6 +28,7 @@ import ScreenHeader from '../components/ScreenHeader';
 import { HeaderAction } from '../components/HeaderAction';
 import { Skeleton } from '../components/Skeleton';
 import { EmptyState, ErrorState } from '../components/StateViews';
+import { GlassBackdropProvider } from '../components/GlassBackdropContext';
 import { GlassSurface } from '../components/GlassSurface';
 import pocketApi from '../api/pocket48';
 import { translate, useI18n } from '../i18n';
@@ -297,33 +298,12 @@ const OpenLiveCard = React.memo(function OpenLiveCard({
           accessibilityRole="button"
           accessibilityLabel={playLabel}
           onPress={handlePlay}
-          style={
-            Platform.OS === 'ios'
-              ? undefined
-              : [styles.actionPill, { backgroundColor: palette.tintSoft }]
-          }
+          style={[styles.actionPill, { backgroundColor: palette.tintSoft }]}
         >
-          {Platform.OS === 'ios' ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={17}
-              tintColor={palette.tintSoft}
-              style={styles.actionPillIos}
-            >
-              <MaterialCommunityIcons name="play" size={14} color={palette.tint} />
-              <Text style={[styles.actionText, { color: palette.tint }]} numberOfLines={1}>
-                {playLabel}
-              </Text>
-            </LiquidGlassView>
-          ) : (
-            <>
-              <MaterialCommunityIcons name="play" size={14} color={palette.tint} />
-              <Text style={[styles.actionText, { color: palette.tint }]} numberOfLines={1}>
-                {playLabel}
-              </Text>
-            </>
-          )}
+          <MaterialCommunityIcons name="play" size={14} color={palette.tint} />
+          <Text style={[styles.actionText, { color: palette.tint }]} numberOfLines={1}>
+            {playLabel}
+          </Text>
         </ScalePressable>
 
         <ScalePressable
@@ -332,32 +312,12 @@ const OpenLiveCard = React.memo(function OpenLiveCard({
           accessibilityRole="button"
           accessibilityLabel={downloadLabel}
           onPress={handleDownload}
-          style={
-            Platform.OS === 'ios'
-              ? undefined
-              : [styles.actionPill, { backgroundColor: palette.fill2 }]
-          }
+          style={[styles.actionPill, { backgroundColor: palette.fill2 }]}
         >
-          {Platform.OS === 'ios' ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={17}
-              style={styles.actionPillIos}
-            >
-              <MaterialCommunityIcons name="download-outline" size={14} color={palette.label} />
-              <Text style={[styles.actionText, { color: palette.label }]} numberOfLines={1}>
-                {downloadLabel}
-              </Text>
-            </LiquidGlassView>
-          ) : (
-            <>
-              <MaterialCommunityIcons name="download-outline" size={14} color={palette.label} />
-              <Text style={[styles.actionText, { color: palette.label }]} numberOfLines={1}>
-                {downloadLabel}
-              </Text>
-            </>
-          )}
+          <MaterialCommunityIcons name="download-outline" size={14} color={palette.label} />
+          <Text style={[styles.actionText, { color: palette.label }]} numberOfLines={1}>
+            {downloadLabel}
+          </Text>
         </ScalePressable>
 
         <ScalePressable
@@ -366,32 +326,12 @@ const OpenLiveCard = React.memo(function OpenLiveCard({
           accessibilityRole="button"
           accessibilityLabel={participantsLabel}
           onPress={handleParticipants}
-          style={
-            Platform.OS === 'ios'
-              ? undefined
-              : [styles.actionPill, { backgroundColor: palette.fill2 }]
-          }
+          style={[styles.actionPill, { backgroundColor: palette.fill2 }]}
         >
-          {Platform.OS === 'ios' ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={17}
-              style={styles.actionPillIos}
-            >
-              <MaterialCommunityIcons name="account-group-outline" size={14} color={palette.label} />
-              <Text style={[styles.actionText, { color: palette.label }]} numberOfLines={1}>
-                {participantsLabel}
-              </Text>
-            </LiquidGlassView>
-          ) : (
-            <>
-              <MaterialCommunityIcons name="account-group-outline" size={14} color={palette.label} />
-              <Text style={[styles.actionText, { color: palette.label }]} numberOfLines={1}>
-                {participantsLabel}
-              </Text>
-            </>
-          )}
+          <MaterialCommunityIcons name="account-group-outline" size={14} color={palette.label} />
+          <Text style={[styles.actionText, { color: palette.label }]} numberOfLines={1}>
+            {participantsLabel}
+          </Text>
         </ScalePressable>
 
         {item.msgTime > 0 && isCalendarExportAvailable ? (
@@ -401,32 +341,13 @@ const OpenLiveCard = React.memo(function OpenLiveCard({
             accessibilityRole="button"
             accessibilityLabel={calendarLabel}
             onPress={handleCalendar}
-            style={
-              Platform.OS === 'ios'
-                ? undefined
-                : [styles.iconActionPill, { backgroundColor: palette.fill2 }]
-            }
+            style={[styles.iconActionPill, { backgroundColor: palette.fill2 }]}
           >
-            {Platform.OS === 'ios' ? (
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={17}
-                style={styles.iconActionPillIos}
-              >
-                <MaterialCommunityIcons
-                  name="calendar-plus"
-                  size={15}
-                  color={palette.labelSecondary}
-                />
-              </LiquidGlassView>
-            ) : (
-              <MaterialCommunityIcons
-                name="calendar-plus"
-                size={15}
-                color={palette.labelSecondary}
-              />
-            )}
+            <MaterialCommunityIcons
+              name="calendar-plus"
+              size={15}
+              color={palette.labelSecondary}
+            />
           </ScalePressable>
         ) : null}
       </View>
@@ -1010,59 +931,63 @@ export default function OpenLiveScreen() {
                 }
                 style={styles.participantsSheetIos}
               >
-                <View style={[styles.sheetGrabber, { backgroundColor: palette.fill3 }]} />
-                <View style={styles.participantsHeader}>
-                  <View style={styles.participantsTitleStack}>
-                    <Text
-                      style={[styles.participantsTitleMain, { color: palette.label }]}
-                      numberOfLines={2}
-                    >
-                      {participants?.title}
-                    </Text>
-                    <Text
-                      style={[styles.participantsTitleSub, { color: palette.labelSecondary }]}
-                      numberOfLines={1}
-                    >
-                      {participantsLabel}
-                    </Text>
-                  </View>
-                  <ScalePressable
-                    pressedScale={0.88}
-                    hitSlop={6}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('关闭')}
-                    onPress={closeParticipants}
-                  >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={18}
-                      style={styles.closeBtnIos}
+                <GlassBackdropProvider>
+                  <View style={[styles.sheetGrabber, { backgroundColor: palette.fill3 }]} />
+                  <View style={styles.participantsHeader}>
+                    <View style={styles.participantsTitleStack}>
+                      <Text
+                        style={[styles.participantsTitleMain, { color: palette.label }]}
+                        numberOfLines={2}
+                      >
+                        {participants?.title}
+                      </Text>
+                      <Text
+                        style={[styles.participantsTitleSub, { color: palette.labelSecondary }]}
+                        numberOfLines={1}
+                      >
+                        {participantsLabel}
+                      </Text>
+                    </View>
+                    <ScalePressable
+                      pressedScale={0.88}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('关闭')}
+                      onPress={closeParticipants}
+                      style={[
+                        styles.closeBtn,
+                        {
+                          backgroundColor:
+                            palette.name === 'dark'
+                              ? 'rgba(255,255,255,0.12)'
+                              : 'rgba(15,23,42,0.08)',
+                        },
+                      ]}
                     >
                       <MaterialCommunityIcons name="close" size={20} color={palette.label} />
-                    </LiquidGlassView>
-                  </ScalePressable>
-                </View>
-                {participants?.loading ? (
-                  <ActivityIndicator color={palette.tint} style={styles.participantsSpinner} />
-                ) : participants?.error ? (
-                  <Text style={[styles.participantsMessage, { color: palette.labelSecondary }]}>
-                    {participants.error}
-                  </Text>
-                ) : participants?.rows.length ? (
-                  <PerfFlatList
-                    data={participants.rows}
-                    keyExtractor={participantKeyExtractor}
-                    renderItem={renderParticipantItem}
-                    initialNumToRender={12}
-                    maxToRenderPerBatch={12}
-                    windowSize={5}
-                  />
-                ) : (
-                  <Text style={[styles.participantsMessage, { color: palette.labelSecondary }]}>
-                    {t('暂无参与成员数据')}
-                  </Text>
-                )}
+                    </ScalePressable>
+                  </View>
+                  {participants?.loading ? (
+                    <ActivityIndicator color={palette.tint} style={styles.participantsSpinner} />
+                  ) : participants?.error ? (
+                    <Text style={[styles.participantsMessage, { color: palette.labelSecondary }]}>
+                      {participants.error}
+                    </Text>
+                  ) : participants?.rows.length ? (
+                    <PerfFlatList
+                      data={participants.rows}
+                      keyExtractor={participantKeyExtractor}
+                      renderItem={renderParticipantItem}
+                      initialNumToRender={12}
+                      maxToRenderPerBatch={12}
+                      windowSize={5}
+                    />
+                  ) : (
+                    <Text style={[styles.participantsMessage, { color: palette.labelSecondary }]}>
+                      {t('暂无参与成员数据')}
+                    </Text>
+                  )}
+                </GlassBackdropProvider>
               </LiquidGlassView>
             </View>
           ) : (
@@ -1205,27 +1130,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderCurve: 'continuous',
   },
-  actionPillIos: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    minHeight: 34,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
   iconActionPill: {
     minWidth: 34,
     minHeight: 34,
     paddingHorizontal: 9,
     borderRadius: 999,
     borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconActionPillIos: {
-    minWidth: 34,
-    minHeight: 34,
-    paddingHorizontal: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1313,12 +1223,6 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 18,
     borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnIos: {
-    width: 36,
-    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },

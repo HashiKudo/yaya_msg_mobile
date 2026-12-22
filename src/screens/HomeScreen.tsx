@@ -1269,7 +1269,6 @@ export default function HomeScreen() {
     <View style={[styles.outer, { backgroundColor: getPageBackground() }]}>
       <FloatingTabHeader
         left={headerLeft}
-        leftStyle={Platform.OS === 'ios' ? styles.headerBrandGlass : undefined}
         right={headerRight}
         topFade
       />

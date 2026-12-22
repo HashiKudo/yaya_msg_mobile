@@ -9,7 +9,6 @@ import {
   View,
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { IosLiquidSheet } from './IosLiquidSheet';
 import { ScalePressable } from './Motion';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
@@ -58,6 +57,8 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
   onReset,
 }: MemberDbFilterSheetProps) {
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const iosSubtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
@@ -96,22 +97,6 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
       </>
     );
 
-    if (isIos) {
-      return (
-        <ScalePressable key={key} pressedScale={0.94} onPress={onPress}>
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={17}
-            tintColor={active ? palette.tint : undefined}
-            style={[styles.chip, styles.chipIos]}
-          >
-            {inner}
-          </LiquidGlassView>
-        </ScalePressable>
-      );
-    }
-
     return (
       <ScalePressable
         key={key}
@@ -119,10 +104,15 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
         onPress={onPress}
         style={[
           styles.chip,
-          {
-            backgroundColor: active ? palette.tint : palette.fill2,
-            borderColor: active ? palette.tint : palette.hairline,
-          },
+          isIos
+            ? {
+                backgroundColor: active ? palette.tint : iosSubtleFill,
+                borderWidth: 0,
+              }
+            : {
+                backgroundColor: active ? palette.tint : palette.fill2,
+                borderColor: active ? palette.tint : palette.hairline,
+              },
         ]}
       >
         {inner}
@@ -135,52 +125,33 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Text style={[styles.title, { color: palette.label }]}>{t('筛选成员')}</Text>
-          {isIos ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive={false}
-              borderRadius={12}
-              style={styles.countBadgeIos}
-            >
-              <Text style={[styles.countBadgeText, { color: palette.labelSecondary }]}>
-                {t('{count} 位', { count: resultCount })}
-              </Text>
-            </LiquidGlassView>
-          ) : (
-            <View style={[styles.countBadgeAndroid, { backgroundColor: palette.fill2 }]}>
-              <Text style={[styles.countBadgeText, { color: palette.labelSecondary }]}>
-                {t('{count} 位', { count: resultCount })}
-              </Text>
-            </View>
-          )}
+          <View
+            style={[
+              styles.countBadge,
+              { backgroundColor: isIos ? iosSubtleFill : palette.fill2 },
+            ]}
+          >
+            <Text style={[styles.countBadgeText, { color: palette.labelSecondary }]}>
+              {t('{count} 位', { count: resultCount })}
+            </Text>
+          </View>
         </View>
-        {isIos ? (
-          <ScalePressable
-            pressedScale={0.92}
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel={t('关闭')}
-          >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={18}
-              style={styles.closeBtnIos}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-            </LiquidGlassView>
-          </ScalePressable>
-        ) : (
-          <ScalePressable
-            pressedScale={0.92}
-            onPress={onClose}
-            style={[styles.closeBtnAndroid, { backgroundColor: palette.fill2 }]}
-            accessibilityRole="button"
-            accessibilityLabel={t('关闭')}
-          >
-            <MaterialCommunityIcons name="close" size={18} color={palette.labelSecondary} />
-          </ScalePressable>
-        )}
+        <ScalePressable
+          pressedScale={0.92}
+          onPress={onClose}
+          style={[
+            isIos ? styles.closeBtnIos : styles.closeBtnAndroid,
+            { backgroundColor: isIos ? iosSubtleFill : palette.fill2 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={t('关闭')}
+        >
+          <MaterialCommunityIcons
+            name="close"
+            size={18}
+            color={isIos ? palette.label : palette.labelSecondary}
+          />
+        </ScalePressable>
       </View>
 
       <ScrollView
@@ -241,67 +212,34 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
       </ScrollView>
 
       <View style={styles.footer}>
-        {isIos ? (
-          <>
-            <ScalePressable
-              style={styles.footerResetWrap}
-              pressedScale={0.96}
-              disabled={!hasActiveFilters}
-              onPress={onReset}
-            >
-              <LiquidGlassView
-                variant="regular"
-                interactive={hasActiveFilters}
-                borderRadius={20}
-                style={[
-                  styles.footerBtn,
-                  styles.footerBtnIos,
-                  !hasActiveFilters && styles.footerDisabled,
-                ]}
-              >
-                <Text style={[styles.footerBtnText, { color: palette.label }]}>{t('重置')}</Text>
-              </LiquidGlassView>
-            </ScalePressable>
-            <ScalePressable style={styles.footerDoneWrap} pressedScale={0.96} onPress={onClose}>
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={20}
-                tintColor={palette.tint}
-                style={[styles.footerBtn, styles.footerBtnIos]}
-              >
-                <Text style={[styles.footerBtnText, { color: palette.onTint }]}>{t('完成')}</Text>
-              </LiquidGlassView>
-            </ScalePressable>
-          </>
-        ) : (
-          <>
-            <ScalePressable
-              style={[
-                styles.footerResetWrap,
-                styles.footerBtn,
-                { backgroundColor: palette.fill2, borderColor: palette.hairline },
-                !hasActiveFilters && styles.footerDisabled,
-              ]}
-              pressedScale={0.96}
-              disabled={!hasActiveFilters}
-              onPress={onReset}
-            >
-              <Text style={[styles.footerBtnText, { color: palette.label }]}>{t('重置')}</Text>
-            </ScalePressable>
-            <ScalePressable
-              style={[
-                styles.footerDoneWrap,
-                styles.footerBtn,
-                { backgroundColor: palette.tint, borderColor: palette.tint },
-              ]}
-              pressedScale={0.96}
-              onPress={onClose}
-            >
-              <Text style={[styles.footerBtnText, { color: palette.onTint }]}>{t('完成')}</Text>
-            </ScalePressable>
-          </>
-        )}
+        <ScalePressable
+          style={[
+            styles.footerResetWrap,
+            styles.footerBtn,
+            isIos
+              ? { backgroundColor: iosSubtleFill, borderWidth: 0 }
+              : { backgroundColor: palette.fill2, borderColor: palette.hairline },
+            !hasActiveFilters && styles.footerDisabled,
+          ]}
+          pressedScale={0.96}
+          disabled={!hasActiveFilters}
+          onPress={onReset}
+        >
+          <Text style={[styles.footerBtnText, { color: palette.label }]}>{t('重置')}</Text>
+        </ScalePressable>
+        <ScalePressable
+          style={[
+            styles.footerDoneWrap,
+            styles.footerBtn,
+            isIos
+              ? { backgroundColor: palette.tint, borderWidth: 0 }
+              : { backgroundColor: palette.tint, borderColor: palette.tint },
+          ]}
+          pressedScale={0.96}
+          onPress={onClose}
+        >
+          <Text style={[styles.footerBtnText, { color: palette.onTint }]}>{t('完成')}</Text>
+        </ScalePressable>
       </View>
     </View>
   );
@@ -377,14 +315,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.2,
   },
-  countBadgeIos: {
-    height: 24,
-    paddingHorizontal: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
-  countBadgeAndroid: {
+  countBadge: {
     height: 24,
     paddingHorizontal: 9,
     borderRadius: 12,
@@ -402,9 +333,10 @@ const styles = StyleSheet.create({
   closeBtnIos: {
     width: 36,
     height: 36,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   closeBtnAndroid: {
     width: 32,
@@ -450,11 +382,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
   },
-  chipIos: {
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    overflow: 'visible',
-  },
   chipText: {
     fontSize: 13,
     fontFamily: fontFamily.system,
@@ -480,11 +407,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  footerBtnIos: {
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    overflow: 'visible',
   },
   footerDisabled: {
     opacity: 0.45,

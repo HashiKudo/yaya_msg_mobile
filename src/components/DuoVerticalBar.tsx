@@ -745,20 +745,25 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
                     variant="regular"
                     interactive
                     borderRadius={capsuleRadius}
-                    style={StyleSheet.absoluteFill}
-                  />
-                  <View
-                    style={[
-                      styles.toolbarMorphClip,
-                      {
-                        borderRadius: capsuleRadius,
-                        paddingVertical: toolbarPadV,
-                        paddingHorizontal: BAR_PAD,
-                      },
-                    ]}
+                    style={{
+                      width: barWidth,
+                      height: targetToolbarH > 0 ? targetToolbarH : barWidth,
+                      overflow: 'visible',
+                    }}
                   >
-                    {toolbarContent}
-                  </View>
+                    <View
+                      style={[
+                        styles.toolbarMorphClip,
+                        {
+                          borderRadius: capsuleRadius,
+                          paddingVertical: toolbarPadV,
+                          paddingHorizontal: BAR_PAD,
+                        },
+                      ]}
+                    >
+                      {toolbarContent}
+                    </View>
+                  </LiquidGlassView>
                 </View>
               ) : (
                 <GlassSurface
@@ -776,7 +781,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
         if (useNativeLiquidGlass) {
           return (
             <LiquidGlassContainer
-              spacing={useSeparateToolbarCircles ? 0 : 12}
+              spacing={12}
               pointerEvents="box-none"
               style={[styles.topGroup, { gap: topGroupGap }]}
             >

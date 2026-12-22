@@ -16,7 +16,6 @@ import Reanimated, {
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { IosLiquidSheet } from './IosLiquidSheet';
 import { ScalePressable } from './Motion';
@@ -286,6 +285,9 @@ function FlipFunReportModal({
   onClose,
 }: FlipFunReportModalProps) {
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const iosCardBg = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.055)';
+  const iosSubtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
 
@@ -480,21 +482,14 @@ function FlipFunReportModal({
   const animKey = `${visible ? 1 : 0}-${loadedCount}-${scopedMemberName || 'all'}`;
 
   const renderSectionCard = (children: React.ReactNode, key?: string) => {
-    if (Platform.OS === 'ios') {
-      return (
-        <LiquidGlassView
-          key={key}
-          variant="regular"
-          interactive={false}
-          borderRadius={18}
-          style={[styles.sectionCard, styles.iosGlassCard]}
-        >
-          {children}
-        </LiquidGlassView>
-      );
-    }
     return (
-      <View key={key} style={[styles.sectionCard, { backgroundColor: palette.fill2 }]}>
+      <View
+        key={key}
+        style={[
+          styles.sectionCard,
+          { backgroundColor: Platform.OS === 'ios' ? iosCardBg : palette.fill2 },
+        ]}
+      >
         {children}
       </View>
     );
@@ -503,67 +498,47 @@ function FlipFunReportModal({
   const reportBody = (
     <>
       {/* 统计口径与全量加载 */}
-      {Platform.OS === 'ios' ? (
-        <LiquidGlassView
-          variant="regular"
-          interactive={false}
-          borderRadius={16}
-          style={[styles.scopeRow, styles.iosGlassCard]}
-        >
-          <Text style={[styles.scopeText, { color: palette.labelSecondary }]}>
-            {hasMore
-              ? t('基于已加载的 {count} 条记录', { count: loadedCount })
-              : t('已统计全部 {count} 条记录', { count: loadedCount })}
-          </Text>
-          {hasMore ? (
-            <ScalePressable
-              pressedScale={0.94}
-              disabled={loadingAll}
-              onPress={onLoadAll}
-            >
-              <LiquidGlassView
-                variant="regular"
-                interactive={!loadingAll}
-                borderRadius={15}
-                tintColor={palette.tint}
-                style={styles.loadAllBtn}
+      <View
+        style={[
+          styles.scopeRow,
+          { backgroundColor: Platform.OS === 'ios' ? iosCardBg : palette.fill2 },
+        ]}
+      >
+        <Text style={[styles.scopeText, { color: palette.labelSecondary }]}>
+          {hasMore
+            ? t('基于已加载的 {count} 条记录', { count: loadedCount })
+            : t('已统计全部 {count} 条记录', { count: loadedCount })}
+        </Text>
+        {hasMore ? (
+          <ScalePressable
+            pressedScale={0.94}
+            disabled={loadingAll}
+            onPress={onLoadAll}
+            style={[
+              styles.loadAllBtn,
+              {
+                backgroundColor: Platform.OS === 'ios' ? palette.tint : palette.tintSoft,
+              },
+            ]}
+          >
+            {loadingAll ? (
+              <ActivityIndicator
+                size="small"
+                color={Platform.OS === 'ios' ? palette.onTint : palette.tint}
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.loadAllText,
+                  { color: Platform.OS === 'ios' ? palette.onTint : palette.tint },
+                ]}
               >
-                {loadingAll ? (
-                  <ActivityIndicator size="small" color={palette.onTint} />
-                ) : (
-                  <Text style={[styles.loadAllText, { color: palette.onTint }]}>
-                    {t('加载全部')}
-                  </Text>
-                )}
-              </LiquidGlassView>
-            </ScalePressable>
-          ) : null}
-        </LiquidGlassView>
-      ) : (
-        <View style={[styles.scopeRow, { backgroundColor: palette.fill2 }]}>
-          <Text style={[styles.scopeText, { color: palette.labelSecondary }]}>
-            {hasMore
-              ? t('基于已加载的 {count} 条记录', { count: loadedCount })
-              : t('已统计全部 {count} 条记录', { count: loadedCount })}
-          </Text>
-          {hasMore ? (
-            <ScalePressable
-              pressedScale={0.94}
-              disabled={loadingAll}
-              onPress={onLoadAll}
-              style={[styles.loadAllBtn, { backgroundColor: palette.tintSoft }]}
-            >
-              {loadingAll ? (
-                <ActivityIndicator size="small" color={palette.tint} />
-              ) : (
-                <Text style={[styles.loadAllText, { color: palette.tint }]}>
-                  {t('加载全部')}
-                </Text>
-              )}
-            </ScalePressable>
-          ) : null}
-        </View>
-      )}
+                {t('加载全部')}
+              </Text>
+            )}
+          </ScalePressable>
+        ) : null}
+      </View>
 
       {/* 单成员专属记录 */}
       {bond
@@ -858,65 +833,51 @@ function FlipFunReportModal({
             <>
               <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('记录特征')}</Text>
               <View style={styles.traitsGrid}>
-                {stats.traits.map((tr) =>
-                  Platform.OS === 'ios' ? (
-                    <LiquidGlassView
-                      key={tr.id}
-                      variant="regular"
-                      interactive={false}
-                      borderRadius={14}
-                      style={[styles.traitCard, styles.iosGlassCard]}
-                    >
-                      <View style={styles.traitHead}>
-                        <MaterialCommunityIcons
-                          name={tr.icon as any}
-                          size={15}
-                          color={palette.tint}
-                        />
-                        <Text
-                          style={[styles.traitTitle, { color: palette.label }]}
-                          numberOfLines={1}
-                        >
-                          {traitLabel(tr)}
-                        </Text>
-                      </View>
+                {stats.traits.map((tr) => (
+                  <View
+                    key={tr.id}
+                    style={[
+                      styles.traitCard,
+                      Platform.OS === 'ios'
+                        ? {
+                            backgroundColor: iosSubtleFill,
+                            borderColor: 'transparent',
+                          }
+                        : {
+                            backgroundColor: palette.surface,
+                            borderColor: palette.hairline,
+                          },
+                    ]}
+                  >
+                    <View style={styles.traitHead}>
+                      <MaterialCommunityIcons
+                        name={tr.icon as any}
+                        size={15}
+                        color={palette.tint}
+                      />
                       <Text
-                        style={[styles.traitDesc, { color: palette.labelSecondary }]}
+                        style={[styles.traitTitle, { color: palette.label }]}
                         numberOfLines={1}
                       >
-                        {traitDetail(tr)}
-                      </Text>
-                    </LiquidGlassView>
-                  ) : (
-                    <View
-                      key={tr.id}
-                      style={[
-                        styles.traitCard,
-                        { backgroundColor: palette.surface, borderColor: palette.hairline },
-                      ]}
-                    >
-                      <View style={styles.traitHead}>
-                        <MaterialCommunityIcons
-                          name={tr.icon as any}
-                          size={15}
-                          color={palette.tint}
-                        />
-                        <Text
-                          style={[styles.traitTitle, { color: palette.label }]}
-                          numberOfLines={1}
-                        >
-                          {traitLabel(tr)}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[styles.traitDesc, { color: palette.labelTertiary }]}
-                        numberOfLines={1}
-                      >
-                        {traitDetail(tr)}
+                        {traitLabel(tr)}
                       </Text>
                     </View>
-                  ),
-                )}
+                    <Text
+                      style={[
+                        styles.traitDesc,
+                        {
+                          color:
+                            Platform.OS === 'ios'
+                              ? palette.labelSecondary
+                              : palette.labelTertiary,
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {traitDetail(tr)}
+                    </Text>
+                  </View>
+                ))}
               </View>
             </>,
           )
@@ -1186,15 +1147,9 @@ function FlipFunReportModal({
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel={t('关闭')}
+            style={[styles.iosCloseBtn, { backgroundColor: iosSubtleFill }]}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={18}
-              style={styles.iosCloseBtn}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-            </LiquidGlassView>
+            <MaterialCommunityIcons name="close" size={18} color={palette.label} />
           </ScalePressable>
         </View>
         <View style={styles.iosReportStack}>{reportBody}</View>
@@ -1524,16 +1479,11 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosReportStack: {
     gap: 12,
-  },
-  iosGlassCard: {
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    overflow: 'visible',
   },
 });

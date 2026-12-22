@@ -1,7 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { LayoutAnimation, Platform, Pressable, Text, UIManager, View } from 'react-native';
+import {
+  LayoutAnimation,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  UIManager,
+  View,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { FadeInView, ScalePressable } from '../../components/Motion';
 import { SectionTitle } from '../../components/SectionTitle';
@@ -88,13 +95,19 @@ export default React.memo(function ToolsModule({
                 onPress={() => onPressItem(item)}
                 accessibilityRole="button"
                 accessibilityLabel={item.title}
-                style={{ width: quickCellW }}
+                style={({ pressed }) => ({ width: quickCellW, opacity: pressed ? 0.78 : 1 })}
               >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={radii.lg}
-                  style={compact ? styles.iosLiquidChipToolCompact : styles.iosLiquidChip}
+                <View
+                  style={[
+                    compact ? styles.iosLiquidChipToolCompact : styles.iosLiquidChip,
+                    {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.hairline,
+                      borderWidth: StyleSheet.hairlineWidth,
+                      borderRadius: radii.lg,
+                      borderCurve: 'continuous',
+                    },
+                  ]}
                 >
                   <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
                     <MaterialCommunityIcons name={item.icon} color={palette.tint} size={17} />
@@ -107,7 +120,7 @@ export default React.memo(function ToolsModule({
                   >
                     {item.title}
                   </Text>
-                </LiquidGlassView>
+                </View>
               </Pressable>
             ) : (
               <ScalePressable

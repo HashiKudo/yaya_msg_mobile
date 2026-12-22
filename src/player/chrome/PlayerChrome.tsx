@@ -225,22 +225,17 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
   fontSize,
   canPress,
   onPress,
-  glassVariant = 'regular',
 }: {
   item: PocketComment;
   fontSize: number;
   canPress: boolean;
   onPress?: (comment: PocketComment) => void;
-  glassVariant?: 'regular' | 'clear';
 }) {
   const commentFontSize = Math.max(10, Math.min(15, fontSize - 3));
   const handlePress = useCallback(() => {
     onPress?.(item);
   }, [onPress, item]);
   const isHighlight = item.kind === 'member' || item.kind === 'superman';
-  const iosInk = (
-    Platform.OS === 'ios' ? PlatformColor('label') : '#FFFFFF'
-  ) as unknown as string;
   const rowInner = (
     <>
       <CommentAvatar uri={item.avatar} userId={item.userId} />
@@ -257,7 +252,7 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
         ellipsizeMode="tail"
         style={[
           styles.pocketCommentText,
-          Platform.OS === 'ios' ? [styles.pocketCommentTextIos, { color: iosInk }] : null,
+          Platform.OS === 'ios' ? styles.pocketCommentTextIos : null,
           {
             fontSize: commentFontSize,
             lineHeight: Math.round(commentFontSize * 1.35),
@@ -269,26 +264,6 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
       </Text>
     </>
   );
-  if (Platform.OS === 'ios') {
-    return (
-      <TouchableOpacity
-        disabled={!canPress || (!item.userId && !item.nick)}
-        onPress={handlePress}
-        activeOpacity={0.85}
-        style={styles.pocketCommentGlassWrap}
-      >
-        <LiquidGlassView
-          variant={glassVariant}
-          interactive={false}
-          borderRadius={18}
-          tintColor={isHighlight ? 'rgba(255,111,145,0.28)' : undefined}
-          style={[styles.pocketComment, styles.pocketCommentGlass]}
-        >
-          {rowInner}
-        </LiquidGlassView>
-      </TouchableOpacity>
-    );
-  }
   return (
     <TouchableOpacity
       disabled={!canPress || (!item.userId && !item.nick)}
@@ -296,6 +271,7 @@ const PocketCommentRow = React.memo(function PocketCommentRow({
       activeOpacity={0.8}
       style={[
         styles.pocketComment,
+        Platform.OS === 'ios' && styles.pocketCommentIos,
         isHighlight && styles.pocketCommentHighlight,
       ]}
     >
@@ -351,40 +327,6 @@ export const PocketCommentFeed = React.memo(
       }
       return out;
     }, [comments, hideEnter, hideGift]);
-
-    const duo = useDuoLayout();
-    const layoutSig = `${duo.isUnfolded ? 'u' : 'c'}|${duo.isLandscape ? 'l' : 'p'}|${Math.round(duo.width)}`;
-    const prevLayoutSigRef = useRef(layoutSig);
-    const [glassPulse, setGlassPulse] = useState(false);
-
-    useEffect(() => {
-      if (Platform.OS !== 'ios') return;
-      if (prevLayoutSigRef.current === layoutSig) return;
-      prevLayoutSigRef.current = layoutSig;
-      // Pulse LiquidGlassView variant ('clear' -> 'regular') after the fold/unfold display
-      // transition settles so UIKit's UIVisualEffectView rebuilds UIGlassEffect on every
-      // existing danmaku row without losing scroll position.
-      let raf1 = 0;
-      let raf2 = 0;
-      const firePulse = (setRaf: (id: number) => void) => {
-        setGlassPulse(true);
-        setRaf(
-          requestAnimationFrame(() => {
-            setGlassPulse(false);
-          }),
-        );
-      };
-      const timer1 = setTimeout(() => firePulse((id) => { raf1 = id; }), 340);
-      const timer2 = setTimeout(() => firePulse((id) => { raf2 = id; }), 680);
-      return () => {
-        clearTimeout(timer1);
-        clearTimeout(timer2);
-        if (raf1) cancelAnimationFrame(raf1);
-        if (raf2) cancelAnimationFrame(raf2);
-      };
-    }, [layoutSig]);
-
-    const glassVariant: 'regular' | 'clear' = glassPulse ? 'clear' : 'regular';
 
     const listRef = useRef<FlatList<PocketComment>>(null);
     const atBottomRef = useRef(true);
@@ -442,10 +384,9 @@ export const PocketCommentFeed = React.memo(
           fontSize={fontSize}
           canPress={canPress}
           onPress={onCommentPress}
-          glassVariant={glassVariant}
         />
       ),
-      [fontSize, canPress, onCommentPress, glassVariant],
+      [fontSize, canPress, onCommentPress],
     );
 
     const handleScrollToBottom = useCallback(() => {
@@ -472,7 +413,6 @@ export const PocketCommentFeed = React.memo(
         <FlatList
           ref={listRef}
           data={visibleNewestFirst}
-          extraData={glassVariant}
           inverted
           keyExtractor={pocketCommentKeyExtractor}
           renderItem={renderItem}
@@ -3166,15 +3106,9 @@ export function PlayerChrome({
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
                 accessibilityLabel={t('关闭')}
+                style={[styles.iosSheetCloseBtn, { backgroundColor: palette.fill2 }]}
               >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={18}
-                  style={styles.iosSheetCloseBtn}
-                >
-                  <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                </LiquidGlassView>
+                <MaterialCommunityIcons name="close" size={18} color={palette.label} />
               </Pressable>
             </View>
             <View style={styles.iosRateGrid}>
@@ -3183,27 +3117,23 @@ export function PlayerChrome({
                 return (
                   <Pressable
                     key={r}
-                    style={styles.iosRateCell}
+                    style={[
+                      styles.iosRateCell,
+                      styles.iosRatePill,
+                      { backgroundColor: active ? palette.tint : palette.fill2 },
+                    ]}
                     onPress={() => pickRate(r)}
                     accessibilityRole="button"
                     accessibilityLabel={`${r}x`}
                   >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={22}
-                      tintColor={active ? palette.tint : undefined}
-                      style={styles.iosRatePill}
+                    <Text
+                      style={[
+                        styles.rateChipText,
+                        { color: active ? palette.onTint : palette.label },
+                      ]}
                     >
-                      <Text
-                        style={[
-                          styles.rateChipText,
-                          { color: active ? palette.onTint : palette.label },
-                        ]}
-                      >
-                        {r}x
-                      </Text>
-                    </LiquidGlassView>
+                      {r}x
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -3493,15 +3423,9 @@ export function PlayerChrome({
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
                     accessibilityLabel={t('关闭')}
+                    style={[styles.iosSheetCloseBtn, { backgroundColor: palette.fill2 }]}
                   >
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={18}
-                      style={styles.iosSheetCloseBtn}
-                    >
-                      <MaterialCommunityIcons name="close" size={18} color={moreTextColor} />
-                    </LiquidGlassView>
+                    <MaterialCommunityIcons name="close" size={18} color={moreTextColor} />
                   </Pressable>
                 </View>
                 <View style={styles.iosMoreGrid}>
@@ -3515,26 +3439,22 @@ export function PlayerChrome({
                     return (
                       <Pressable
                         key={item.key}
-                        style={styles.iosMoreCell}
+                        style={[
+                          styles.iosMoreCell,
+                          styles.iosMorePill,
+                          { backgroundColor: tintActive ? palette.tint : palette.fill2 },
+                        ]}
                         onPress={item.onPress}
                         accessibilityRole="button"
                         accessibilityLabel={item.label}
                       >
-                        <LiquidGlassView
-                          variant="regular"
-                          interactive
-                          borderRadius={22}
-                          tintColor={tintActive ? palette.tint : undefined}
-                          style={styles.iosMorePill}
+                        <MaterialCommunityIcons name={item.icon as any} size={20} color={iconCol} />
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.iosMorePillText, { color: iconCol }]}
                         >
-                          <MaterialCommunityIcons name={item.icon as any} size={20} color={iconCol} />
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.iosMorePillText, { color: iconCol }]}
-                          >
-                            {item.label}
-                          </Text>
-                        </LiquidGlassView>
+                          {item.label}
+                        </Text>
                       </Pressable>
                     );
                   })}
@@ -3743,15 +3663,9 @@ export function PlayerChrome({
                   onPress={() => setDanmakuSearchVisible(false)}
                   activeOpacity={0.8}
                   accessibilityLabel={t('关闭')}
+                  style={[styles.iosSheetCloseBtn, { backgroundColor: palette.fill2 }]}
                 >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={18}
-                    style={styles.sheetCloseGlass}
-                  >
-                    <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                  </LiquidGlassView>
+                  <MaterialCommunityIcons name="close" size={18} color={palette.label} />
                 </TouchableOpacity>
               </View>
               {heatmapPeaks.length > 0 ? (
@@ -3766,38 +3680,29 @@ export function PlayerChrome({
                     contentContainerStyle={styles.peakChipRowIos}
                   >
                     {heatmapPeaks.map((peak) => (
-                      <LiquidGlassView
+                      <TouchableOpacity
                         key={peak.bucketIndex}
-                        variant="regular"
-                        interactive
-                        borderRadius={17}
-                        tintColor="rgba(255,111,145,0.22)"
-                        style={styles.peakChipIos}
+                        style={[
+                          styles.peakChipIos,
+                          styles.peakChipIosTap,
+                          { backgroundColor: palette.tintSoft },
+                        ]}
+                        activeOpacity={0.78}
+                        onPress={() => {
+                          setDanmakuSearchVisible(false);
+                          usePlayerStore.getState().setSeekTarget(peak.startSec);
+                          showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
+                        }}
                       >
-                        <TouchableOpacity
-                          style={styles.peakChipIosTap}
-                          activeOpacity={0.78}
-                          onPress={() => {
-                            setDanmakuSearchVisible(false);
-                            usePlayerStore.getState().setSeekTarget(peak.startSec);
-                            showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
-                          }}
-                        >
-                          <Text style={styles.peakChipText}>
-                            {formatPlayTime(peak.startSec)} · {t('{count}条', { count: peak.count })}
-                          </Text>
-                        </TouchableOpacity>
-                      </LiquidGlassView>
+                        <Text style={styles.peakChipText}>
+                          {formatPlayTime(peak.startSec)} · {t('{count}条', { count: peak.count })}
+                        </Text>
+                      </TouchableOpacity>
                     ))}
                   </ScrollView>
                 </View>
               ) : null}
-              <LiquidGlassView
-                variant="regular"
-                interactive={false}
-                borderRadius={18}
-                style={styles.danmakuSearchBoxIos}
-              >
+              <View style={[styles.danmakuSearchBoxIos, { backgroundColor: palette.fill2 }]}>
                 <MaterialCommunityIcons
                   name="magnify"
                   size={18}
@@ -3820,7 +3725,7 @@ export function PlayerChrome({
                     />
                   </TouchableOpacity>
                 ) : null}
-              </LiquidGlassView>
+              </View>
               <FlatList
                 data={danmakuSearchResults}
                 keyExtractor={(item, idx) => `${idx}-${item.time}-${item.userId || item.nick || ''}`}
@@ -3833,31 +3738,24 @@ export function PlayerChrome({
                   </Text>
                 }
                 renderItem={({ item }) => (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={16}
-                    style={styles.danmakuRowIos}
+                  <TouchableOpacity
+                    style={[styles.danmakuRowIosTap, { backgroundColor: palette.fill2 }]}
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      setDanmakuSearchVisible(false);
+                      usePlayerStore.getState().setSeekTarget(item.time);
+                      showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
+                    }}
                   >
-                    <TouchableOpacity
-                      style={styles.danmakuRowIosTap}
-                      activeOpacity={0.78}
-                      onPress={() => {
-                        setDanmakuSearchVisible(false);
-                        usePlayerStore.getState().setSeekTarget(item.time);
-                        showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
-                      }}
+                    <Text style={styles.danmakuRowTime}>{formatPlayTime(item.time)}</Text>
+                    <Text
+                      style={[styles.danmakuRowText, { color: palette.label }]}
+                      numberOfLines={2}
                     >
-                      <Text style={styles.danmakuRowTime}>{formatPlayTime(item.time)}</Text>
-                      <Text
-                        style={[styles.danmakuRowText, { color: palette.label }]}
-                        numberOfLines={2}
-                      >
-                        {item.nick ? `${item.nick}: ` : ''}
-                        {item.text}
-                      </Text>
-                    </TouchableOpacity>
-                  </LiquidGlassView>
+                      {item.nick ? `${item.nick}: ` : ''}
+                      {item.text}
+                    </Text>
+                  </TouchableOpacity>
                 )}
               />
             </View>
@@ -4319,14 +4217,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.16)',
     backgroundColor: 'rgba(10,11,16,0.64)',
   },
-  pocketCommentGlassWrap: {
-    maxWidth: '100%',
-    alignSelf: 'flex-start',
-  },
-  pocketCommentGlass: {
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-    overflow: 'visible',
+  pocketCommentIos: {
+    backgroundColor: 'rgba(16,18,24,0.56)',
   },
   pocketCommentTextIos: {
     fontWeight: '600',
@@ -4830,16 +4722,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.2,
   },
-  sheetCloseGlass: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
   peakChipIos: {
     height: 34,
-    overflow: 'visible',
+    borderRadius: 17,
+    borderCurve: 'continuous',
   },
   peakChipIosTap: {
     height: 34,
@@ -4852,9 +4738,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     height: 40,
+    borderRadius: 18,
+    borderCurve: 'continuous',
     paddingHorizontal: 14,
     marginBottom: 10,
-    overflow: 'visible',
   },
   danmakuSearchListWrapIos: {
     marginHorizontal: -10,
@@ -4864,13 +4751,12 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     paddingHorizontal: 10,
   },
-  danmakuRowIos: {
-    overflow: 'visible',
-  },
   danmakuRowIosTap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    borderRadius: 16,
+    borderCurve: 'continuous',
     paddingHorizontal: 14,
     paddingVertical: 11,
   },
@@ -4922,9 +4808,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosMoreGrid: {
     flexDirection: 'row',
@@ -4938,11 +4824,11 @@ const styles = StyleSheet.create({
   iosMorePill: {
     height: 46,
     borderRadius: 22,
+    borderCurve: 'continuous',
     paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    overflow: 'visible',
   },
   iosMorePillText: {
     fontSize: 14,
@@ -4962,9 +4848,9 @@ const styles = StyleSheet.create({
   iosRatePill: {
     height: 46,
     borderRadius: 22,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   shutterFlash: {
     ...StyleSheet.absoluteFillObject,

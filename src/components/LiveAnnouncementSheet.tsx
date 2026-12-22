@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
@@ -41,6 +40,7 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
   if (!visible || !announcement) return null;
 
   if (Platform.OS === 'ios') {
+    const subtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
     return (
       <IosLiquidSheet visible onClose={onClose}>
         <View style={styles.iosHeader}>
@@ -58,18 +58,12 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 accessibilityRole="button"
                 accessibilityLabel={t('刷新')}
+                style={[styles.iosRefreshPill, { backgroundColor: subtleFill }]}
               >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={18}
-                  style={styles.iosRefreshPill}
-                >
-                  <MaterialCommunityIcons name="refresh" size={15} color={palette.label} />
-                  <Text style={[styles.iosRefreshText, { color: palette.label }]}>
-                    {t('刷新')}
-                  </Text>
-                </LiquidGlassView>
+                <MaterialCommunityIcons name="refresh" size={15} color={palette.label} />
+                <Text style={[styles.iosRefreshText, { color: palette.label }]}>
+                  {t('刷新')}
+                </Text>
               </ScalePressable>
             ) : null}
             <ScalePressable
@@ -78,15 +72,9 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityRole="button"
               accessibilityLabel={t('关闭')}
+              style={[styles.iosCloseBtn, { backgroundColor: subtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={18}
-                style={styles.iosCloseBtn}
-              >
-                <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-              </LiquidGlassView>
+              <MaterialCommunityIcons name="close" size={18} color={palette.label} />
             </ScalePressable>
           </View>
         </View>
@@ -180,10 +168,10 @@ const styles = StyleSheet.create({
     height: 36,
     paddingHorizontal: 12,
     borderRadius: 18,
+    borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    overflow: 'visible',
   },
   iosRefreshText: {
     color: '#FFFFFF',
@@ -195,9 +183,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosBodyCard: {
     borderRadius: 18,

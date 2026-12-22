@@ -9,7 +9,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassToggle } from './GlassToggle';
 import { IosLiquidSheet } from './IosLiquidSheet';
@@ -57,6 +56,8 @@ const FEED_HEIGHTS: { key: DanmakuFeedHeight; label: string }[] = [
 
 export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = false }: Props) {
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const subtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
   const insets = useSafeAreaInsets();
   const { t } = useI18n();
   const { enabled, area, speed, fontSize, opacity, hideGift, feedHeight, set, reset } =
@@ -75,27 +76,22 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
           {items.map((item, idx) => (
             <TouchableOpacity
               key={item.key || String(idx)}
-              style={{ flex: 1 }}
+              style={[
+                styles.iosOptionPill,
+                { flex: 1, backgroundColor: item.active ? palette.tint : subtleFill },
+              ]}
               activeOpacity={0.85}
               onPress={item.onPress}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={18}
-                tintColor={item.active ? palette.tint : undefined}
-                style={styles.iosOptionPill}
+              <Text
+                style={[
+                  styles.iosOptionText,
+                  { color: item.active ? palette.onTint : iosInk },
+                ]}
+                numberOfLines={1}
               >
-                <Text
-                  style={[
-                    styles.iosOptionText,
-                    { color: item.active ? palette.onTint : iosInk },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {item.label}
-                </Text>
-              </LiquidGlassView>
+                {item.label}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -126,15 +122,9 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel={t('关闭')}
+            style={[styles.iosCloseBtn, { backgroundColor: subtleFill }]}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={18}
-              style={styles.iosCloseBtn}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={iosInk} />
-            </LiquidGlassView>
+            <MaterialCommunityIcons name="close" size={18} color={iosInk} />
           </TouchableOpacity>
         </View>
 
@@ -200,20 +190,14 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
         <View style={styles.resetWrap}>
           <TouchableOpacity
             activeOpacity={0.85}
+            style={[styles.iosResetBtn, { backgroundColor: subtleFill }]}
             onPress={() => {
               reset();
               if (staticFeed && !usePlayerStore.getState().danmakuOn)
                 usePlayerStore.getState().toggleDanmaku();
             }}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={20}
-              style={styles.iosResetBtn}
-            >
-              <Text style={[styles.iosResetText, { color: iosInk }]}>{t('恢复默认')}</Text>
-            </LiquidGlassView>
+            <Text style={[styles.iosResetText, { color: iosInk }]}>{t('恢复默认')}</Text>
           </TouchableOpacity>
         </View>
       </IosLiquidSheet>
@@ -427,9 +411,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosSection: {
     fontSize: 13,
@@ -447,10 +431,10 @@ const styles = StyleSheet.create({
   iosOptionPill: {
     height: 38,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,
-    overflow: 'visible',
   },
   iosOptionText: {
     fontSize: 14,
@@ -461,9 +445,9 @@ const styles = StyleSheet.create({
     height: 40,
     paddingHorizontal: 22,
     borderRadius: 20,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosResetText: {
     fontSize: 14,

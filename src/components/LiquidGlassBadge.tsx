@@ -152,7 +152,7 @@ export const LiquidGlassBadge = React.memo(function LiquidGlassBadge({
   dotColor = '#FF3B5C',
   size = 'md',
   tone = 'dark',
-  lightweight = false,
+  lightweight = true,
   animated = true,
   style,
 }: LiquidGlassBadgeProps) {
@@ -182,7 +182,7 @@ export const LiquidGlassBadge = React.memo(function LiquidGlassBadge({
   const textColor =
     tone === 'clear'
       ? palette.label
-      : tone === 'tint' && Platform.OS === 'ios'
+      : tone === 'tint' && Platform.OS === 'ios' && !lightweight
         ? isDarkTheme
           ? '#FFFFFF'
           : '#B51748'
@@ -251,7 +251,7 @@ export const LiquidGlassBadge = React.memo(function LiquidGlassBadge({
         interactive={false}
         borderRadius={radius}
         tintColor={glassTint}
-        style={[styles.iosOuter, { height: spec.height, borderRadius: radius }, style]}
+        style={[styles.iosOuter, { height: spec.height }, style]}
       >
         {innerContent}
       </LiquidGlassView>

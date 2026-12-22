@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   findNodeHandle,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +13,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Sharing from 'expo-sharing';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { IosLiquidSheet } from './IosLiquidSheet';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
 import { useI18n } from '../i18n';
@@ -134,6 +136,202 @@ export function FlipPosterModal({
     }
   };
 
+  const isIos = Platform.OS === 'ios';
+  const isDark = palette.name === 'dark';
+  const chipFill = isIos
+    ? isDark
+      ? 'rgba(255,255,255,0.11)'
+      : 'rgba(15,23,42,0.065)'
+    : palette.fill2;
+
+  const posterBody = (
+    <>
+      <View style={styles.topRow}>
+        <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('翻牌问答海报')}</Text>
+        <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.controlsRow}>
+        <View style={styles.themeDots}>
+          {(
+            [
+              { key: 'rose', label: t('樱粉') },
+              { key: 'midnight', label: t('夜色') },
+              { key: 'cream', label: t('暖纸') },
+            ] as const
+          ).map((item) => {
+            const active = posterTheme === item.key;
+            return (
+              <ScalePressable
+                key={item.key}
+                pressedScale={0.95}
+                onPress={() => setPosterTheme(item.key)}
+                style={[
+                  styles.themeChip,
+                  {
+                    backgroundColor: active ? palette.tint : chipFill,
+                    borderColor: active ? palette.tint : isIos ? 'transparent' : palette.innerStroke,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.themeChipText,
+                    { color: active ? palette.onTint : palette.labelSecondary },
+                  ]}
+                >
+                  {item.label}
+                </Text>
+              </ScalePressable>
+            );
+          })}
+        </View>
+        {trimmedAsker ? (
+          <ScalePressable
+            pressedScale={0.95}
+            onPress={() => setHideAsker((v) => !v)}
+            style={[
+              styles.maskBtn,
+              {
+                backgroundColor: hideAsker ? palette.tintSoft : chipFill,
+                borderColor: hideAsker ? palette.tint : isIos ? 'transparent' : palette.innerStroke,
+              },
+            ]}
+          >
+            <MaterialCommunityIcons
+              name={hideAsker ? 'eye-off-outline' : 'eye-outline'}
+              size={14}
+              color={hideAsker ? palette.tint : palette.labelSecondary}
+            />
+            <Text
+              style={[
+                styles.maskBtnText,
+                { color: hideAsker ? palette.tint : palette.labelSecondary },
+              ]}
+            >
+              {hideAsker ? t('隐藏昵称') : t('显示昵称')}
+            </Text>
+          </ScalePressable>
+        ) : null}
+      </View>
+
+      <ScrollView
+        style={styles.previewScroll}
+        contentContainerStyle={styles.previewContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View ref={cardRef} collapsable={false} style={styles.posterClip}>
+          <LinearGradient colors={themeCfg.colors} style={styles.posterCard}>
+            <View style={styles.posterHeader}>
+              <View style={[styles.avatarBox, { borderColor: themeCfg.border }]}>
+                {data.memberAvatar ? (
+                  <NetworkImage
+                    source={{ uri: data.memberAvatar }}
+                    style={styles.avatarImg}
+                    resizeMode="cover"
+                    thumbnail={AVATAR_THUMB_WIDTH}
+                  />
+                ) : (
+                  <MaterialCommunityIcons name="star" size={20} color={themeCfg.accent} />
+                )}
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[styles.memberName, { color: themeCfg.text }]} numberOfLines={1}>
+                  {data.memberName}
+                </Text>
+                <Text style={[styles.memberSub, { color: themeCfg.subText }]} numberOfLines={1}>
+                  {[data.team, data.flipTypeLabel].filter(Boolean).join(' · ') || t('翻牌问答')}
+                </Text>
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.qaBlock,
+                { backgroundColor: themeCfg.boxBg, borderColor: themeCfg.border },
+              ]}
+            >
+              <View style={styles.qaLabelRow}>
+                <View style={[styles.qBadge, { backgroundColor: themeCfg.accent }]}>
+                  <Text style={[styles.qBadgeText, { color: themeCfg.badgeText }]}>{t('问')}</Text>
+                </View>
+                {askMeta ? (
+                  <Text style={[styles.qaMetaText, { color: themeCfg.subText }]} numberOfLines={1}>
+                    {askMeta}
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={[styles.qText, { color: themeCfg.text }]}>{data.question}</Text>
+            </View>
+
+            <View
+              style={[
+                styles.qaBlock,
+                { backgroundColor: themeCfg.boxBg, borderColor: themeCfg.border },
+              ]}
+            >
+              <View style={styles.qaLabelRow}>
+                <View style={[styles.aBadge, { backgroundColor: `${themeCfg.accent}22` }]}>
+                  <Text style={[styles.aBadgeText, { color: themeCfg.accent }]}>{t('答')}</Text>
+                </View>
+                <Text style={[styles.qaMetaText, { color: themeCfg.subText }]} numberOfLines={1}>
+                  {data.memberName}
+                  {data.answerTime ? ` · ${data.answerTime}` : ''}
+                </Text>
+              </View>
+              <Text style={[styles.aText, { color: themeCfg.text }]}>{data.answer}</Text>
+            </View>
+          </LinearGradient>
+        </View>
+      </ScrollView>
+
+      <View style={styles.bottomActions}>
+        <ScalePressable
+          pressedScale={0.96}
+          disabled={Boolean(busyMode)}
+          onPress={() => void handleCapture('save')}
+          style={[styles.bottomBtn, { backgroundColor: chipFill, opacity: busyMode ? 0.6 : 1 }]}
+        >
+          {busyMode === 'save' ? (
+            <ActivityIndicator size="small" color={palette.label} />
+          ) : (
+            <MaterialCommunityIcons name="download" size={18} color={palette.label} />
+          )}
+          <Text style={[styles.bottomBtnText, { color: palette.label }]}>{t('保存到相册')}</Text>
+        </ScalePressable>
+        <ScalePressable
+          pressedScale={0.96}
+          disabled={Boolean(busyMode)}
+          onPress={() => void handleCapture('share')}
+          style={[styles.bottomBtn, { backgroundColor: palette.tint, opacity: busyMode ? 0.6 : 1 }]}
+        >
+          {busyMode === 'share' ? (
+            <ActivityIndicator size="small" color={palette.onTint} />
+          ) : (
+            <MaterialCommunityIcons name="share-variant-outline" size={18} color={palette.onTint} />
+          )}
+          <Text style={[styles.bottomBtnText, { color: palette.onTint }]}>{t('分享海报')}</Text>
+        </ScalePressable>
+      </View>
+    </>
+  );
+
+  if (isIos) {
+    return (
+      <IosLiquidSheet
+        visible={visible}
+        onClose={onClose}
+        scrollable={false}
+        maxWidth={460}
+        maxHeightRatio={0.86}
+      >
+        {posterBody}
+      </IosLiquidSheet>
+    );
+  }
+
   return (
     <Modal
       visible={visible}
@@ -165,195 +363,7 @@ export function FlipPosterModal({
               marginBottom: 10,
             }}
           />
-          <View style={styles.topRow}>
-            <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('翻牌问答海报')}</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.controlsRow}>
-            <View style={styles.themeDots}>
-              {(
-                [
-                  { key: 'rose', label: t('樱粉') },
-                  { key: 'midnight', label: t('夜色') },
-                  { key: 'cream', label: t('暖纸') },
-                ] as const
-              ).map((item) => {
-                const active = posterTheme === item.key;
-                return (
-                  <ScalePressable
-                    key={item.key}
-                    pressedScale={0.95}
-                    onPress={() => setPosterTheme(item.key)}
-                    style={[
-                      styles.themeChip,
-                      {
-                        backgroundColor: active ? palette.tint : palette.fill2,
-                        borderColor: active ? palette.tint : palette.innerStroke,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.themeChipText,
-                        { color: active ? palette.onTint : palette.labelSecondary },
-                      ]}
-                    >
-                      {item.label}
-                    </Text>
-                  </ScalePressable>
-                );
-              })}
-            </View>
-            {trimmedAsker ? (
-              <ScalePressable
-                pressedScale={0.95}
-                onPress={() => setHideAsker((v) => !v)}
-                style={[
-                  styles.maskBtn,
-                  {
-                    backgroundColor: hideAsker ? palette.tintSoft : palette.fill2,
-                    borderColor: hideAsker ? palette.tint : palette.innerStroke,
-                  },
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={hideAsker ? 'eye-off-outline' : 'eye-outline'}
-                  size={14}
-                  color={hideAsker ? palette.tint : palette.labelSecondary}
-                />
-                <Text
-                  style={[
-                    styles.maskBtnText,
-                    { color: hideAsker ? palette.tint : palette.labelSecondary },
-                  ]}
-                >
-                  {hideAsker ? t('隐藏昵称') : t('显示昵称')}
-                </Text>
-              </ScalePressable>
-            ) : null}
-          </View>
-
-          <ScrollView
-            style={styles.previewScroll}
-            contentContainerStyle={styles.previewContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View ref={cardRef} collapsable={false} style={styles.posterClip}>
-              <LinearGradient colors={themeCfg.colors} style={styles.posterCard}>
-                <View style={styles.posterHeader}>
-                  <View style={[styles.avatarBox, { borderColor: themeCfg.border }]}>
-                    {data.memberAvatar ? (
-                      <NetworkImage
-                        source={{ uri: data.memberAvatar }}
-                        style={styles.avatarImg}
-                        resizeMode="cover"
-                        thumbnail={AVATAR_THUMB_WIDTH}
-                      />
-                    ) : (
-                      <MaterialCommunityIcons name="star" size={20} color={themeCfg.accent} />
-                    )}
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={[styles.memberName, { color: themeCfg.text }]} numberOfLines={1}>
-                      {data.memberName}
-                    </Text>
-                    <Text style={[styles.memberSub, { color: themeCfg.subText }]} numberOfLines={1}>
-                      {[data.team, data.flipTypeLabel].filter(Boolean).join(' · ') || t('翻牌问答')}
-                    </Text>
-                  </View>
-                </View>
-
-                <View
-                  style={[
-                    styles.qaBlock,
-                    { backgroundColor: themeCfg.boxBg, borderColor: themeCfg.border },
-                  ]}
-                >
-                  <View style={styles.qaLabelRow}>
-                    <View style={[styles.qBadge, { backgroundColor: themeCfg.accent }]}>
-                      <Text style={[styles.qBadgeText, { color: themeCfg.badgeText }]}>
-                        {t('问')}
-                      </Text>
-                    </View>
-                    {askMeta ? (
-                      <Text
-                        style={[styles.qaMetaText, { color: themeCfg.subText }]}
-                        numberOfLines={1}
-                      >
-                        {askMeta}
-                      </Text>
-                    ) : null}
-                  </View>
-                  <Text style={[styles.qText, { color: themeCfg.text }]}>{data.question}</Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.qaBlock,
-                    { backgroundColor: themeCfg.boxBg, borderColor: themeCfg.border },
-                  ]}
-                >
-                  <View style={styles.qaLabelRow}>
-                    <View style={[styles.aBadge, { backgroundColor: `${themeCfg.accent}22` }]}>
-                      <Text style={[styles.aBadgeText, { color: themeCfg.accent }]}>{t('答')}</Text>
-                    </View>
-                    <Text
-                      style={[styles.qaMetaText, { color: themeCfg.subText }]}
-                      numberOfLines={1}
-                    >
-                      {data.memberName}
-                      {data.answerTime ? ` · ${data.answerTime}` : ''}
-                    </Text>
-                  </View>
-                  <Text style={[styles.aText, { color: themeCfg.text }]}>{data.answer}</Text>
-                </View>
-              </LinearGradient>
-            </View>
-          </ScrollView>
-
-          <View style={styles.bottomActions}>
-            <ScalePressable
-              pressedScale={0.96}
-              disabled={Boolean(busyMode)}
-              onPress={() => void handleCapture('save')}
-              style={[
-                styles.bottomBtn,
-                { backgroundColor: palette.fill2, opacity: busyMode ? 0.6 : 1 },
-              ]}
-            >
-              {busyMode === 'save' ? (
-                <ActivityIndicator size="small" color={palette.label} />
-              ) : (
-                <MaterialCommunityIcons name="download" size={18} color={palette.label} />
-              )}
-              <Text style={[styles.bottomBtnText, { color: palette.label }]}>
-                {t('保存到相册')}
-              </Text>
-            </ScalePressable>
-            <ScalePressable
-              pressedScale={0.96}
-              disabled={Boolean(busyMode)}
-              onPress={() => void handleCapture('share')}
-              style={[
-                styles.bottomBtn,
-                { backgroundColor: palette.tint, opacity: busyMode ? 0.6 : 1 },
-              ]}
-            >
-              {busyMode === 'share' ? (
-                <ActivityIndicator size="small" color={palette.onTint} />
-              ) : (
-                <MaterialCommunityIcons
-                  name="share-variant-outline"
-                  size={18}
-                  color={palette.onTint}
-                />
-              )}
-              <Text style={[styles.bottomBtnText, { color: palette.onTint }]}>{t('分享海报')}</Text>
-            </ScalePressable>
-          </View>
+          {posterBody}
         </View>
       </View>
     </Modal>

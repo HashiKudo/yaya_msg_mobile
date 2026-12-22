@@ -19,7 +19,8 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { useInsideGlassBackdrop } from './GlassBackdropContext';
 import { GlassSurface } from './GlassSurface';
 import {
   computeScrollSegmentRects,
@@ -114,6 +115,8 @@ interface Props<T extends string> {
   role?: 'chip' | 'bar';
 
   bare?: boolean;
+
+  insideGlass?: boolean;
 }
 
 const SEGMENT_SPRING = { damping: 28, stiffness: 340, mass: 0.78 } as const;
@@ -128,8 +131,11 @@ export function GlassSegmented<T extends string>({
   frostedOnly = false,
   role = 'chip',
   bare = false,
+  insideGlass = false,
 }: Props<T>) {
   const palette = usePalette();
+  const insideGlassCtx = useInsideGlassBackdrop();
+  const suppressGlass = insideGlass || insideGlassCtx;
   const { reduceMotion } = useAccessibilityPrefs();
   const explicitTrackW = useMemo(() => {
     const flat = style ? (StyleSheet.flatten(style) as ViewStyle | undefined) : undefined;
@@ -463,12 +469,43 @@ export function GlassSegmented<T extends string>({
   }
 
   if (isIos) {
+    if (suppressGlass) {
+      return (
+        <View
+          style={[
+            styles.iosFlatTrack,
+            {
+              height: segHeight,
+              borderRadius: segHeight / 2,
+              backgroundColor: isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.08)',
+            },
+            style,
+          ]}
+        >
+          {segmentedContent}
+        </View>
+      );
+    }
+    const flatStyle = style ? (StyleSheet.flatten(style) as ViewStyle | undefined) : undefined;
+    const cleanedIosStyle: StyleProp<ViewStyle> = flatStyle
+      ? (() => {
+          const {
+            borderRadius: _br,
+            borderCurve: _bcv,
+            borderWidth: _bw,
+            borderColor: _bc,
+            overflow: _ov,
+            ...rest
+          } = flatStyle;
+          return rest;
+        })()
+      : undefined;
     return (
       <LiquidGlassView
         variant="regular"
         interactive
         borderRadius={segHeight / 2}
-        style={[styles.iosTrackGlass, { height: segHeight }, style]}
+        style={[styles.iosTrackGlass, { height: segHeight }, cleanedIosStyle]}
       >
         {segmentedContent}
       </LiquidGlassView>
@@ -511,6 +548,22 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     backgroundColor: 'transparent',
     overflow: 'visible',
+  },
+  iosFlatTrack: {
+    alignSelf: 'stretch',
+    borderCurve: 'continuous',
+    overflow: 'hidden',
+  },
+  nativeGlassPillContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iosFlatScrollPill: {
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderCurve: 'continuous',
   },
   iosPillShadow: {
     shadowColor: '#000',
@@ -583,8 +636,11 @@ export function GlassSegmentedScroll<T extends string>({
   cellPaddingHorizontal = 16,
   frostedOnly = false,
   role = 'chip',
+  insideGlass = false,
 }: Props<T>) {
   const palette = usePalette();
+  const insideGlassCtx = useInsideGlassBackdrop();
+  const suppressGlass = insideGlass || insideGlassCtx;
   const { reduceMotion } = useAccessibilityPrefs();
   const scrollRef = useRef<ScrollView>(null);
   const widthsRef = useRef<Record<string, number>>({});
@@ -702,10 +758,88 @@ export function GlassSegmentedScroll<T extends string>({
           height={segHeight}
           labelFontSize={labelFontSize}
           role={role}
+          insideGlass={suppressGlass}
           style={style}
         />
       );
     }
+    const isDarkTheme = palette.name === 'dark';
+    const pillNodes = options.map((o) => {
+      const active = o.key === value;
+      const inner = (
+        <View style={styles.labelWrap}>
+          {o.dot ? (
+            <View
+              style={[
+                styles.optDot,
+                { backgroundColor: active ? '#FFFFFF' : palette.tint },
+              ]}
+            />
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.nativeGlassPillText,
+              {
+                fontSize: labelFontSize,
+                color: active ? '#FFFFFF' : palette.label,
+              },
+              active && styles.nativeGlassPillTextActive,
+            ]}
+          >
+            {o.label}
+          </Text>
+        </View>
+      );
+      if (suppressGlass) {
+        return (
+          <Pressable
+            key={o.key}
+            onPress={() => {
+              if (o.key !== value) onChange(o.key);
+            }}
+            accessibilityRole="tab"
+            accessibilityLabel={o.label}
+            accessibilityState={{ selected: active }}
+            style={[
+              styles.iosFlatScrollPill,
+              {
+                height: segHeight,
+                borderRadius: segHeight / 2,
+                backgroundColor: active
+                  ? palette.tint
+                  : isDarkTheme
+                    ? 'rgba(255,255,255,0.10)'
+                    : 'rgba(15,23,42,0.07)',
+              },
+            ]}
+          >
+            {inner}
+          </Pressable>
+        );
+      }
+      return (
+        <Pressable
+          key={o.key}
+          onPress={() => {
+            if (o.key !== value) onChange(o.key);
+          }}
+          accessibilityRole="tab"
+          accessibilityLabel={o.label}
+          accessibilityState={{ selected: active }}
+        >
+          <LiquidGlassView
+            variant="regular"
+            interactive
+            borderRadius={segHeight / 2}
+            tintColor={active ? palette.tint : undefined}
+            style={[styles.nativeGlassPill, { height: segHeight }]}
+          >
+            {inner}
+          </LiquidGlassView>
+        </Pressable>
+      );
+    });
     return (
       <View style={[styles.nativeScrollOuter, style]}>
         <ScrollView
@@ -714,52 +848,13 @@ export function GlassSegmentedScroll<T extends string>({
           style={styles.nativeScrollView}
           contentContainerStyle={[styles.nativeScrollContent, contentContainerStyle]}
         >
-          {options.map((o) => {
-            const active = o.key === value;
-            return (
-              <Pressable
-                key={o.key}
-                onPress={() => {
-                  if (o.key !== value) onChange(o.key);
-                }}
-                accessibilityRole="tab"
-                accessibilityLabel={o.label}
-                accessibilityState={{ selected: active }}
-              >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={segHeight / 2}
-                  tintColor={active ? palette.tint : undefined}
-                  style={[styles.nativeGlassPill, { height: segHeight }]}
-                >
-                  <View style={styles.labelWrap}>
-                    {o.dot ? (
-                      <View
-                        style={[
-                          styles.optDot,
-                          { backgroundColor: active ? '#FFFFFF' : palette.tint },
-                        ]}
-                      />
-                    ) : null}
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.nativeGlassPillText,
-                        {
-                          fontSize: labelFontSize,
-                          color: active ? '#FFFFFF' : palette.label,
-                        },
-                        active && styles.nativeGlassPillTextActive,
-                      ]}
-                    >
-                      {o.label}
-                    </Text>
-                  </View>
-                </LiquidGlassView>
-              </Pressable>
-            );
-          })}
+          {suppressGlass ? (
+            pillNodes
+          ) : (
+            <LiquidGlassContainer spacing={8} style={styles.nativeGlassPillContainer}>
+              {pillNodes}
+            </LiquidGlassContainer>
+          )}
         </ScrollView>
       </View>
     );

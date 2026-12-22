@@ -1,6 +1,5 @@
 import React from 'react';
-import { Platform, View, type StyleProp, type ViewStyle } from 'react-native';
-import { GlassSurface } from './GlassSurface';
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { makeShadows, radiiAlias, usePalette } from '../theme';
 import { spacing } from '../theme/spacing';
 
@@ -29,18 +28,30 @@ export function GlassCard({
   const shadows = makeShadows(palette.name === 'dark');
   const isPink = tint === 'pink';
   return (
-    <GlassSurface
-      role="card"
-      frostedOnly
-      radius={radius}
-      tintColor={isPink ? palette.tintSoft : undefined}
+    <View
       style={[
+        styles.card,
+        {
+          borderRadius: radius,
+          backgroundColor: isPink
+            ? palette.tintSoft
+            : strong
+              ? palette.surfaceElevated
+              : palette.surface,
+          borderColor: isPink ? palette.tintBorder : palette.hairline,
+        },
         strong && Platform.OS === 'ios' ? shadows.xs : null,
-        isPink ? { borderColor: palette.tintBorder } : null,
         style,
       ]}
     >
       <View style={{ padding }}>{children}</View>
-    </GlassSurface>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  card: {
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+});

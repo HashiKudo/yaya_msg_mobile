@@ -2157,17 +2157,17 @@ export default function FlipScreen() {
                   >
                     {chipInner}
                   </LiquidGlassView>
-                  <View pointerEvents="none" style={styles.typeCountBadgeAnchor}>
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive={false}
-                      borderRadius={9}
-                      style={styles.typeCountBadgeIos}
-                    >
-                      <Text style={[styles.typeFilterCount, { color: palette.label }]}>
-                        {opt.count}
-                      </Text>
-                    </LiquidGlassView>
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      styles.typeCountBadgeAnchor,
+                      styles.typeCountBadgeAndroid,
+                      { backgroundColor: palette.surfaceElevated, borderColor: palette.hairline },
+                    ]}
+                  >
+                    <Text style={[styles.typeFilterCount, { color: palette.label }]}>
+                      {opt.count}
+                    </Text>
                   </View>
                 </ScalePressable>
               );
@@ -2332,36 +2332,26 @@ export default function FlipScreen() {
             </View>
           ) : null}
         </View>
-        {isIos ? (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={18}
-            style={styles.iosTextAreaGlass}
-          >
-            <TextInput
-              style={[styles.textArea, styles.textAreaIos, { color: palette.label }]}
-              placeholder={t('输入你想提问的内容...')}
-              placeholderTextColor={palette.labelSecondary}
-              multiline
-              value={content}
-              onChangeText={setContent}
-              maxLength={200}
-              textAlignVertical="top"
-            />
-          </LiquidGlassView>
-        ) : (
-          <TextInput
-            style={[styles.textArea, { backgroundColor: palette.fill2, color: palette.label }]}
-            placeholder={t('输入你想提问的内容...')}
-            placeholderTextColor={palette.labelTertiary}
-            multiline
-            value={content}
-            onChangeText={setContent}
-            maxLength={200}
-            textAlignVertical="top"
-          />
-        )}
+        <TextInput
+          style={[
+            styles.textArea,
+            isIos
+              ? {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.hairline,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  color: palette.label,
+                }
+              : { backgroundColor: palette.fill2, color: palette.label },
+          ]}
+          placeholder={t('输入你想提问的内容...')}
+          placeholderTextColor={isIos ? palette.labelSecondary : palette.labelTertiary}
+          multiline
+          value={content}
+          onChangeText={setContent}
+          maxLength={200}
+          textAlignVertical="top"
+        />
         <View style={styles.inputMetaRow}>
           <Text style={[styles.hint, { color: palette.labelTertiary }]}>
             {t('{len}/200', { len: content.length })}
@@ -2373,64 +2363,40 @@ export default function FlipScreen() {
           ) : null}
         </View>
         {minCost ? (
-          isIos ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive={false}
-              borderRadius={16}
-              style={[styles.costRow, styles.iosCostRowGlass]}
+          <View
+            style={[
+              styles.costRow,
+              isIos
+                ? {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    borderWidth: StyleSheet.hairlineWidth,
+                  }
+                : { backgroundColor: palette.tintSoft },
+            ]}
+          >
+            <Text style={[styles.costLabel, { color: palette.tint }]}>{t('鸡腿数')}</Text>
+            <TextInput
+              style={[styles.costInput, { color: palette.label }]}
+              keyboardType="numeric"
+              value={cost}
+              onChangeText={setCost}
+              placeholder={minCost ? t('最低 {min}', { min: minCost }) : t('先选择翻牌配置')}
+              placeholderTextColor={isIos ? palette.labelSecondary : palette.labelTertiary}
+            />
+            <ScalePressable
+              style={[
+                styles.rechargeBtn,
+                isIos && { backgroundColor: palette.tintSoft, borderRadius: 14 },
+              ]}
+              onPress={() => navigation.navigate('RechargeScreen')}
+              activeOpacity={0.7}
+              pressedScale={0.97}
             >
-              <Text style={[styles.costLabel, { color: palette.tint }]}>{t('鸡腿数')}</Text>
-              <TextInput
-                style={[styles.costInput, { color: palette.label }]}
-                keyboardType="numeric"
-                value={cost}
-                onChangeText={setCost}
-                placeholder={minCost ? t('最低 {min}', { min: minCost }) : t('先选择翻牌配置')}
-                placeholderTextColor={palette.labelSecondary}
-              />
-              <ScalePressable
-                onPress={() => navigation.navigate('RechargeScreen')}
-                activeOpacity={0.85}
-                pressedScale={0.96}
-              >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={14}
-                  style={[styles.rechargeBtn, styles.iosRechargeBtnGlass]}
-                >
-                  <MaterialCommunityIcons
-                    name="credit-card-outline"
-                    size={16}
-                    color={palette.tint}
-                  />
-                  <Text style={[styles.rechargeText, { color: palette.tint }]}>{t('充值')}</Text>
-                </LiquidGlassView>
-              </ScalePressable>
-            </LiquidGlassView>
-          ) : (
-            <View style={[styles.costRow, { backgroundColor: palette.tintSoft }]}>
-              <Text style={[styles.costLabel, { color: palette.tint }]}>{t('鸡腿数')}</Text>
-              <TextInput
-                style={[styles.costInput, { color: palette.label }]}
-                keyboardType="numeric"
-                value={cost}
-                onChangeText={setCost}
-                placeholder={minCost ? t('最低 {min}', { min: minCost }) : t('先选择翻牌配置')}
-                placeholderTextColor={palette.labelTertiary}
-              />
-              <ScalePressable
-                style={styles.rechargeBtn}
-                onPress={() => navigation.navigate('RechargeScreen')}
-                activeOpacity={0.7}
-                pressedScale={0.97}
-              >
-                <MaterialCommunityIcons name="credit-card-outline" size={16} color={palette.tint} />
-                <Text style={[styles.rechargeText, { color: palette.tint }]}>{t('充值')}</Text>
-              </ScalePressable>
-            </View>
-          )
+              <MaterialCommunityIcons name="credit-card-outline" size={16} color={palette.tint} />
+              <Text style={[styles.rechargeText, { color: palette.tint }]}>{t('充值')}</Text>
+            </ScalePressable>
+          </View>
         ) : null}
         <Text style={[styles.costHint, { color: palette.labelTertiary }]}>
           {t('当前最低：{min} 鸡腿', { min: minCost || 0 })}
@@ -2998,11 +2964,7 @@ export default function FlipScreen() {
                       }}
                       trailingAction={
                         <ScalePressable
-                          style={
-                            Platform.OS === 'ios'
-                              ? undefined
-                              : [styles.answerDlBtn, { backgroundColor: palette.fill2 }]
-                          }
+                          style={[styles.answerDlBtn, { backgroundColor: palette.fill2 }]}
                           pressedScale={0.95}
                           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           accessibilityLabel={t('下载')}
@@ -3037,26 +2999,11 @@ export default function FlipScreen() {
                               );
                           }}
                         >
-                          {Platform.OS === 'ios' ? (
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={17}
-                              style={styles.answerDlBtnIos}
-                            >
-                              <MaterialCommunityIcons
-                                name="download-outline"
-                                size={16}
-                                color={palette.labelSecondary}
-                              />
-                            </LiquidGlassView>
-                          ) : (
-                            <MaterialCommunityIcons
-                              name="download-outline"
-                              size={16}
-                              color={palette.labelSecondary}
-                            />
-                          )}
+                          <MaterialCommunityIcons
+                            name="download-outline"
+                            size={16}
+                            color={palette.labelSecondary}
+                          />
                         </ScalePressable>
                       }
                     />
@@ -3120,11 +3067,7 @@ export default function FlipScreen() {
                       {answerUrl && flipAnswerType === 3 ? (
                         <View style={styles.answerActions}>
                           <ScalePressable
-                            style={
-                              Platform.OS === 'ios'
-                                ? undefined
-                                : [styles.answerPlayPill, { backgroundColor: palette.tintSoft }]
-                            }
+                            style={[styles.answerPlayPill, { backgroundColor: palette.tintSoft }]}
                             onPress={() => {
                               logFlipAnswer(flip);
                               setPlayingAnswerUrl((prev) => (prev === answerUrl ? '' : answerUrl));
@@ -3132,47 +3075,20 @@ export default function FlipScreen() {
                             pressedScale={0.95}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           >
-                            {Platform.OS === 'ios' ? (
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={16}
-                                tintColor={palette.tintSoft}
-                                style={styles.answerPlayPillIos}
-                              >
-                                <MaterialCommunityIcons
-                                  name={playingAnswerUrl === answerUrl ? 'chevron-up' : 'play'}
-                                  size={16}
-                                  color={palette.tint}
-                                />
-                                {durText ? (
-                                  <Text style={[styles.answerPlayText, { color: palette.tint }]}>
-                                    {durText}
-                                  </Text>
-                                ) : null}
-                              </LiquidGlassView>
-                            ) : (
-                              <>
-                                <MaterialCommunityIcons
-                                  name={playingAnswerUrl === answerUrl ? 'chevron-up' : 'play'}
-                                  size={16}
-                                  color={palette.tint}
-                                />
-                                {durText ? (
-                                  <Text style={[styles.answerPlayText, { color: palette.tint }]}>
-                                    {durText}
-                                  </Text>
-                                ) : null}
-                              </>
-                            )}
+                            <MaterialCommunityIcons
+                              name={playingAnswerUrl === answerUrl ? 'chevron-up' : 'play'}
+                              size={16}
+                              color={palette.tint}
+                            />
+                            {durText ? (
+                              <Text style={[styles.answerPlayText, { color: palette.tint }]}>
+                                {durText}
+                              </Text>
+                            ) : null}
                           </ScalePressable>
 
                           <ScalePressable
-                            style={
-                              Platform.OS === 'ios'
-                                ? undefined
-                                : [styles.answerDlBtn, { backgroundColor: palette.fill2 }]
-                            }
+                            style={[styles.answerDlBtn, { backgroundColor: palette.fill2 }]}
                             pressedScale={0.95}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                             onPress={() => {
@@ -3206,26 +3122,11 @@ export default function FlipScreen() {
                                 );
                             }}
                           >
-                            {Platform.OS === 'ios' ? (
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={17}
-                                style={styles.answerDlBtnIos}
-                              >
-                                <MaterialCommunityIcons
-                                  name="download"
-                                  size={15}
-                                  color={palette.labelSecondary}
-                                />
-                              </LiquidGlassView>
-                            ) : (
-                              <MaterialCommunityIcons
-                                name="download"
-                                size={15}
-                                color={palette.labelSecondary}
-                              />
-                            )}
+                            <MaterialCommunityIcons
+                              name="download"
+                              size={15}
+                              color={palette.labelSecondary}
+                            />
                           </ScalePressable>
                         </View>
                       ) : null}
@@ -3468,15 +3369,9 @@ export default function FlipScreen() {
                 <ScalePressable
                   pressedScale={0.92}
                   onPress={() => setMemberSheetOpen(false)}
+                  style={[styles.sheetCloseBtn, { backgroundColor: palette.fill2 }]}
                 >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={18}
-                    style={styles.sheetCloseBtnIos}
-                  >
-                    <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                  </LiquidGlassView>
+                  <MaterialCommunityIcons name="close" size={18} color={palette.label} />
                 </ScalePressable>
               </View>
               <SearchBar
@@ -3513,62 +3408,57 @@ export default function FlipScreen() {
                         setMemberFilter(isAll ? '' : name);
                         setMemberSheetOpen(false);
                       }}
+                      style={[
+                        styles.sheetRow,
+                        styles.sheetRowIos,
+                        { backgroundColor: active ? palette.tint : palette.fill2 },
+                      ]}
                     >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={16}
-                        tintColor={active ? palette.tint : undefined}
-                        style={[styles.sheetRow, styles.sheetRowIos]}
-                      >
-                        {avatarUri ? (
-                          <NetworkImage
-                            source={{ uri: avatarUri }}
-                            style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}
-                            fallbackIcon="account"
-                            thumbnail={96}
-                          />
-                        ) : (
-                          <View
-                            style={[
-                              styles.sheetAvatar,
-                              {
-                                backgroundColor: active
-                                  ? 'rgba(255,255,255,0.22)'
-                                  : palette.fill2,
-                              },
-                            ]}
-                          >
-                            <MaterialCommunityIcons
-                              name={isAll ? 'account-group-outline' : 'account'}
-                              size={16}
-                              color={active ? palette.onTint : palette.labelSecondary}
-                            />
-                          </View>
-                        )}
-                        <Text
+                      {avatarUri ? (
+                        <NetworkImage
+                          source={{ uri: avatarUri }}
+                          style={[styles.sheetAvatar, { backgroundColor: palette.fill2 }]}
+                          fallbackIcon="account"
+                          thumbnail={96}
+                        />
+                      ) : (
+                        <View
                           style={[
-                            styles.sheetRowName,
-                            { color: active ? palette.onTint : palette.label },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {isAll ? t(name) : name}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.sheetRowCount,
+                            styles.sheetAvatar,
                             {
-                              color: active ? 'rgba(255,255,255,0.88)' : palette.labelSecondary,
+                              backgroundColor: active ? 'rgba(255,255,255,0.22)' : palette.fill3,
                             },
                           ]}
                         >
-                          {t('{cost} 鸡腿 · {count} 次', { cost: memberCost, count })}
-                        </Text>
-                        {active ? (
-                          <MaterialCommunityIcons name="check" size={18} color={palette.onTint} />
-                        ) : null}
-                      </LiquidGlassView>
+                          <MaterialCommunityIcons
+                            name={isAll ? 'account-group-outline' : 'account'}
+                            size={16}
+                            color={active ? palette.onTint : palette.labelSecondary}
+                          />
+                        </View>
+                      )}
+                      <Text
+                        style={[
+                          styles.sheetRowName,
+                          { color: active ? palette.onTint : palette.label },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {isAll ? t(name) : name}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.sheetRowCount,
+                          {
+                            color: active ? 'rgba(255,255,255,0.88)' : palette.labelSecondary,
+                          },
+                        ]}
+                      >
+                        {t('{cost} 鸡腿 · {count} 次', { cost: memberCost, count })}
+                      </Text>
+                      {active ? (
+                        <MaterialCommunityIcons name="check" size={18} color={palette.onTint} />
+                      ) : null}
                     </ScalePressable>
                   );
                 })}
@@ -3762,22 +3652,6 @@ const styles = StyleSheet.create({
   },
   statsStatusWrap: {
     paddingBottom: 4,
-  },
-  iosTextAreaGlass: {
-    overflow: 'visible',
-  },
-  textAreaIos: {
-    backgroundColor: 'transparent',
-  },
-  iosCostRowGlass: {
-    backgroundColor: 'transparent',
-    overflow: 'visible',
-  },
-  iosRechargeBtnGlass: {
-    minHeight: 36,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    overflow: 'visible',
   },
   sendFooterIos: {
     marginHorizontal: 0,
@@ -4033,14 +3907,6 @@ const styles = StyleSheet.create({
     right: -7,
     zIndex: 3,
   },
-  typeCountBadgeIos: {
-    minWidth: 20,
-    height: 18,
-    paddingHorizontal: 5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
   typeCountBadgeAndroid: {
     minWidth: 20,
     height: 18,
@@ -4156,13 +4022,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '800',
     letterSpacing: -0.2,
-  },
-  sheetCloseBtnIos: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
   },
   sheetSearch: { marginHorizontal: 0, marginBottom: 8 },
   sheetList: { maxHeight: 400, flexShrink: 1, flexGrow: 0 },
@@ -4384,13 +4243,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderCurve: 'continuous',
   },
-  answerPlayPillIos: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    height: 32,
-    paddingHorizontal: 10,
-  },
   answerPlayText: {
     fontSize: 12,
     fontFamily: fontFamily.system,
@@ -4402,12 +4254,6 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  answerDlBtnIos: {
-    width: 34,
-    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
   },

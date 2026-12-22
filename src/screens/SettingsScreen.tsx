@@ -42,6 +42,12 @@ import UpdateInstaller from '../components/UpdateInstaller';
 import { StarredMessagesModal } from '../components/StarredMessagesModal';
 import { BackupRestoreModal } from '../components/BackupRestoreModal';
 import { RoomGroupsModal } from '../components/RoomGroupsModal';
+import { IosLiquidSheet } from '../components/IosLiquidSheet';
+import {
+  LiquidGlassPopoverMenu,
+  measureAnchorRect,
+  type PopoverAnchorRect,
+} from '../components/LiquidGlassPopoverMenu';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { APP_VERSION } from '../constants';
 import { IS_PLUS_BUILD } from '../constants/channel';
@@ -258,6 +264,8 @@ export default function SettingsScreen() {
   const [memberSyncing, setMemberSyncing] = useState(false);
   const account = usePocketAccountSummary(settings.p48Token);
   const [langVisible, setLangVisible] = useState(false);
+  const [langAnchor, setLangAnchor] = useState<PopoverAnchorRect | null>(null);
+  const langRowRef = useRef<View | null>(null);
   const [appNameVisible, setAppNameVisible] = useState(false);
   const [appNameDraft, setAppNameDraft] = useState('');
   const appNameKbHeight = useKeyboardHeight(appNameVisible);
@@ -623,12 +631,19 @@ export default function SettingsScreen() {
               }}
             />
             <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
-            <Row
-              icon="translate"
-              title={t('语言')}
-              value={languageLabel}
-              onPress={() => setLangVisible(true)}
-            />
+            <View ref={langRowRef} collapsable={false}>
+              <Row
+                icon="translate"
+                title={t('语言')}
+                value={languageLabel}
+                onPress={() => {
+                  measureAnchorRect(langRowRef.current, (rect) => {
+                    setLangAnchor(rect);
+                    setLangVisible(true);
+                  });
+                }}
+              />
+            </View>
             <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
             <Row
               icon="tune-variant"
@@ -719,184 +734,235 @@ export default function SettingsScreen() {
         </ScrollView>
       </View>
 
-      <Modal
+      <LiquidGlassPopoverMenu
         visible={langVisible}
-        transparent
-        animationType="slide"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setLangVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.langShade}
-          activeOpacity={1}
-          onPress={() => setLangVisible(false)}
-        >
-          <TouchableOpacity
-            activeOpacity={1}
-            style={[
-              styles.langSheet,
-              {
-                backgroundColor: palette.surface,
-                paddingBottom: Math.max(20, insets.bottom + 12),
-              },
-            ]}
-            onPress={() => {}}
-          >
-            <View
-              style={{
-                width: 38,
-                height: 4,
-                borderRadius: 2,
-                borderCurve: 'continuous',
-                backgroundColor: palette.fill3,
-                alignSelf: 'center',
-                marginBottom: 10,
-              }}
-            />
-            <Text style={[styles.langTitle, { color: palette.label }]}>{t('语言')}</Text>
-            {LANGUAGE_OPTIONS.map((o) => {
-              const selected = (settings.language || 'system') === o.value;
-              const label = o.value === 'system' ? t(o.label) : o.label;
-              return (
-                <TouchableOpacity
-                  key={o.value}
-                  style={styles.langItem}
-                  activeOpacity={0.8}
-                  onPress={() => {
-                    setLangVisible(false);
-                    void update('language', o.value);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected }}
-                >
-                  <Text
-                    style={[styles.langLabel, { color: selected ? palette.tint : palette.label }]}
-                  >
-                    {label}
-                  </Text>
-                  {selected ? (
-                    <MaterialCommunityIcons name="check" size={20} color={palette.tint} />
-                  ) : null}
-                </TouchableOpacity>
-              );
-            })}
-          </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
+        onClose={() => setLangVisible(false)}
+        anchor={langAnchor}
+        title={t('语言')}
+        align="right"
+        width={224}
+        items={LANGUAGE_OPTIONS.map((o) => {
+          const selected = (settings.language || 'system') === o.value;
+          const label = o.value === 'system' ? t(o.label) : o.label;
+          return {
+            key: o.value,
+            label,
+            selected,
+            onPress: () => {
+              setLangVisible(false);
+              void update('language', o.value);
+            },
+          };
+        })}
+      />
 
-      <Modal
-        visible={appNameVisible}
-        transparent
-        animationType="slide"
-        statusBarTranslucent
-        navigationBarTranslucent
-        onRequestClose={() => setAppNameVisible(false)}
-      >
-        <TouchableOpacity
-          style={styles.langShade}
-          activeOpacity={1}
-          onPress={() => setAppNameVisible(false)}
+      {Platform.OS === 'ios' ? (
+        <IosLiquidSheet
+          visible={appNameVisible}
+          onClose={() => setAppNameVisible(false)}
+          contentStyle={appNameKbHeight > 0 ? { paddingBottom: appNameKbHeight + 16 } : undefined}
         >
-          <TouchableOpacity
-            activeOpacity={1}
+          <Text style={[styles.langTitle, { color: palette.label }]}>{t('自定义软件名称')}</Text>
+          <Text style={[styles.nameHint, { color: palette.labelTertiary }]}>
+            {t('仅修改首页等软件内显示名，设置与关于页及桌面图标保留原名')}
+          </Text>
+          <View
             style={[
-              styles.langSheet,
+              styles.nameInputWrap,
               {
-                backgroundColor: palette.surface,
-                paddingBottom:
-                  appNameKbHeight > 0 ? appNameKbHeight + 12 : Math.max(20, insets.bottom + 12),
+                backgroundColor:
+                  palette.name === 'dark' ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)',
+                borderColor: 'transparent',
               },
             ]}
-            onPress={() => {}}
           >
-            <View
-              style={{
-                width: 38,
-                height: 4,
-                borderRadius: 2,
-                borderCurve: 'continuous',
-                backgroundColor: palette.fill3,
-                alignSelf: 'center',
-                marginBottom: 10,
-              }}
+            <TextInput
+              style={[styles.nameInput, { color: palette.label }]}
+              value={appNameDraft}
+              onChangeText={setAppNameDraft}
+              placeholder={t('输入自定义名称（留空使用默认）')}
+              placeholderTextColor={palette.labelTertiary}
+              maxLength={MAX_CUSTOM_APP_NAME_LENGTH}
+              autoFocus
+              returnKeyType="done"
+              onSubmitEditing={() => submitAppName(appNameDraft)}
             />
-            <Text style={[styles.langTitle, { color: palette.label }]}>{t('自定义软件名称')}</Text>
-            <Text style={[styles.nameHint, { color: palette.labelTertiary }]}>
-              {t('仅修改首页等软件内显示名，设置与关于页及桌面图标保留原名')}
-            </Text>
-            <View
-              style={[
-                styles.nameInputWrap,
-                {
-                  backgroundColor: palette.fill3,
-                  borderColor: palette.innerStroke,
-                },
-              ]}
-            >
-              <TextInput
-                style={[styles.nameInput, { color: palette.label }]}
-                value={appNameDraft}
-                onChangeText={setAppNameDraft}
-                placeholder={t('输入自定义名称（留空使用默认）')}
-                placeholderTextColor={palette.labelTertiary}
-                maxLength={MAX_CUSTOM_APP_NAME_LENGTH}
-                autoFocus
-                returnKeyType="done"
-                onSubmitEditing={() => submitAppName(appNameDraft)}
-              />
-              {appNameDraft ? (
-                <TouchableOpacity
-                  onPress={() => setAppNameDraft('')}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('恢复默认')}
-                >
-                  <MaterialCommunityIcons
-                    name="close-circle"
-                    size={18}
-                    color={palette.labelTertiary}
-                  />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            <View style={styles.nameActionRow}>
+            {appNameDraft ? (
               <TouchableOpacity
-                style={[styles.nameActionBtn, { backgroundColor: palette.fill3 }]}
-                activeOpacity={0.8}
-                onPress={() => submitAppName('')}
+                onPress={() => setAppNameDraft('')}
+                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={t('恢复默认')}
               >
-                <Text style={[styles.nameActionText, { color: palette.label }]}>
-                  {t('恢复默认')}
-                </Text>
+                <MaterialCommunityIcons
+                  name="close-circle"
+                  size={18}
+                  color={palette.labelTertiary}
+                />
               </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.nameActionBtn, { backgroundColor: palette.fill3 }]}
-                activeOpacity={0.8}
-                onPress={() => setAppNameVisible(false)}
-                accessibilityRole="button"
-                accessibilityLabel={t('取消')}
+            ) : null}
+          </View>
+          <View style={styles.nameActionRow}>
+            <TouchableOpacity
+              style={[
+                styles.nameActionBtn,
+                {
+                  backgroundColor:
+                    palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)',
+                },
+              ]}
+              activeOpacity={0.8}
+              onPress={() => submitAppName('')}
+              accessibilityRole="button"
+              accessibilityLabel={t('恢复默认')}
+            >
+              <Text style={[styles.nameActionText, { color: palette.label }]}>{t('恢复默认')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.nameActionBtn,
+                {
+                  backgroundColor:
+                    palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)',
+                },
+              ]}
+              activeOpacity={0.8}
+              onPress={() => setAppNameVisible(false)}
+              accessibilityRole="button"
+              accessibilityLabel={t('取消')}
+            >
+              <Text style={[styles.nameActionText, { color: palette.labelSecondary }]}>
+                {t('取消')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.nameActionBtn, { backgroundColor: palette.tint }]}
+              activeOpacity={0.8}
+              onPress={() => submitAppName(appNameDraft)}
+              accessibilityRole="button"
+              accessibilityLabel={t('保存')}
+            >
+              <Text style={[styles.nameActionText, { color: palette.onTint }]}>{t('保存')}</Text>
+            </TouchableOpacity>
+          </View>
+        </IosLiquidSheet>
+      ) : (
+        <Modal
+          visible={appNameVisible}
+          transparent
+          animationType="slide"
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setAppNameVisible(false)}
+        >
+          <TouchableOpacity
+            style={styles.langShade}
+            activeOpacity={1}
+            onPress={() => setAppNameVisible(false)}
+          >
+            <TouchableOpacity
+              activeOpacity={1}
+              style={[
+                styles.langSheet,
+                {
+                  backgroundColor: palette.surface,
+                  paddingBottom:
+                    appNameKbHeight > 0 ? appNameKbHeight + 12 : Math.max(20, insets.bottom + 12),
+                },
+              ]}
+              onPress={() => {}}
+            >
+              <View
+                style={{
+                  width: 38,
+                  height: 4,
+                  borderRadius: 2,
+                  borderCurve: 'continuous',
+                  backgroundColor: palette.fill3,
+                  alignSelf: 'center',
+                  marginBottom: 10,
+                }}
+              />
+              <Text style={[styles.langTitle, { color: palette.label }]}>
+                {t('自定义软件名称')}
+              </Text>
+              <Text style={[styles.nameHint, { color: palette.labelTertiary }]}>
+                {t('仅修改首页等软件内显示名，设置与关于页及桌面图标保留原名')}
+              </Text>
+              <View
+                style={[
+                  styles.nameInputWrap,
+                  {
+                    backgroundColor: palette.fill3,
+                    borderColor: palette.innerStroke,
+                  },
+                ]}
               >
-                <Text style={[styles.nameActionText, { color: palette.labelTertiary }]}>
-                  {t('取消')}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.nameActionBtn, { backgroundColor: palette.tint }]}
-                activeOpacity={0.8}
-                onPress={() => submitAppName(appNameDraft)}
-                accessibilityRole="button"
-                accessibilityLabel={t('保存')}
-              >
-                <Text style={[styles.nameActionText, { color: palette.onTint }]}>{t('保存')}</Text>
-              </TouchableOpacity>
-            </View>
+                <TextInput
+                  style={[styles.nameInput, { color: palette.label }]}
+                  value={appNameDraft}
+                  onChangeText={setAppNameDraft}
+                  placeholder={t('输入自定义名称（留空使用默认）')}
+                  placeholderTextColor={palette.labelTertiary}
+                  maxLength={MAX_CUSTOM_APP_NAME_LENGTH}
+                  autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={() => submitAppName(appNameDraft)}
+                />
+                {appNameDraft ? (
+                  <TouchableOpacity
+                    onPress={() => setAppNameDraft('')}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('恢复默认')}
+                  >
+                    <MaterialCommunityIcons
+                      name="close-circle"
+                      size={18}
+                      color={palette.labelTertiary}
+                    />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              <View style={styles.nameActionRow}>
+                <TouchableOpacity
+                  style={[styles.nameActionBtn, { backgroundColor: palette.fill3 }]}
+                  activeOpacity={0.8}
+                  onPress={() => submitAppName('')}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('恢复默认')}
+                >
+                  <Text style={[styles.nameActionText, { color: palette.label }]}>
+                    {t('恢复默认')}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.nameActionBtn, { backgroundColor: palette.fill3 }]}
+                  activeOpacity={0.8}
+                  onPress={() => setAppNameVisible(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('取消')}
+                >
+                  <Text style={[styles.nameActionText, { color: palette.labelTertiary }]}>
+                    {t('取消')}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.nameActionBtn, { backgroundColor: palette.tint }]}
+                  activeOpacity={0.8}
+                  onPress={() => submitAppName(appNameDraft)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('保存')}
+                >
+                  <Text style={[styles.nameActionText, { color: palette.onTint }]}>
+                    {t('保存')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </TouchableOpacity>
           </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
+        </Modal>
+      )}
 
       <RuntimeLogViewer visible={logVisible} onClose={() => setLogVisible(false)} />
 
@@ -1153,13 +1219,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   langTitle: { fontSize: 16, fontFamily: fontFamily.system, fontWeight: '700', marginBottom: 6 },
-  langItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-  },
-  langLabel: { fontSize: 15, fontFamily: fontFamily.system, fontWeight: '600' },
   nameHint: {
     fontSize: 12,
     lineHeight: 17,

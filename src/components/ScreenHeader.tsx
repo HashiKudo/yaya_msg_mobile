@@ -223,7 +223,6 @@ export default function ScreenHeader({
               <GlassSurface
                 role="bar"
                 radius={FLOATING_BAR_HEIGHT / 2}
-                frostedOnly={frostedOnly}
                 style={styles.iosBackCircle}
               >
                 <MaterialCommunityIcons name="chevron-left" color={palette.label} size={24} />
@@ -290,26 +289,22 @@ export default function ScreenHeader({
 
         {right && !portalRightToVerticalBar ? (
           separatedActions && separatedActions.length > 0 ? (
-            <LiquidGlassContainer spacing={10}>
-              <View style={styles.iosSeparateRightRow}>
-                {separatedActions.map((action, idx) => (
-                  <GlassSurface
-                    key={action.key ?? idx}
-                    role="bar"
-                    radius={FLOATING_BAR_HEIGHT / 2}
-                    frostedOnly={frostedOnly}
-                    style={[styles.iosRightCircle, styles.islandShadow]}
-                  >
-                    {action}
-                  </GlassSurface>
-                ))}
-              </View>
+            <LiquidGlassContainer spacing={10} style={styles.iosSeparateRightRow}>
+              {separatedActions.map((action, idx) => (
+                <GlassSurface
+                  key={action.key ?? idx}
+                  role="bar"
+                  radius={FLOATING_BAR_HEIGHT / 2}
+                  style={[styles.iosRightCircle, styles.islandShadow]}
+                >
+                  {action}
+                </GlassSurface>
+              ))}
             </LiquidGlassContainer>
           ) : (
             <GlassSurface
               role="bar"
               radius={FLOATING_BAR_HEIGHT / 2}
-              frostedOnly={frostedOnly}
               style={[styles.rightGlass, styles.islandShadow]}
             >
               {right}

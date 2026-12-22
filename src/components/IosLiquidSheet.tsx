@@ -27,6 +27,7 @@ import {
   useTabletopLayout,
 } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from './DockPortal';
+import { GlassBackdropProvider } from './GlassBackdropContext';
 import { usePalette } from '../theme';
 
 export interface SheetBounds {
@@ -143,7 +144,6 @@ export const IosLiquidSheet = React.memo(function IosLiquidSheet({
     ? Math.min(availableMaxHeight, Math.max(180, tabletop.bottomHeight - bottomPad - 10))
     : Math.min(availableMaxHeight, Math.max(220, Math.round(duo.height * maxHeightRatio)));
   const grabberColor = isDark ? 'rgba(255,255,255,0.34)' : 'rgba(15,23,42,0.22)';
-  const hairlineBorder = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.58)';
 
   return (
     <Modal
@@ -188,27 +188,28 @@ export const IosLiquidSheet = React.memo(function IosLiquidSheet({
                 styles.glassCard,
                 {
                   maxHeight: resolvedMaxHeight,
-                  borderColor: hairlineBorder,
                 },
               ]}
             >
-              <GestureDetector gesture={panGesture}>
-                <View style={styles.grabberZone}>
-                  <View style={[styles.grabber, { backgroundColor: grabberColor }]} />
-                </View>
-              </GestureDetector>
-              {scrollable ? (
-                <ScrollView
-                  bounces={false}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={[styles.scrollContent, contentStyle]}
-                >
-                  {children}
-                </ScrollView>
-              ) : (
-                <View style={[styles.scrollContent, contentStyle]}>{children}</View>
-              )}
+              <GlassBackdropProvider>
+                <GestureDetector gesture={panGesture}>
+                  <View style={styles.grabberZone}>
+                    <View style={[styles.grabber, { backgroundColor: grabberColor }]} />
+                  </View>
+                </GestureDetector>
+                {scrollable ? (
+                  <ScrollView
+                    bounces={false}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                    contentContainerStyle={[styles.scrollContent, contentStyle]}
+                  >
+                    {children}
+                  </ScrollView>
+                ) : (
+                  <View style={[styles.scrollContent, contentStyle]}>{children}</View>
+                )}
+              </GlassBackdropProvider>
             </LiquidGlassView>
           </Reanimated.View>
         </View>
@@ -238,10 +239,7 @@ const styles = StyleSheet.create({
   },
   glassCard: {
     width: '100%',
-    borderRadius: 28,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
+    overflow: 'visible',
   },
   grabberZone: {
     width: '100%',

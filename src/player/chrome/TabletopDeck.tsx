@@ -381,70 +381,33 @@ export function TabletopDeck({
       {isIos ? <LiquidGlassContainer spacing={8}>{headerRow}</LiquidGlassContainer> : headerRow}
 
       {pocket ? (
-        isIos ? (
-          <LiquidGlassView
-            variant="clear"
-            interactive={false}
-            borderRadius={20}
-            style={styles.iosChatGlass}
-          >
-            <Pressable
-              style={styles.iosChatInner}
-              onPress={() => {
-                if (kbHeight > 0 || Keyboard.isVisible()) Keyboard.dismiss();
-              }}
-            >
-              {danmakuOn && comments.length > 0 ? (
-                <PocketCommentFeed
-                  comments={comments}
-                  onCommentPress={pocket.onCommentPress}
-                  hideEnter={hideEnter}
-                  fontSize={danmakuFontSize}
-                  opacity={1}
-                  bottom={0}
-                  inlineDeck
-                />
-              ) : (
-                <View style={styles.emptyChat}>
-                  <MaterialCommunityIcons
-                    name="comment-processing-outline"
-                    size={24}
-                    color="rgba(255,255,255,0.42)"
-                  />
-                  <Text style={styles.emptyChatText}>{t('暂无弹幕')}</Text>
-                </View>
-              )}
-            </Pressable>
-          </LiquidGlassView>
-        ) : (
-          <Pressable
-            style={styles.chatArea}
-            onPress={() => {
-              if (kbHeight > 0 || Keyboard.isVisible()) Keyboard.dismiss();
-            }}
-          >
-            {danmakuOn && comments.length > 0 ? (
-              <PocketCommentFeed
-                comments={comments}
-                onCommentPress={pocket.onCommentPress}
-                hideEnter={hideEnter}
-                fontSize={danmakuFontSize}
-                opacity={1}
-                bottom={0}
-                inlineDeck
+        <Pressable
+          style={[styles.chatArea, isIos && styles.iosChatArea]}
+          onPress={() => {
+            if (kbHeight > 0 || Keyboard.isVisible()) Keyboard.dismiss();
+          }}
+        >
+          {danmakuOn && comments.length > 0 ? (
+            <PocketCommentFeed
+              comments={comments}
+              onCommentPress={pocket.onCommentPress}
+              hideEnter={hideEnter}
+              fontSize={danmakuFontSize}
+              opacity={1}
+              bottom={0}
+              inlineDeck
+            />
+          ) : (
+            <View style={styles.emptyChat}>
+              <MaterialCommunityIcons
+                name="comment-processing-outline"
+                size={24}
+                color={isIos ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.32)'}
               />
-            ) : (
-              <View style={styles.emptyChat}>
-                <MaterialCommunityIcons
-                  name="comment-processing-outline"
-                  size={24}
-                  color="rgba(255,255,255,0.32)"
-                />
-                <Text style={styles.emptyChatText}>{t('暂无弹幕')}</Text>
-              </View>
-            )}
-          </Pressable>
-        )
+              <Text style={styles.emptyChatText}>{t('暂无弹幕')}</Text>
+            </View>
+          )}
+        </Pressable>
       ) : (
         <View style={styles.vodPad}>
           {!isLive ? (
@@ -599,20 +562,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'visible',
   },
-  iosChatGlass: {
-    flex: 1,
-    minHeight: 0,
+  iosChatArea: {
     borderRadius: 20,
-    borderCurve: 'continuous',
+    backgroundColor: 'rgba(18,20,28,0.88)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.14)',
-    overflow: 'hidden',
-  },
-  iosChatInner: {
-    flex: 1,
-    minHeight: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   iosScrubBtn: {
     width: 52,

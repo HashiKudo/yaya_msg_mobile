@@ -553,37 +553,6 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
                 const open = costVal > 0;
                 const active = open && flipType === p.answerType;
                 const chipLabel = `${flipTypeName(p.answerType)}·${open ? costVal : t('未开放')}`;
-                if (isIos) {
-                  return (
-                    <ScalePressable
-                      key={p.answerType}
-                      disabled={!open}
-                      pressedScale={0.94}
-                      onPress={() => open && onSelectFlipType(Number(p.answerType) || 0)}
-                    >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive={open}
-                        borderRadius={14}
-                        tintColor={active ? palette.tint : undefined}
-                        style={[
-                          styles.flipTierChip,
-                          styles.iosGlassBtn,
-                          !open && styles.flipTierDisabled,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.flipTierText,
-                            { color: active ? palette.onTint : palette.label },
-                          ]}
-                        >
-                          {chipLabel}
-                        </Text>
-                      </LiquidGlassView>
-                    </ScalePressable>
-                  );
-                }
                 return (
                   <ScalePressable
                     key={p.answerType}
@@ -603,7 +572,13 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
                     <Text
                       style={[
                         styles.flipTierText,
-                        { color: active ? palette.onTint : palette.labelSecondary },
+                        {
+                          color: active
+                            ? palette.onTint
+                            : isIos
+                              ? palette.label
+                              : palette.labelSecondary,
+                        },
                       ]}
                     >
                       {chipLabel}
@@ -617,32 +592,16 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
               </Text>
             )}
           </View>
-          {isIos ? (
-            <ScalePressable pressedScale={0.94} onPress={onRecharge}>
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={14}
-                style={[styles.flipRechargePill, styles.iosGlassBtn]}
-              >
-                <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
-                  {money ? `${t('余额 {money}', { money })} · ` : ''}
-                  {t('充值')}
-                </Text>
-              </LiquidGlassView>
-            </ScalePressable>
-          ) : (
-            <ScalePressable
-              pressedScale={0.94}
-              onPress={onRecharge}
-              style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
-            >
-              <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
-                {money ? `${t('余额 {money}', { money })} · ` : ''}
-                {t('充值')}
-              </Text>
-            </ScalePressable>
-          )}
+          <ScalePressable
+            pressedScale={0.94}
+            onPress={onRecharge}
+            style={[styles.flipRechargePill, { backgroundColor: palette.tintSoft }]}
+          >
+            <Text style={[styles.flipRechargeText, { color: palette.tint }]}>
+              {money ? `${t('余额 {money}', { money })} · ` : ''}
+              {t('充值')}
+            </Text>
+          </ScalePressable>
         </View>
 
         <View style={[styles.composerDivider, { backgroundColor: composerBorder }]} />
@@ -664,65 +623,30 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
             >
               {draft.length}/200
             </Text>
-            {isIos ? (
-              <ScalePressable
-                onPress={() => {
-                  void submit();
-                }}
-                disabled={memberSendDisabled}
-                pressedScale={0.95}
-              >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive={!memberSendDisabled}
-                  borderRadius={19}
-                  tintColor={!memberSendDisabled ? palette.tint : undefined}
-                  style={[
-                    styles.memberSendBtn,
-                    styles.iosGlassBtn,
-                    memberSendDisabled && styles.sendBtnDisabledIos,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.composerSendText,
-                      { color: memberSendDisabled ? mutedTextColor : palette.onTint },
-                    ]}
-                  >
-                    {loading
-                      ? t('发送中')
-                      : activeFlipCost > 0
-                        ? `${activeFlipCost} ${t('翻牌')}`
-                        : t('翻牌')}
-                  </Text>
-                </LiquidGlassView>
-              </ScalePressable>
-            ) : (
-              <ScalePressable
+            <ScalePressable
+              style={[
+                styles.memberSendBtn,
+                { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
+              ]}
+              onPress={() => {
+                void submit();
+              }}
+              disabled={memberSendDisabled}
+              pressedScale={0.95}
+            >
+              <Text
                 style={[
-                  styles.memberSendBtn,
-                  { backgroundColor: memberSendDisabled ? palette.fill3 : palette.tint },
+                  styles.composerSendText,
+                  { color: memberSendDisabled ? mutedTextColor : palette.onTint },
                 ]}
-                onPress={() => {
-                  void submit();
-                }}
-                disabled={memberSendDisabled}
-                pressedScale={0.95}
               >
-                <Text
-                  style={[
-                    styles.composerSendText,
-                    { color: memberSendDisabled ? mutedTextColor : palette.onTint },
-                  ]}
-                >
-                  {loading
-                    ? t('发送中')
-                    : activeFlipCost > 0
-                      ? `${activeFlipCost} ${t('翻牌')}`
-                      : t('翻牌')}
-                </Text>
-              </ScalePressable>
-            )}
+                {loading
+                  ? t('发送中')
+                  : activeFlipCost > 0
+                    ? `${activeFlipCost} ${t('翻牌')}`
+                    : t('翻牌')}
+              </Text>
+            </ScalePressable>
           </View>
         </View>
       </>
@@ -759,33 +683,15 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
 
   const dmComposerInner = (
     <>
-      {isIos ? (
-        <ScalePressable
-          onPress={onPickImage}
-          disabled={loading}
-          pressedScale={0.92}
-          accessibilityLabel={t('图片')}
-        >
-          <LiquidGlassView
-            variant="regular"
-            interactive={!loading}
-            borderRadius={19}
-            style={[styles.imgPickerBtn, styles.iosGlassBtn]}
-          >
-            <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
-          </LiquidGlassView>
-        </ScalePressable>
-      ) : (
-        <ScalePressable
-          style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
-          onPress={onPickImage}
-          disabled={loading}
-          pressedScale={0.92}
-          accessibilityLabel={t('图片')}
-        >
-          <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
-        </ScalePressable>
-      )}
+      <ScalePressable
+        style={[styles.imgPickerBtn, { backgroundColor: palette.tintSoft }]}
+        onPress={onPickImage}
+        disabled={loading}
+        pressedScale={0.92}
+        accessibilityLabel={t('图片')}
+      >
+        <MaterialCommunityIcons name="image-plus" size={20} color={palette.tint} />
+      </ScalePressable>
       <TextInput
         style={[styles.composerInput, styles.dmComposerInput, { color: palette.label }]}
         placeholder={t('输入内容...')}
@@ -794,57 +700,26 @@ const PrivateComposerBar = React.memo(function PrivateComposerBar({
         onChangeText={setDraft}
         multiline
       />
-      {isIos ? (
-        <ScalePressable
-          onPress={() => {
-            void submit();
-          }}
-          disabled={dmSendDisabled}
-          pressedScale={0.95}
-        >
-          <LiquidGlassView
-            variant="regular"
-            interactive={!dmSendDisabled}
-            borderRadius={19}
-            tintColor={!dmSendDisabled ? palette.tint : undefined}
-            style={[
-              styles.dmSendBtn,
-              styles.iosGlassBtn,
-              dmSendDisabled && styles.sendBtnDisabledIos,
-            ]}
-          >
-            <Text
-              style={[
-                styles.composerSendText,
-                { color: dmSendDisabled ? mutedTextColor : palette.onTint },
-              ]}
-            >
-              {loading ? t('发送中') : t('发送')}
-            </Text>
-          </LiquidGlassView>
-        </ScalePressable>
-      ) : (
-        <ScalePressable
+      <ScalePressable
+        style={[
+          styles.dmSendBtn,
+          { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
+        ]}
+        onPress={() => {
+          void submit();
+        }}
+        disabled={dmSendDisabled}
+        pressedScale={0.95}
+      >
+        <Text
           style={[
-            styles.dmSendBtn,
-            { backgroundColor: dmSendDisabled ? palette.fill3 : palette.tint },
+            styles.composerSendText,
+            { color: dmSendDisabled ? mutedTextColor : palette.onTint },
           ]}
-          onPress={() => {
-            void submit();
-          }}
-          disabled={dmSendDisabled}
-          pressedScale={0.95}
         >
-          <Text
-            style={[
-              styles.composerSendText,
-              { color: dmSendDisabled ? mutedTextColor : palette.onTint },
-            ]}
-          >
-            {loading ? t('发送中') : t('发送')}
-          </Text>
-        </ScalePressable>
-      )}
+          {loading ? t('发送中') : t('发送')}
+        </Text>
+      </ScalePressable>
     </>
   );
 
@@ -3363,29 +3238,25 @@ export default function PrivateMessagesScreen() {
                 activeOpacity={0.86}
                 style={styles.convItemOuter}
               >
-                {Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={22}
-                    tintColor={isSelected ? palette.tintSoft : undefined}
-                    style={[styles.convCard, styles.convCardIos]}
-                  >
-                    {convCardContent}
-                  </LiquidGlassView>
-                ) : (
-                  <View
-                    style={[
-                      styles.convCard,
-                      {
-                        backgroundColor: isSelected ? palette.tintSoft : listCardBg,
-                        borderColor: isSelected ? palette.tint : palette.innerStroke,
-                      },
-                    ]}
-                  >
-                    {convCardContent}
-                  </View>
-                )}
+                <View
+                  style={[
+                    styles.convCard,
+                    {
+                      backgroundColor: isSelected
+                        ? palette.tintSoft
+                        : Platform.OS === 'ios'
+                          ? palette.surface
+                          : listCardBg,
+                      borderColor: isSelected
+                        ? palette.tint
+                        : Platform.OS === 'ios'
+                          ? palette.hairline
+                          : palette.innerStroke,
+                    },
+                  ]}
+                >
+                  {convCardContent}
+                </View>
               </TouchableOpacity>
             );
           }}
@@ -4308,12 +4179,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  convCardIos: {
-    borderRadius: 22,
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    overflow: 'visible',
-  },
   convAvatar: {
     width: 48,
     height: 48,
@@ -4375,16 +4240,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     borderWidth: 0,
     overflow: 'visible',
-  },
-  iosGlassBtn: {
-    backgroundColor: 'transparent',
-    overflow: 'visible',
-  },
-  flipTierDisabled: {
-    opacity: 0.45,
-  },
-  sendBtnDisabledIos: {
-    opacity: 0.55,
   },
   convInfo: { flex: 1, minWidth: 0, marginLeft: 12 },
   convTitleRow: {

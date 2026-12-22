@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
 import { useSystemInsets } from '../hooks/useSafeAreaInsets';
@@ -124,6 +123,7 @@ export function RoomDateJumpModal({
   if (Platform.OS === 'ios') {
     const isDark = palette.name === 'dark';
     const subtleInk = isDark ? 'rgba(255,255,255,0.62)' : 'rgba(15,23,42,0.58)';
+    const subtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
     const todayBg = isDark ? 'rgba(255,111,145,0.22)' : 'rgba(255,111,145,0.16)';
     return (
       <IosLiquidSheet visible={visible} onClose={onClose}>
@@ -145,15 +145,9 @@ export function RoomDateJumpModal({
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityRole="button"
               accessibilityLabel={t('关闭')}
+              style={[styles.iosCloseBtn, { backgroundColor: subtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={18}
-                style={styles.iosCloseBtn}
-              >
-                <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-              </LiquidGlassView>
+              <MaterialCommunityIcons name="close" size={18} color={palette.label} />
             </ScalePressable>
           </View>
 
@@ -167,23 +161,19 @@ export function RoomDateJumpModal({
                   onPress={() => chooseAndClose(opt.key)}
                   accessibilityRole="button"
                   accessibilityLabel={opt.label}
+                  style={[
+                    styles.iosQuickChip,
+                    { backgroundColor: active ? palette.tint : subtleFill },
+                  ]}
                 >
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={17}
-                    tintColor={active ? palette.tint : undefined}
-                    style={styles.iosQuickChip}
+                  <Text
+                    style={[
+                      styles.iosQuickChipText,
+                      { color: active ? palette.onTint : palette.label },
+                    ]}
                   >
-                    <Text
-                      style={[
-                        styles.iosQuickChipText,
-                        { color: active ? palette.onTint : palette.label },
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
-                  </LiquidGlassView>
+                    {opt.label}
+                  </Text>
                 </ScalePressable>
               );
             })}
@@ -194,15 +184,9 @@ export function RoomDateJumpModal({
               pressedScale={0.9}
               onPress={handlePrevMonth}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={[styles.iosMonthNavBtn, { backgroundColor: subtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={17}
-                style={styles.iosMonthNavBtn}
-              >
-                <MaterialCommunityIcons name="chevron-left" size={20} color={palette.label} />
-              </LiquidGlassView>
+              <MaterialCommunityIcons name="chevron-left" size={20} color={palette.label} />
             </ScalePressable>
             <Text style={[styles.iosMonthLabel, { color: palette.label }]}>
               {t('{year}年{month}月', { year: viewYear, month: viewMonth + 1 })}
@@ -212,20 +196,14 @@ export function RoomDateJumpModal({
               disabled={!canGoNext}
               onPress={handleNextMonth}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={[styles.iosMonthNavBtn, { backgroundColor: subtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive={canGoNext}
-                borderRadius={17}
-                style={styles.iosMonthNavBtn}
-              >
-                <MaterialCommunityIcons
-                  name="chevron-right"
-                  size={20}
-                  color={canGoNext ? palette.label : subtleInk}
-                  style={!canGoNext ? styles.iosNavIconDisabled : undefined}
-                />
-              </LiquidGlassView>
+              <MaterialCommunityIcons
+                name="chevron-right"
+                size={20}
+                color={canGoNext ? palette.label : subtleInk}
+                style={!canGoNext ? styles.iosNavIconDisabled : undefined}
+              />
             </ScalePressable>
           </View>
 
@@ -620,9 +598,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosQuickRow: {
     flexDirection: 'row',
@@ -633,9 +611,9 @@ const styles = StyleSheet.create({
     height: 34,
     paddingHorizontal: 14,
     borderRadius: 17,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosQuickChipText: {
     fontSize: 13,
@@ -646,9 +624,9 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosNavIconDisabled: {
     opacity: 0.4,

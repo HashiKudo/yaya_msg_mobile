@@ -15,6 +15,7 @@ import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { usePalette } from '../theme';
 import { useBlurTarget, useIsInsideBlurTarget } from './BlurTarget';
+import { GlassBackdropProvider, useInsideGlassBackdrop } from './GlassBackdropContext';
 
 export type GlassRole =
   'card' | 'chip' | 'bar' | 'dock' | 'header' | 'selector' | 'toast' | 'modal' | 'hero';
@@ -207,21 +208,23 @@ export function GlassSurface({
   const { reduceTransparency } = useAccessibilityPrefs();
   const blurTarget = useBlurTarget();
   const insideBlurTarget = useIsInsideBlurTarget();
+  const insideGlass = useInsideGlassBackdrop();
   const isLiveGlassRole =
     role === 'bar' || role === 'dock' || role === 'header' || role === 'toast' || role === 'modal';
-  // Keep chat bubbles (role === 'chip') opaque/frosted so message text contrast stays crisp;
-  // use native iOS 26/27 interactive LiquidGlassView for chrome bars, docks, headers, selectors, and popovers.
+  // Keep content cards (role === 'card' | 'hero') and chat bubbles (role === 'chip') flat/clean;
+  // reserve native iOS 26/27 LiquidGlassView for top-level chrome, switchers, toasts, and modal backdrops
+  // — and never stack Liquid Glass inside an existing Liquid Glass modal/popover backdrop.
   const useIosLiquidGlass =
     Platform.OS === 'ios' &&
     !asBackground &&
     !reduceTransparency &&
+    (!insideGlass || role === 'modal') &&
     (role === 'bar' ||
       role === 'dock' ||
       role === 'header' ||
       role === 'modal' ||
       role === 'selector' ||
-      role === 'toast' ||
-      role === 'card');
+      role === 'toast');
   const effectiveFrostedOnly =
     frostedOnly ||
     reduceTransparency ||
@@ -284,8 +287,9 @@ export function GlassSurface({
     : [{ borderRadius: r, borderCurve: 'continuous', overflow: 'hidden' }, outerStyle];
 
   if (useIosLiquidGlass) {
-    // Strip border/corner/overflow style keys so Fabric never overwrites iOS 26/27
-    // UICornerConfiguration or clipsToBounds after `glassCornerRadius` is applied.
+    // Strip border/corner style keys so Fabric never overwrites iOS 26/27 UICornerConfiguration
+    // after `glassCornerRadius` is applied, while keeping overflow:'visible' so interactive
+    // UIGlassEffect native liquid bloom & rim magnification are never clipped.
     const iosGlassStyle: StyleProp<ViewStyle> = incoming
       ? (() => {
           const {
@@ -296,15 +300,15 @@ export function GlassSurface({
             overflow: _ov,
             ...restStyles
           } = incoming;
-          return restStyles as ViewStyle;
+          return { ...restStyles, overflow: 'visible' } as ViewStyle;
         })()
-      : undefined;
+      : { overflow: 'visible' };
     const isGlassInteractive =
       interactive !== undefined
         ? interactive
-        : role === 'card'
-          ? Boolean(onPress || onLongPress)
-          : role !== 'modal';
+        : role !== 'modal' && role !== 'toast';
+    const glassBody =
+      role === 'modal' ? <GlassBackdropProvider>{children}</GlassBackdropProvider> : children;
     const glassNode = (
       <LiquidGlassView
         variant={variant}
@@ -314,7 +318,7 @@ export function GlassSurface({
         style={iosGlassStyle}
         {...rest}
       >
-        {children}
+        {glassBody}
       </LiquidGlassView>
     );
     if (onPress || onLongPress) {
@@ -327,11 +331,27 @@ export function GlassSurface({
     return glassNode;
   }
 
+  const isFlatContentCard = role === 'card' || role === 'hero';
   const fillColor =
     tintColor ??
-    (reduceTransparency ? m.opaqueOverlay : effectiveFrostedOnly ? m.frostedOverlay : m.overlay);
+    (isFlatContentCard && Platform.OS === 'ios'
+      ? palette.surface
+      : reduceTransparency
+        ? m.opaqueOverlay
+        : effectiveFrostedOnly
+          ? m.frostedOverlay
+          : m.overlay);
+  const resolvedStrokeColor =
+    isFlatContentCard && Platform.OS === 'ios' && !incoming?.borderColor
+      ? palette.hairline
+      : strokeColor;
+  const resolvedStrokeWidth =
+    isFlatContentCard && Platform.OS === 'ios' && incoming?.borderWidth === undefined
+      ? StyleSheet.hairlineWidth
+      : strokeWidth;
   const showSpecularHighlight =
     !reduceTransparency &&
+    !(isFlatContentCard && Platform.OS === 'ios') &&
     (isLiveGlassRole || !(Platform.OS === 'android' && effectiveFrostedOnly));
   const backdropLayers = (
     <>
@@ -355,8 +375,8 @@ export function GlassSurface({
             borderRadius: r,
             borderCurve: 'continuous',
             backgroundColor: fillColor,
-            borderWidth: strokeWidth,
-            borderColor: strokeColor,
+            borderWidth: resolvedStrokeWidth,
+            borderColor: resolvedStrokeColor,
             overflow: 'hidden',
           },
         ]}

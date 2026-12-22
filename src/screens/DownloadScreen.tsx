@@ -20,7 +20,6 @@ import Clipboard from '@react-native-clipboard/clipboard';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Sharing from 'expo-sharing';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { showDialog } from '../components/AppDialog';
 import DanmakuListSheet, {
@@ -32,6 +31,7 @@ import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { GlassSegmentedScroll } from '../components/GlassSegmented';
 import { GlassSurface } from '../components/GlassSurface';
 import { HeaderAction } from '../components/HeaderAction';
+import { IosLiquidSheet } from '../components/IosLiquidSheet';
 import { ScalePressable } from '../components/Motion';
 import { NetworkImage } from '../components/NetworkImage';
 import { PerfFlatList } from '../components/PerfFlatList';
@@ -224,34 +224,16 @@ function DownloadGlassActionBtn({
   androidBg?: string;
   onPress: () => void;
 }) {
-  if (Platform.OS === 'ios') {
-    return (
-      <ScalePressable
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel}
-        disabled={disabled}
-        onPress={onPress}
-        pressedScale={0.92}
-        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-      >
-        <LiquidGlassView
-          variant="regular"
-          interactive={!disabled}
-          borderRadius={21}
-          style={styles.iosActionGlass}
-        >
-          <MaterialCommunityIcons name={icon} size={20} color={color} />
-        </LiquidGlassView>
-      </ScalePressable>
-    );
-  }
+  const palette = usePalette();
+  const bg = androidBg ?? (Platform.OS === 'ios' ? palette.fill2 : undefined);
   return (
     <ScalePressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       disabled={disabled}
       onPress={onPress}
-      style={[styles.actionBtn, androidBg ? { backgroundColor: androidBg } : null]}
+      pressedScale={0.92}
+      style={[styles.actionBtn, bg ? { backgroundColor: bg } : null]}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
     >
       <MaterialCommunityIcons name={icon} size={19} color={color} />
@@ -2103,150 +2085,178 @@ export default function DownloadScreen() {
         />
       ) : null}
 
-      {trimTask ? (
-        <Modal
-          visible
-          transparent
-          statusBarTranslucent
-          navigationBarTranslucent
-          presentationStyle="overFullScreen"
-          animationType="slide"
-          onRequestClose={() => {
-            if (!trimBusy) setTrimTask(null);
-          }}
-        >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.trimShade}
-          >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => {
-              if (!trimBusy) setTrimTask(null);
-            }}
-          />
-          <View
-            style={[
-              styles.trimSheet,
-              { backgroundColor: palette.surface, paddingBottom: Math.max(insets.bottom, 18) },
-            ]}
-          >
-            <View style={styles.trimHeader}>
-              <Text style={[styles.trimTitle, { color: palette.label }]}>{t('无损切片导出')}</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  if (!trimBusy) setTrimTask(null);
-                }}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <MaterialCommunityIcons name="close" size={20} color={palette.labelSecondary} />
-              </TouchableOpacity>
-            </View>
-            {trimTask ? (
-              <Text style={[styles.trimSub, { color: palette.labelSecondary }]} numberOfLines={2}>
-                {stripMediaExtension(trimTask.name)}
-              </Text>
-            ) : null}
-            <View style={styles.trimFieldRow}>
-              <Text style={[styles.trimFieldLabel, { color: palette.labelSecondary }]}>
-                {t('开始时间')}
-              </Text>
-              <View style={styles.trimInputGroup}>
-                <ScalePressable
-                  onPress={() => shiftTrimInput('start', -10_000)}
-                  style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                >
-                  <Text style={[styles.trimStepText, { color: palette.label }]}>-10s</Text>
-                </ScalePressable>
-                <TextInput
-                  style={[
-                    styles.trimInput,
-                    { color: palette.label, backgroundColor: palette.fill2 },
-                  ]}
-                  value={trimStartText}
-                  onChangeText={setTrimStartText}
-                  placeholder="00:00"
-                  placeholderTextColor={palette.labelTertiary}
-                />
-                <ScalePressable
-                  onPress={() => shiftTrimInput('start', 10_000)}
-                  style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                >
-                  <Text style={[styles.trimStepText, { color: palette.label }]}>+10s</Text>
-                </ScalePressable>
-              </View>
-            </View>
-            <View style={styles.trimFieldRow}>
-              <Text style={[styles.trimFieldLabel, { color: palette.labelSecondary }]}>
-                {t('结束时间')}
-              </Text>
-              <View style={styles.trimInputGroup}>
-                <ScalePressable
-                  onPress={() => shiftTrimInput('end', -10_000)}
-                  style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                >
-                  <Text style={[styles.trimStepText, { color: palette.label }]}>-10s</Text>
-                </ScalePressable>
-                <TextInput
-                  style={[
-                    styles.trimInput,
-                    { color: palette.label, backgroundColor: palette.fill2 },
-                  ]}
-                  value={trimEndText}
-                  onChangeText={setTrimEndText}
-                  placeholder="01:00"
-                  placeholderTextColor={palette.labelTertiary}
-                />
-                <ScalePressable
-                  onPress={() => shiftTrimInput('end', 10_000)}
-                  style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                >
-                  <Text style={[styles.trimStepText, { color: palette.label }]}>+10s</Text>
-                </ScalePressable>
-              </View>
-            </View>
-            <Text style={[styles.trimHint, { color: palette.labelTertiary }]}>
-              {t('直接重封装原流音视频轨，不重编码；实际起点会自动对齐最近关键帧')}
-            </Text>
-            {trimResult ? (
-              <View style={[styles.trimResultBox, { backgroundColor: palette.tintSoft }]}>
-                <Text style={[styles.trimResultText, { color: palette.tint }]} numberOfLines={2}>
-                  {trimResult.fileName} · {formatBytes(trimResult.sizeBytes)}
+      {trimTask
+        ? (() => {
+            const trimContent = (
+              <>
+                <View style={styles.trimHeader}>
+                  <Text style={[styles.trimTitle, { color: palette.label }]}>
+                    {t('无损切片导出')}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      if (!trimBusy) setTrimTask(null);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <MaterialCommunityIcons
+                      name="close"
+                      size={20}
+                      color={palette.labelSecondary}
+                    />
+                  </TouchableOpacity>
+                </View>
+                <Text style={[styles.trimSub, { color: palette.labelSecondary }]} numberOfLines={2}>
+                  {stripMediaExtension(trimTask.name)}
                 </Text>
+                <View style={styles.trimFieldRow}>
+                  <Text style={[styles.trimFieldLabel, { color: palette.labelSecondary }]}>
+                    {t('开始时间')}
+                  </Text>
+                  <View style={styles.trimInputGroup}>
+                    <ScalePressable
+                      onPress={() => shiftTrimInput('start', -10_000)}
+                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
+                    >
+                      <Text style={[styles.trimStepText, { color: palette.label }]}>-10s</Text>
+                    </ScalePressable>
+                    <TextInput
+                      style={[
+                        styles.trimInput,
+                        { color: palette.label, backgroundColor: palette.fill2 },
+                      ]}
+                      value={trimStartText}
+                      onChangeText={setTrimStartText}
+                      placeholder="00:00"
+                      placeholderTextColor={palette.labelTertiary}
+                    />
+                    <ScalePressable
+                      onPress={() => shiftTrimInput('start', 10_000)}
+                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
+                    >
+                      <Text style={[styles.trimStepText, { color: palette.label }]}>+10s</Text>
+                    </ScalePressable>
+                  </View>
+                </View>
+                <View style={styles.trimFieldRow}>
+                  <Text style={[styles.trimFieldLabel, { color: palette.labelSecondary }]}>
+                    {t('结束时间')}
+                  </Text>
+                  <View style={styles.trimInputGroup}>
+                    <ScalePressable
+                      onPress={() => shiftTrimInput('end', -10_000)}
+                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
+                    >
+                      <Text style={[styles.trimStepText, { color: palette.label }]}>-10s</Text>
+                    </ScalePressable>
+                    <TextInput
+                      style={[
+                        styles.trimInput,
+                        { color: palette.label, backgroundColor: palette.fill2 },
+                      ]}
+                      value={trimEndText}
+                      onChangeText={setTrimEndText}
+                      placeholder="01:00"
+                      placeholderTextColor={palette.labelTertiary}
+                    />
+                    <ScalePressable
+                      onPress={() => shiftTrimInput('end', 10_000)}
+                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
+                    >
+                      <Text style={[styles.trimStepText, { color: palette.label }]}>+10s</Text>
+                    </ScalePressable>
+                  </View>
+                </View>
+                <Text style={[styles.trimHint, { color: palette.labelTertiary }]}>
+                  {t('直接重封装原流音视频轨，不重编码；实际起点会自动对齐最近关键帧')}
+                </Text>
+                {trimResult ? (
+                  <View style={[styles.trimResultBox, { backgroundColor: palette.tintSoft }]}>
+                    <Text
+                      style={[styles.trimResultText, { color: palette.tint }]}
+                      numberOfLines={2}
+                    >
+                      {trimResult.fileName} · {formatBytes(trimResult.sizeBytes)}
+                    </Text>
+                    <TouchableOpacity
+                      style={[styles.trimShareBtn, { backgroundColor: palette.tint }]}
+                      onPress={() => {
+                        void Sharing.shareAsync(trimResult.cacheUri, {
+                          mimeType: 'video/mp4',
+                        }).catch(() => {});
+                      }}
+                    >
+                      <Text style={[styles.trimShareText, { color: palette.onTint }]}>
+                        {t('分享切片')}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
                 <TouchableOpacity
-                  style={[styles.trimShareBtn, { backgroundColor: palette.tint }]}
-                  onPress={() => {
-                    void Sharing.shareAsync(trimResult.cacheUri, { mimeType: 'video/mp4' }).catch(
-                      () => {},
-                    );
+                  style={[
+                    styles.trimExportBtn,
+                    { backgroundColor: palette.tint, opacity: trimBusy ? 0.65 : 1 },
+                  ]}
+                  disabled={trimBusy}
+                  onPress={() => void runTrimExport()}
+                >
+                  {trimBusy ? (
+                    <ActivityIndicator size="small" color={palette.onTint} />
+                  ) : (
+                    <Text style={[styles.trimExportText, { color: palette.onTint }]}>
+                      {t('开始无损导出')}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </>
+            );
+            if (Platform.OS === 'ios') {
+              return (
+                <IosLiquidSheet
+                  visible
+                  onClose={() => {
+                    if (!trimBusy) setTrimTask(null);
                   }}
                 >
-                  <Text style={[styles.trimShareText, { color: palette.onTint }]}>
-                    {t('分享切片')}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : null}
-            <TouchableOpacity
-              style={[
-                styles.trimExportBtn,
-                { backgroundColor: palette.tint, opacity: trimBusy ? 0.65 : 1 },
-              ]}
-              disabled={trimBusy}
-              onPress={() => void runTrimExport()}
-            >
-              {trimBusy ? (
-                <ActivityIndicator size="small" color={palette.onTint} />
-              ) : (
-                <Text style={[styles.trimExportText, { color: palette.onTint }]}>
-                  {t('开始无损导出')}
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-      ) : null}
+                  {trimContent}
+                </IosLiquidSheet>
+              );
+            }
+            return (
+              <Modal
+                visible
+                transparent
+                statusBarTranslucent
+                navigationBarTranslucent
+                presentationStyle="overFullScreen"
+                animationType="slide"
+                onRequestClose={() => {
+                  if (!trimBusy) setTrimTask(null);
+                }}
+              >
+                <KeyboardAvoidingView behavior="height" style={styles.trimShade}>
+                  <Pressable
+                    style={StyleSheet.absoluteFill}
+                    onPress={() => {
+                      if (!trimBusy) setTrimTask(null);
+                    }}
+                  />
+                  <View
+                    style={[
+                      styles.trimSheet,
+                      {
+                        backgroundColor: palette.surface,
+                        paddingBottom: Math.max(insets.bottom, 18),
+                      },
+                    ]}
+                  >
+                    {trimContent}
+                  </View>
+                </KeyboardAvoidingView>
+              </Modal>
+            );
+          })()
+        : null}
     </View>
   );
 }
@@ -2466,14 +2476,6 @@ const styles = StyleSheet.create({
   taskStatus: { fontSize: 11, fontFamily: fontFamily.system, flex: 1 },
   taskPercent: { fontSize: 11, fontWeight: '800' },
   taskActions: { flexDirection: 'row', alignItems: 'center', gap: 10, marginLeft: 10 },
-  iosActionGlass: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
   actionBtn: {
     width: 36,
     height: 36,

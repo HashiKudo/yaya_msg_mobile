@@ -6,7 +6,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   AppState,
-  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -15,7 +14,6 @@ import {
   Vibration,
   View,
 } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation, useRoute, type RouteProp } from '@react-navigation/native';
@@ -1906,151 +1904,62 @@ export default function NetfaceScreen() {
 
             <View style={[styles.quickToolRow, { borderTopColor: palette.hairline }]}>
               <ScalePressable
-                style={
-                  Platform.OS === 'ios'
-                    ? styles.quickToolBtnWrap
-                    : [styles.quickToolBtn, { backgroundColor: palette.tintSoft }]
-                }
+                style={[styles.quickToolBtn, { backgroundColor: palette.tintSoft }]}
                 onPress={() => setRedeemOpen(true)}
               >
-                {Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={16}
-                    tintColor={palette.tintSoft}
-                    style={styles.quickToolBtnIos}
-                  >
-                    <MaterialCommunityIcons
-                      name="ticket-confirmation-outline"
-                      size={17}
-                      color={palette.tint}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                      style={[styles.quickToolText, { color: palette.tint }]}
-                    >
-                      {t('兑换资格')}
-                    </Text>
-                  </LiquidGlassView>
-                ) : (
-                  <>
-                    <MaterialCommunityIcons
-                      name="ticket-confirmation-outline"
-                      size={17}
-                      color={palette.tint}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                      style={[styles.quickToolText, { color: palette.tint }]}
-                    >
-                      {t('兑换资格')}
-                    </Text>
-                  </>
-                )}
+                <MaterialCommunityIcons
+                  name="ticket-confirmation-outline"
+                  size={17}
+                  color={palette.tint}
+                />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  style={[styles.quickToolText, { color: palette.tint }]}
+                >
+                  {t('兑换资格')}
+                </Text>
               </ScalePressable>
 
               <ScalePressable
-                style={
-                  Platform.OS === 'ios'
-                    ? styles.quickToolBtnWrap
-                    : [styles.quickToolBtn, { backgroundColor: palette.fill2 }]
-                }
+                style={[styles.quickToolBtn, { backgroundColor: palette.fill2 }]}
                 onPress={openHistory}
                 disabled={!ticketId}
               >
-                {Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={16}
-                    style={styles.quickToolBtnIos}
-                  >
-                    <MaterialCommunityIcons
-                      name="history"
-                      size={17}
-                      color={palette.labelSecondary}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                      style={[styles.quickToolText, { color: palette.label }]}
-                    >
-                      {t('兑换记录')}
-                    </Text>
-                  </LiquidGlassView>
-                ) : (
-                  <>
-                    <MaterialCommunityIcons
-                      name="history"
-                      size={17}
-                      color={palette.labelSecondary}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                      style={[styles.quickToolText, { color: palette.labelSecondary }]}
-                    >
-                      {t('兑换记录')}
-                    </Text>
-                  </>
-                )}
+                <MaterialCommunityIcons name="history" size={17} color={palette.labelSecondary} />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  style={[styles.quickToolText, { color: palette.label }]}
+                >
+                  {t('兑换记录')}
+                </Text>
               </ScalePressable>
 
               <ScalePressable
                 style={[
-                  Platform.OS === 'ios'
-                    ? styles.quickToolBtnWrap
-                    : [styles.quickToolBtn, { backgroundColor: palette.fill2 }],
+                  styles.quickToolBtn,
+                  { backgroundColor: palette.fill2 },
                   entering && { opacity: 0.5 },
                 ]}
                 onPress={openDeviceModal}
                 disabled={entering}
               >
-                {Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={16}
-                    style={styles.quickToolBtnIos}
-                  >
-                    <MaterialCommunityIcons
-                      name="tune-variant"
-                      size={17}
-                      color={palette.labelSecondary}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                      style={[styles.quickToolText, { color: palette.label }]}
-                    >
-                      {t('设备检查')}
-                    </Text>
-                  </LiquidGlassView>
-                ) : (
-                  <>
-                    <MaterialCommunityIcons
-                      name="tune-variant"
-                      size={17}
-                      color={palette.labelSecondary}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}
-                      style={[styles.quickToolText, { color: palette.labelSecondary }]}
-                    >
-                      {t('设备检查')}
-                    </Text>
-                  </>
-                )}
+                <MaterialCommunityIcons
+                  name="tune-variant"
+                  size={17}
+                  color={palette.labelSecondary}
+                />
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.85}
+                  style={[styles.quickToolText, { color: palette.label }]}
+                >
+                  {t('设备检查')}
+                </Text>
               </ScalePressable>
             </View>
           </GlassSurface>
@@ -2423,9 +2332,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  quickToolBtnWrap: {
-    flex: 1,
-  },
   quickToolBtn: {
     flex: 1,
     flexDirection: 'row',
@@ -2437,15 +2343,6 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: 16,
     borderCurve: 'continuous',
-  },
-  quickToolBtnIos: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 42,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
   },
   quickToolText: {
     fontSize: 14,

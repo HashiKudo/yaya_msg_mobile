@@ -11,6 +11,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { useInsideGlassBackdrop } from './GlassBackdropContext';
 import { GlassSurface } from './GlassSurface';
 import { SquircleView } from './SquircleView';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
@@ -30,6 +31,8 @@ export interface ButtonProps {
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   fullWidth?: boolean;
+  /** Opt-in native iOS Liquid Glass button (for top-level floating chrome only). */
+  glass?: boolean;
 }
 
 const SIZE_MAP: Record<
@@ -113,9 +116,11 @@ export function Button({
   style,
   textStyle,
   fullWidth,
+  glass = false,
 }: ButtonProps) {
   const palette = usePalette();
   const { reduceMotion } = useAccessibilityPrefs();
+  const insideGlass = useInsideGlassBackdrop();
   const s = SIZE_MAP[size];
   const dim = !!disabled || !!loading;
   const { outerLayout, innerVisual, stretchInner } = splitButtonStyle(style);
@@ -172,7 +177,7 @@ export function Button({
     innerVisual,
   ];
 
-  if (Platform.OS === 'ios') {
+  if (Platform.OS === 'ios' && glass && !insideGlass) {
     const iosRadius = size === 'sm' ? 18 : size === 'lg' ? 24 : 21;
     const iosGlassBox: StyleProp<ViewStyle> = [
       styles.box,
@@ -180,8 +185,6 @@ export function Button({
         paddingHorizontal: s.padH,
         paddingVertical: s.padV,
         minHeight: s.minH,
-        borderRadius: iosRadius,
-        borderCurve: 'continuous',
         overflow: 'visible',
       },
       shouldStretch ? styles.full : null,

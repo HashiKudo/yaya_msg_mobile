@@ -58,6 +58,11 @@ import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegment
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { SearchBar } from '../components/SearchBar';
 import { IosGlassActionMenu } from '../components/IosGlassActionMenu';
+import {
+  LiquidGlassPopoverMenu,
+  measureAnchorRect,
+  type PopoverAnchorRect,
+} from '../components/LiquidGlassPopoverMenu';
 
 const TRACK_ROW_HEIGHT = 66;
 
@@ -435,6 +440,8 @@ export default function MusicLibraryScreen() {
   const [primaryTab, setPrimaryTab] = useState<'ALL' | 'FAV' | 'RECENT'>('ALL');
   const [teamFilter, setTeamFilter] = useState<string>('ALL');
   const [teamMenuOpen, setTeamMenuOpen] = useState(false);
+  const [teamMenuAnchor, setTeamMenuAnchor] = useState<PopoverAnchorRect | null>(null);
+  const teamMenuBtnRef = useRef<View | null>(null);
   const [viewMode, setViewMode] = useState<'songs' | 'albums'>('songs');
   const [albumFilter, setAlbumFilter] = useState<{
     groupLabel: string;
@@ -1220,12 +1227,19 @@ export default function MusicLibraryScreen() {
                   }
                 }}
               />
-              <FloatingHeaderAction
-                icon="filter-variant"
-                active={teamFilter !== 'ALL'}
-                accessibilityLabel={teamFilter === 'ALL' ? t('全部') : teamFilter}
-                onPress={() => setTeamMenuOpen(true)}
-              />
+              <View ref={teamMenuBtnRef} collapsable={false}>
+                <FloatingHeaderAction
+                  icon="filter-variant"
+                  active={teamFilter !== 'ALL'}
+                  accessibilityLabel={teamFilter === 'ALL' ? t('全部') : teamFilter}
+                  onPress={() => {
+                    measureAnchorRect(teamMenuBtnRef.current, (rect) => {
+                      setTeamMenuAnchor(rect);
+                      setTeamMenuOpen(true);
+                    });
+                  }}
+                />
+              </View>
             </>
           ) : (
             <>
@@ -1521,60 +1535,22 @@ export default function MusicLibraryScreen() {
         />
       )}
 
-      {teamMenuOpen ? (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          navigationBarTranslucent
-          onRequestClose={() => setTeamMenuOpen(false)}
-        >
-          <Pressable style={styles.teamMenuMask} onPress={() => setTeamMenuOpen(false)}>
-            <Pressable onPress={() => {}}>
-              <LiquidGlassView
-                variant="regular"
-                borderRadius={22}
-                style={styles.teamMenuCard}
-              >
-                {TEAM_FILTERS.map((teamKey) => {
-                  const active = teamFilter === teamKey;
-                  const label = teamKey === 'ALL' ? t('全部') : teamKey;
-                  return (
-                    <ScalePressable
-                      key={teamKey}
-                      pressedScale={0.97}
-                      onPress={() => {
-                        setTeamFilter(teamKey);
-                        setTeamMenuOpen(false);
-                      }}
-                      style={[
-                        styles.teamMenuRow,
-                        active && { backgroundColor: palette.tintSoft },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.teamMenuLabel,
-                          {
-                            color: active ? palette.tint : palette.label,
-                            fontWeight: active ? '700' : '600',
-                          },
-                        ]}
-                      >
-                        {label}
-                      </Text>
-                      {active ? (
-                        <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
-                      ) : null}
-                    </ScalePressable>
-                  );
-                })}
-              </LiquidGlassView>
-            </Pressable>
-          </Pressable>
-        </Modal>
-      ) : null}
+      <LiquidGlassPopoverMenu
+        visible={teamMenuOpen}
+        onClose={() => setTeamMenuOpen(false)}
+        anchor={teamMenuAnchor}
+        align="right"
+        width={220}
+        items={TEAM_FILTERS.map((teamKey) => ({
+          key: teamKey,
+          label: teamKey === 'ALL' ? t('全部') : teamKey,
+          selected: teamFilter === teamKey,
+          onPress: () => {
+            setTeamFilter(teamKey);
+            setTeamMenuOpen(false);
+          },
+        }))}
+      />
 
       {actionTrack ? (
         Platform.OS === 'ios' ? (
@@ -1898,32 +1874,6 @@ const styles = StyleSheet.create({
   },
   iosPlayIconShift: {
     marginLeft: 2,
-  },
-  teamMenuMask: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.22)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  teamMenuCard: {
-    width: 240,
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: 22,
-    gap: 2,
-  },
-  teamMenuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 14,
-  },
-  teamMenuLabel: {
-    fontSize: 15,
-    fontFamily: fontFamily.system,
   },
   status: { fontSize: 12, fontWeight: '700' },
   statusInfo: { paddingVertical: 6, alignItems: 'center' },

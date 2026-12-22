@@ -38,8 +38,8 @@ export function HeaderAction({ label, onPress, disabled, loading, icon, active }
     if (Platform.OS === 'ios') {
       return (
         <Pressable
-          onPress={onPress}
-          disabled={inactive}
+          onPress={inactive ? undefined : onPress}
+          disabled={Boolean(disabled)}
           hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
           style={[
             styles.iconBtn,

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Text, View } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NetworkImage } from '../../components/NetworkImage';
@@ -466,14 +465,19 @@ export default React.memo(function ResumeModule({
       />
       {hasMusic ? (
         Platform.OS === 'ios' ? (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={22}
-            style={styles.iosResumeGlass}
+          <View
+            style={[
+              styles.iosResumeGlass,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderCurve: 'continuous',
+              },
+            ]}
           >
             {musicCardBody}
-          </LiquidGlassView>
+          </View>
         ) : (
           <FadeInView delay={0} duration={320}>
             <GlassCard strong padding={14} radius={22}>
@@ -485,14 +489,20 @@ export default React.memo(function ResumeModule({
 
       {recentWatch ? (
         Platform.OS === 'ios' ? (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={20}
-            style={[styles.iosWatchGlass, hasMusic ? styles.watchCardGap : undefined]}
+          <View
+            style={[
+              styles.iosWatchGlass,
+              hasMusic ? styles.watchCardGap : undefined,
+              {
+                backgroundColor: palette.surface,
+                borderColor: palette.hairline,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderCurve: 'continuous',
+              },
+            ]}
           >
             {watchCardBody}
-          </LiquidGlassView>
+          </View>
         ) : (
           <FadeInView delay={0} duration={320}>
             <GlassCard

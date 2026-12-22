@@ -1,6 +1,7 @@
 import React from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { GlassBackdropProvider } from './GlassBackdropContext';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 
@@ -88,71 +89,73 @@ export function AppDialogHost() {
               return (
                 <View style={styles.center} pointerEvents="box-none">
                   {Platform.OS === 'ios' ? (
-                    <LiquidGlassView
-                      accessibilityViewIsModal
-                      variant="regular"
-                      borderRadius={28}
-                      tintColor={
-                        palette.name === 'dark' ? 'rgba(24,24,30,0.48)' : 'rgba(255,255,255,0.46)'
-                      }
-                      style={[styles.panel, { borderRadius: 28, borderWidth: 0, overflow: 'hidden' }]}
+                    <View
+                      style={[
+                        styles.iosShadow,
+                        { shadowColor: palette.name === 'dark' ? '#000000' : '#1E2436' },
+                      ]}
                     >
-                      <View style={styles.body}>
-                        <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
-                          {state.title}
-                        </Text>
-                        {state.message ? (
-                          <Text style={[styles.message, { color: palette.labelSecondary }]}>
-                            {state.message}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 8 }}>
-                        {buttons.map((btn, i) => {
-                          const danger = btn.style === 'destructive';
-                          const cancel = btn.style === 'cancel';
-                          const primary = !danger && !cancel;
-                          return (
-                            <Pressable
-                              key={`${btn.text}-${i}`}
-                              onPress={() => close(btn)}
-                              accessibilityRole="button"
-                              accessibilityLabel={btn.text}
-                            >
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={22}
-                                tintColor={
-                                  danger ? palette.danger : primary ? palette.tint : undefined
-                                }
-                                style={[
-                                  styles.btn,
-                                  {
-                                    minHeight: 44,
-                                    borderRadius: 22,
-                                    overflow: 'visible',
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.btnText,
-                                    {
-                                      color: danger || primary ? palette.onTint : palette.label,
-                                    },
-                                    !cancel && !danger && styles.btnTextStrong,
+                      <LiquidGlassView
+                        accessibilityViewIsModal
+                        variant="regular"
+                        interactive={false}
+                        borderRadius={28}
+                        style={styles.iosPanel}
+                      >
+                        <GlassBackdropProvider>
+                          <View style={styles.body}>
+                            <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
+                              {state.title}
+                            </Text>
+                            {state.message ? (
+                              <Text style={[styles.message, { color: palette.labelSecondary }]}>
+                                {state.message}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <View style={styles.iosActions}>
+                            {buttons.map((btn, i) => {
+                              const danger = btn.style === 'destructive';
+                              const cancel = btn.style === 'cancel';
+                              const primary = !danger && !cancel;
+                              const btnBg = danger
+                                ? palette.danger
+                                : primary
+                                  ? palette.tint
+                                  : palette.name === 'dark'
+                                    ? 'rgba(255,255,255,0.12)'
+                                    : 'rgba(15,23,42,0.08)';
+                              return (
+                                <Pressable
+                                  key={`${btn.text}-${i}`}
+                                  onPress={() => close(btn)}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={btn.text}
+                                  style={({ pressed }) => [
+                                    styles.iosFlatBtn,
+                                    { backgroundColor: btnBg },
+                                    pressed && styles.iosFlatBtnPressed,
                                   ]}
-                                  numberOfLines={1}
                                 >
-                                  {btn.text || t('好的')}
-                                </Text>
-                              </LiquidGlassView>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </LiquidGlassView>
+                                  <Text
+                                    style={[
+                                      styles.btnText,
+                                      {
+                                        color: danger || primary ? palette.onTint : palette.label,
+                                      },
+                                      !cancel && !danger && styles.btnTextStrong,
+                                    ]}
+                                    numberOfLines={1}
+                                  >
+                                    {btn.text || t('好的')}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        </GlassBackdropProvider>
+                      </LiquidGlassView>
+                    </View>
                   ) : (
                     <View
                       accessibilityViewIsModal
@@ -250,6 +253,36 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   center: { width: '100%', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28 },
+  iosShadow: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 28,
+    borderCurve: 'continuous',
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.2,
+    shadowRadius: 28,
+  },
+  iosPanel: {
+    width: '100%',
+    overflow: 'visible',
+  },
+  iosActions: {
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: 8,
+  },
+  iosFlatBtn: {
+    minHeight: 46,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 23,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosFlatBtnPressed: {
+    opacity: 0.78,
+  },
   panel: {
     width: '100%',
     maxWidth: 360,

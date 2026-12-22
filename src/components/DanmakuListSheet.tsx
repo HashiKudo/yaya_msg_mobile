@@ -14,7 +14,6 @@ import {
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useI18n } from '../i18n';
@@ -119,6 +118,10 @@ export function DanmakuListSheet({
 }: DanmakuListSheetProps) {
   const { t } = useI18n();
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const iosSubtleFill = isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.065)';
+  const iosRowFill = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.045)';
+  const iosFloatingBtnBg = isDark ? 'rgba(46,46,54,0.92)' : 'rgba(255,255,255,0.92)';
   const insets = useSafeAreaInsets();
   const { height: screenH } = useWindowDimensions();
   const iosGlassInk = (
@@ -305,18 +308,17 @@ export function DanmakuListSheet({
         const mutedSystem = item.kind === 'enter' || item.kind === 'system';
         return (
           <Pressable onPress={() => jumpTo(item)} style={styles.iosRowOuter}>
-            <LiquidGlassView
-              variant="regular"
-              interactive={Boolean(!live && onSeek)}
-              borderRadius={14}
-              tintColor={
-                isActive
-                  ? 'rgba(255,111,165,0.28)'
-                  : item.isMemberStar
-                    ? 'rgba(255,111,145,0.18)'
-                    : undefined
-              }
-              style={styles.iosRowGlass}
+            <View
+              style={[
+                styles.iosRowCard,
+                {
+                  backgroundColor: isActive
+                    ? 'rgba(255,111,165,0.22)'
+                    : item.isMemberStar
+                      ? 'rgba(255,111,145,0.14)'
+                      : iosRowFill,
+                },
+              ]}
             >
               {isActive ? <View style={styles.activeBar} /> : null}
               {live ? null : (
@@ -355,7 +357,7 @@ export function DanmakuListSheet({
                   {fmtClockTime(item.sentAt)}
                 </Text>
               ) : null}
-            </LiquidGlassView>
+            </View>
           </Pressable>
         );
       }
@@ -401,7 +403,17 @@ export function DanmakuListSheet({
         </Pressable>
       );
     },
-    [activeIndex, filterByUser, iosGlassInk, jumpTo, live, onOpenProfile, onSeek, palette.tint, t],
+    [
+      activeIndex,
+      filterByUser,
+      iosGlassInk,
+      iosRowFill,
+      jumpTo,
+      live,
+      onOpenProfile,
+      palette.tint,
+      t,
+    ],
   );
 
   const renderUserRow = useCallback(
@@ -424,12 +436,13 @@ export function DanmakuListSheet({
             activeOpacity={0.85}
             onPress={() => filterByUser(item.nick)}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={14}
-              tintColor={item.isMemberStar ? 'rgba(255,111,145,0.18)' : undefined}
-              style={styles.iosRowGlass}
+            <View
+              style={[
+                styles.iosRowCard,
+                {
+                  backgroundColor: item.isMemberStar ? 'rgba(255,111,145,0.14)' : iosRowFill,
+                },
+              ]}
             >
               <MaterialCommunityIcons
                 name={item.isMemberStar ? 'star-four-points' : 'account-outline'}
@@ -473,7 +486,7 @@ export function DanmakuListSheet({
                 color={iosGlassInk}
                 style={{ marginLeft: 6, opacity: 0.65 }}
               />
-            </LiquidGlassView>
+            </View>
           </TouchableOpacity>
         );
       }
@@ -521,7 +534,7 @@ export function DanmakuListSheet({
         </TouchableOpacity>
       );
     },
-    [filterByUser, iosGlassInk, onOpenProfile, t],
+    [filterByUser, iosGlassInk, iosRowFill, onOpenProfile, t],
   );
 
   const kbHeight = useKeyboardHeight(visible);
@@ -546,37 +559,31 @@ export function DanmakuListSheet({
           <Text style={[styles.iosTitle, { color: iosGlassInk }]} numberOfLines={1}>
             {title || t('弹幕列表')}
           </Text>
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={12}
-            style={styles.iosCountPill}
-          >
+          <View style={[styles.iosCountPill, { backgroundColor: iosSubtleFill }]}>
             <Text style={[styles.iosCountText, { color: iosGlassInk }]}>
               {filtered.length === entries.length
                 ? t('{n} 条', { n: entries.length })
                 : `${filtered.length}/${entries.length}`}
             </Text>
-          </LiquidGlassView>
+          </View>
           <View style={styles.iosHeaderSpacer} />
           {!live && onSeek ? (
-            <TouchableOpacity onPress={toggleFollow} activeOpacity={0.8}>
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={14}
-                tintColor={follow ? palette.tint : undefined}
-                style={styles.iosFollowPill}
-              >
-                <MaterialCommunityIcons
-                  name={follow ? 'crosshairs-gps' : 'crosshairs'}
-                  size={13}
-                  color={follow ? '#FFFFFF' : iosGlassInk}
-                />
-                <Text style={[styles.iosFollowText, { color: follow ? '#FFFFFF' : iosGlassInk }]}>
-                  {t('跟随')}
-                </Text>
-              </LiquidGlassView>
+            <TouchableOpacity
+              onPress={toggleFollow}
+              activeOpacity={0.8}
+              style={[
+                styles.iosFollowPill,
+                { backgroundColor: follow ? palette.tint : iosSubtleFill },
+              ]}
+            >
+              <MaterialCommunityIcons
+                name={follow ? 'crosshairs-gps' : 'crosshairs'}
+                size={13}
+                color={follow ? '#FFFFFF' : iosGlassInk}
+              />
+              <Text style={[styles.iosFollowText, { color: follow ? '#FFFFFF' : iosGlassInk }]}>
+                {t('跟随')}
+              </Text>
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity
@@ -585,15 +592,9 @@ export function DanmakuListSheet({
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel={t('关闭')}
+            style={[styles.iosCloseBtn, { backgroundColor: iosSubtleFill }]}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={18}
-              style={styles.iosCloseBtn}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
-            </LiquidGlassView>
+            <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
           </TouchableOpacity>
         </View>
 
@@ -611,12 +612,7 @@ export function DanmakuListSheet({
 
         {tab === 'list' ? (
           <View style={{ height: listHeight, position: 'relative' }}>
-            <LiquidGlassView
-              variant="regular"
-              interactive={false}
-              borderRadius={20}
-              style={styles.iosSearchGlass}
-            >
+            <View style={[styles.iosSearchBar, { backgroundColor: iosSubtleFill }]}>
               <MaterialCommunityIcons
                 name="magnify"
                 size={17}
@@ -646,30 +642,26 @@ export function DanmakuListSheet({
                   />
                 </TouchableOpacity>
               ) : null}
-            </LiquidGlassView>
+            </View>
             <View style={styles.iosFilterRow}>
               <TouchableOpacity
                 onPress={() => setOnlyMembers((prev) => !prev)}
                 activeOpacity={0.8}
+                style={[
+                  styles.iosMemberFilterChip,
+                  { backgroundColor: onlyMembers ? palette.tint : iosSubtleFill },
+                ]}
               >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={14}
-                  tintColor={onlyMembers ? palette.tint : undefined}
-                  style={styles.iosMemberFilterChip}
+                <Text
+                  style={[
+                    styles.iosMemberFilterChipText,
+                    { color: onlyMembers ? '#FFFFFF' : iosGlassInk },
+                  ]}
                 >
-                  <Text
-                    style={[
-                      styles.iosMemberFilterChipText,
-                      { color: onlyMembers ? '#FFFFFF' : iosGlassInk },
-                    ]}
-                  >
-                    {memberEntryCount > 0
-                      ? `★ ${t('仅看成员')} (${memberEntryCount})`
-                      : `★ ${t('仅看成员')}`}
-                  </Text>
-                </LiquidGlassView>
+                  {memberEntryCount > 0
+                    ? `★ ${t('仅看成员')} (${memberEntryCount})`
+                    : `★ ${t('仅看成员')}`}
+                </Text>
               </TouchableOpacity>
               {nickFilter ? (
                 <View style={styles.filterRowInline}>
@@ -712,7 +704,14 @@ export function DanmakuListSheet({
               }
             />
             <TouchableOpacity
-              style={styles.iosScrollBottomWrap}
+              style={[
+                styles.iosScrollBottomWrap,
+                styles.iosScrollBottomBtn,
+                {
+                  backgroundColor: iosFloatingBtnBg,
+                  borderColor: palette.hairline,
+                },
+              ]}
               onPress={() => {
                 if (live) listRef.current?.scrollToOffset({ offset: 0, animated: true });
                 else listRef.current?.scrollToEnd({ animated: true });
@@ -720,14 +719,7 @@ export function DanmakuListSheet({
               activeOpacity={0.85}
               accessibilityLabel={t('回到底部')}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={20}
-                style={styles.iosScrollBottomGlass}
-              >
-                <MaterialCommunityIcons name="chevron-down" size={22} color={iosGlassInk} />
-              </LiquidGlassView>
+              <MaterialCommunityIcons name="chevron-down" size={22} color={iosGlassInk} />
             </TouchableOpacity>
           </View>
         ) : (
@@ -1175,9 +1167,9 @@ const styles = StyleSheet.create({
     height: 25,
     paddingHorizontal: 10,
     borderRadius: 12.5,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosCountText: {
     fontSize: 12.5,
@@ -1190,10 +1182,10 @@ const styles = StyleSheet.create({
     height: 30,
     paddingHorizontal: 10,
     borderRadius: 15,
+    borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    overflow: 'visible',
   },
   iosFollowText: {
     fontSize: 12,
@@ -1204,9 +1196,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosTabSeg: {
     marginBottom: 10,
@@ -1240,14 +1232,14 @@ const styles = StyleSheet.create({
     marginLeft: 8,
     fontVariant: ['tabular-nums'],
   },
-  iosSearchGlass: {
+  iosSearchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     height: 40,
     paddingHorizontal: 14,
     borderRadius: 20,
-    overflow: 'visible',
+    borderCurve: 'continuous',
   },
   iosSearchInput: {
     flex: 1,
@@ -1267,9 +1259,9 @@ const styles = StyleSheet.create({
     height: 28,
     paddingHorizontal: 11,
     borderRadius: 14,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosMemberFilterChipText: {
     fontSize: 12,
@@ -1286,14 +1278,15 @@ const styles = StyleSheet.create({
   iosRowOuter: {
     marginBottom: 7,
   },
-  iosRowGlass: {
+  iosRowCard: {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 40,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 14,
-    overflow: 'visible',
+    borderCurve: 'continuous',
+    overflow: 'hidden',
   },
   iosRowText: {
     flex: 1,
@@ -1309,13 +1302,18 @@ const styles = StyleSheet.create({
     right: 4,
     bottom: 6,
   },
-  iosScrollBottomGlass: {
+  iosScrollBottomBtn: {
     width: 40,
     height: 40,
     borderRadius: 20,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
   },
 });
 

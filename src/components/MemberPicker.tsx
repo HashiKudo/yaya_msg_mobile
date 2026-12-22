@@ -2,13 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { PerfFlatList } from './PerfFlatList';
 import { CenterSpinner } from './Loaders';
@@ -190,12 +188,7 @@ export default function MemberPicker({
             style={[
               styles.chipName,
               {
-                color:
-                  Platform.OS === 'ios' && active
-                    ? palette.onTint
-                    : active
-                      ? palette.tint
-                      : palette.label,
+                color: active ? palette.tint : palette.label,
               },
             ]}
             numberOfLines={1}
@@ -203,43 +196,13 @@ export default function MemberPicker({
             {memberShortName(member)}
           </Text>
           {subText ? (
-            <Text
-              style={[
-                styles.chipTeam,
-                { color: Platform.OS === 'ios' && active ? palette.onTint : subColor },
-              ]}
-              numberOfLines={1}
-            >
+            <Text style={[styles.chipTeam, { color: subColor }]} numberOfLines={1}>
               {subText}
             </Text>
           ) : null}
         </View>
       </>
     );
-    if (Platform.OS === 'ios') {
-      return (
-        <ScalePressable
-          key={`${keySuffix}${member.id}`}
-          pressedScale={0.96}
-          activeOpacity={0.9}
-          onPress={() => {
-            Keyboard.dismiss();
-            onSelect(normalizeMember(member));
-            if (collapsible) setExpanded(false);
-          }}
-        >
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={22}
-            tintColor={active ? palette.tint : undefined}
-            style={[styles.memberCardChip, styles.iosGlassChip]}
-          >
-            {chipContent}
-          </LiquidGlassView>
-        </ScalePressable>
-      );
-    }
     return (
       <ScalePressable
         key={`${keySuffix}${member.id}`}
@@ -300,28 +263,17 @@ export default function MemberPicker({
     );
     return (
       <View style={[styles.wrap, sidePad === 0 && styles.wrapCompact]}>
-        {Platform.OS === 'ios' ? (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={16}
-            style={[styles.pickedCard, styles.iosGlassChip]}
-          >
-            {pickedInner}
-          </LiquidGlassView>
-        ) : (
-          <View
-            style={[
-              styles.pickedCard,
-              {
-                backgroundColor: palette.surfaceGlassStrong,
-                borderColor: palette.hairline,
-              },
-            ]}
-          >
-            {pickedInner}
-          </View>
-        )}
+        <View
+          style={[
+            styles.pickedCard,
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.hairline,
+            },
+          ]}
+        >
+          {pickedInner}
+        </View>
       </View>
     );
   }
@@ -377,39 +329,16 @@ export default function MemberPicker({
                     {section.title}
                   </Text>
                   {section.items.length > 0 ? (
-                    Platform.OS === 'ios' ? (
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive={false}
-                        borderRadius={10}
-                        style={styles.sectionCountBadge}
-                      >
-                        <Text
-                          style={[
-                            styles.sectionCountBadgeText,
-                            { color: palette.labelSecondary },
-                          ]}
-                        >
-                          {section.items.length}
-                        </Text>
-                      </LiquidGlassView>
-                    ) : (
-                      <View
+                    <View style={[styles.sectionCountBadge, { backgroundColor: palette.fill2 }]}>
+                      <Text
                         style={[
-                          styles.sectionCountBadgeAndroid,
-                          { backgroundColor: palette.fill2 },
+                          styles.sectionCountBadgeText,
+                          { color: palette.labelSecondary },
                         ]}
                       >
-                        <Text
-                          style={[
-                            styles.sectionCountBadgeText,
-                            { color: palette.labelSecondary },
-                          ]}
-                        >
-                          {section.items.length}
-                        </Text>
-                      </View>
-                    )
+                        {section.items.length}
+                      </Text>
+                    </View>
                   ) : null}
                   {section.loading ? <ActivityIndicator size="small" color={palette.tint} /> : null}
                 </View>
@@ -537,14 +466,6 @@ const styles = StyleSheet.create({
     minWidth: 22,
     height: 20,
     paddingHorizontal: 7,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'visible',
-  },
-  sectionCountBadgeAndroid: {
-    minWidth: 22,
-    height: 20,
-    paddingHorizontal: 7,
     borderRadius: 10,
     borderCurve: 'continuous',
     alignItems: 'center',
@@ -572,11 +493,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-  },
-  iosGlassChip: {
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    overflow: 'visible',
   },
   chipAvatar: { width: 30, height: 30, borderRadius: 15, borderCurve: 'continuous' },
   avatarFallback: { alignItems: 'center', justifyContent: 'center' },

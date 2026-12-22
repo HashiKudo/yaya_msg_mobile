@@ -38,6 +38,13 @@ import { IosLiquidSheet, SheetBoundsProvider } from '../components/IosLiquidShee
 import { IosGlassActionMenu, type GlassActionItem } from '../components/IosGlassActionMenu';
 import { MemberDbFilterSheet } from '../components/MemberDbFilterSheet';
 import { LiveAnnouncementSheet } from '../components/LiveAnnouncementSheet';
+import { GlassBackdropProvider } from '../components/GlassBackdropContext';
+import {
+  LiquidGlassPopoverMenu,
+  measureAnchorRect,
+  type LiquidGlassPopoverMenuItem,
+  type PopoverAnchorRect,
+} from '../components/LiquidGlassPopoverMenu';
 import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import {
   deleteRoomMessage,
@@ -147,7 +154,7 @@ import {
 } from 'react-native';
 import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import { BlurView } from 'expo-blur';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   lockLandscapeOrientation,
@@ -2630,6 +2637,8 @@ export default function FollowedRoomsScreen() {
   const roomModePortalId = useId();
   const roomToolsPortalId = useId();
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const filterTriggerRef = useRef<View | null>(null);
+  const [filterMenuAnchor, setFilterMenuAnchor] = useState<PopoverAnchorRect | null>(null);
   const duo = useDuoLayout();
   const tabletop = useTabletopLayout();
   const sheetBottomPad = Math.max(10, insets.bottom);
@@ -7995,51 +8004,62 @@ export default function FollowedRoomsScreen() {
   const roomsHeaderLeft = useMemo(() => {
     if (Platform.OS === 'ios') {
       return (
-        <ScalePressable
-          pressedScale={0.94}
-          accessibilityRole="button"
-          accessibilityLabel={roomFilterLabel}
-          onPress={() => setFilterMenuOpen((v) => !v)}
-        >
-          <GlassSurface
-            role="bar"
-            variant={roomsGlassVariant}
-            radius={FLOATING_BAR_HEIGHT / 2}
-            style={{
-              height: FLOATING_BAR_HEIGHT,
-              paddingHorizontal: 14,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 5,
+        <View ref={filterTriggerRef} collapsable={false}>
+          <ScalePressable
+            pressedScale={0.94}
+            accessibilityRole="button"
+            accessibilityLabel={roomFilterLabel}
+            onPress={() => {
+              if (filterMenuOpen) {
+                setFilterMenuOpen(false);
+              } else {
+                measureAnchorRect(filterTriggerRef.current, (rect) => {
+                  setFilterMenuAnchor(rect);
+                  setFilterMenuOpen(true);
+                });
+              }
             }}
           >
-            {liveOrMicCount > 0 && roomFilter !== 'live' ? (
-              <View
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: palette.tint,
-                }}
-              />
-            ) : null}
-            <Text
+            <GlassSurface
+              role="bar"
+              variant={roomsGlassVariant}
+              radius={FLOATING_BAR_HEIGHT / 2}
               style={{
-                fontSize: 14,
-                fontFamily: fontFamily.system,
-                fontWeight: '700',
-                color: palette.label,
+                height: FLOATING_BAR_HEIGHT,
+                paddingHorizontal: 14,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
               }}
             >
-              {roomFilterLabel}
-            </Text>
-            <MaterialCommunityIcons
-              name={filterMenuOpen ? 'chevron-up' : 'chevron-down'}
-              size={16}
-              color={palette.labelSecondary}
-            />
-          </GlassSurface>
-        </ScalePressable>
+              {liveOrMicCount > 0 && roomFilter !== 'live' ? (
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: palette.tint,
+                  }}
+                />
+              ) : null}
+              <Text
+                style={{
+                  fontSize: 14,
+                  fontFamily: fontFamily.system,
+                  fontWeight: '700',
+                  color: palette.label,
+                }}
+              >
+                {roomFilterLabel}
+              </Text>
+              <MaterialCommunityIcons
+                name={filterMenuOpen ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color={palette.labelSecondary}
+              />
+            </GlassSurface>
+          </ScalePressable>
+        </View>
       );
     }
     return (
@@ -10011,7 +10031,6 @@ export default function FollowedRoomsScreen() {
           isPinned={isPinned}
           isSelected={isSelected}
           glassSidebar={sidebarHasRoomBg}
-          glassVariant={roomsGlassVariant}
           name={name}
           teamLogo={teamLogo}
           teamLabel={teamLabel}
@@ -10047,7 +10066,6 @@ export default function FollowedRoomsScreen() {
       onMicMap,
       palette,
       pinned,
-      roomsGlassVariant,
       selectedRoomKey,
       sidebarHasRoomBg,
       showRoomListTime,
@@ -10305,77 +10323,65 @@ export default function FollowedRoomsScreen() {
               {metaText}
             </Text>
           </View>
-          {Platform.OS === 'ios' ? (
-            <TouchableOpacity
-              disabled={busy}
-              onPress={() => {
-                if (isFollowing) {
-                  handleListFollowPress(member, fid, true);
-                } else {
-                  void toggleFollow(member);
+          <TouchableOpacity
+            style={[
+              styles.memberHitBtn,
+              Platform.OS === 'ios'
+                ? [
+                    styles.memberHitBtnIos,
+                    {
+                      borderRadius: 16,
+                      borderCurve: 'continuous',
+                      backgroundColor: isFollowing ? palette.fill2 : palette.tint,
+                    },
+                  ]
+                : {
+                    backgroundColor: isFollowing ? palette.fill2 : palette.tintSoft,
+                    borderColor: isFollowing ? palette.hairline : 'transparent',
+                  },
+            ]}
+            disabled={busy}
+            onPress={() => {
+              if (isFollowing) {
+                handleListFollowPress(member, fid, true);
+              } else {
+                void toggleFollow(member);
+              }
+            }}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            activeOpacity={0.85}
+          >
+            {busy ? (
+              <ActivityIndicator
+                color={
+                  Platform.OS === 'ios'
+                    ? isFollowing
+                      ? palette.tint
+                      : palette.onTint
+                    : palette.tint
                 }
-              }}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              activeOpacity={0.85}
-            >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={16}
-                tintColor={isFollowing ? undefined : palette.tint}
-                style={[styles.memberHitBtn, styles.memberHitBtnIos]}
+                size="small"
+              />
+            ) : (
+              <Text
+                style={[
+                  styles.memberHitBtnText,
+                  {
+                    color:
+                      Platform.OS === 'ios'
+                        ? isFollowing
+                          ? palette.label
+                          : palette.onTint
+                        : isFollowing
+                          ? palette.labelSecondary
+                          : palette.tint,
+                  },
+                ]}
               >
-                {busy ? (
-                  <ActivityIndicator
-                    color={isFollowing ? palette.tint : palette.onTint}
-                    size="small"
-                  />
-                ) : (
-                  <Text
-                    style={[
-                      styles.memberHitBtnText,
-                      { color: isFollowing ? palette.label : palette.onTint },
-                    ]}
-                  >
-                    {isFollowing ? t('已关注') : t('关注')}
-                  </Text>
-                )}
-              </LiquidGlassView>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              style={[
-                styles.memberHitBtn,
-                {
-                  backgroundColor: isFollowing ? palette.fill2 : palette.tintSoft,
-                  borderColor: isFollowing ? palette.hairline : 'transparent',
-                },
-              ]}
-              disabled={busy}
-              onPress={() => {
-                if (isFollowing) {
-                  handleListFollowPress(member, fid, true);
-                } else {
-                  void toggleFollow(member);
-                }
-              }}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              activeOpacity={0.85}
-            >
-              {busy ? (
-                <ActivityIndicator color={palette.tint} size="small" />
-              ) : (
-                <Text
-                  style={[
-                    styles.memberHitBtnText,
-                    { color: isFollowing ? palette.labelSecondary : palette.tint },
-                  ]}
-                >
-                  {isFollowing ? t('已关注') : t('关注')}
-                </Text>
-              )}
-            </TouchableOpacity>
-          )}
+                {isFollowing ? t('已关注') : t('关注')}
+              </Text>
+            )}
+          </TouchableOpacity>
         </>
       );
 
@@ -10383,6 +10389,16 @@ export default function FollowedRoomsScreen() {
         return (
           <View style={[styles.memberGridItem, styles.memberGridItemIos]}>
             <TouchableOpacity
+              style={[
+                styles.memberHitCard,
+                styles.memberHitCardIos,
+                {
+                  backgroundColor: palette.surface,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: palette.hairline,
+                  borderCurve: 'continuous',
+                },
+              ]}
               onPress={() => {
                 if (hasRoom) {
                   void openRoom(member);
@@ -10392,14 +10408,7 @@ export default function FollowedRoomsScreen() {
               }}
               activeOpacity={0.88}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={18}
-                style={[styles.memberHitCard, styles.memberHitCardIos]}
-              >
-                {rowInner}
-              </LiquidGlassView>
+              {rowInner}
             </TouchableOpacity>
           </View>
         );
@@ -10438,16 +10447,20 @@ export default function FollowedRoomsScreen() {
           <View style={[styles.memberHitsHeader, { paddingHorizontal: 18 }]}>
             <Text style={[styles.memberHitsTitle, { color: palette.label }]}>{item.title}</Text>
             {Platform.OS === 'ios' ? (
-              <LiquidGlassView
-                variant="regular"
-                interactive={false}
-                borderRadius={11}
-                style={styles.memberHitsCountBadgeIos}
+              <View
+                style={[
+                  styles.memberHitsCountBadgeIos,
+                  {
+                    borderRadius: 11,
+                    borderCurve: 'continuous',
+                    backgroundColor: palette.fill2,
+                  },
+                ]}
               >
-                <Text style={[styles.memberHitsCount, { color: palette.label }]}>
+                <Text style={[styles.memberHitsCount, { color: palette.labelSecondary }]}>
                   {t('{count} 位', { count: item.count })}
                 </Text>
-              </LiquidGlassView>
+              </View>
             ) : (
               <View
                 style={[styles.memberHitsCountBadgeAndroid, { backgroundColor: palette.fill2 }]}
@@ -11274,33 +11287,25 @@ export default function FollowedRoomsScreen() {
                             activeOpacity={0.8}
                             hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                           >
-                            {Platform.OS === 'ios' ? (
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={18}
-                                style={[
-                                  styles.roomRankClose,
-                                  { width: 36, height: 36, borderRadius: 18 },
-                                ]}
-                              >
-                                <MaterialCommunityIcons
-                                  name="close"
-                                  color={iosSheetInk}
-                                  size={18}
-                                />
-                              </LiquidGlassView>
-                            ) : (
-                              <View
-                                style={[styles.roomRankClose, { backgroundColor: palette.fill2 }]}
-                              >
-                                <MaterialCommunityIcons
-                                  name="close"
-                                  color={palette.labelSecondary}
-                                  size={18}
-                                />
-                              </View>
-                            )}
+                            <View
+                              style={[
+                                styles.roomRankClose,
+                                Platform.OS === 'ios'
+                                  ? {
+                                      width: 34,
+                                      height: 34,
+                                      borderRadius: 17,
+                                      backgroundColor: palette.fill2,
+                                    }
+                                  : { backgroundColor: palette.fill2 },
+                              ]}
+                            >
+                              <MaterialCommunityIcons
+                                name="close"
+                                color={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
+                                size={18}
+                              />
+                            </View>
                           </ScalePressable>
                         </View>
                         <Text
@@ -11358,19 +11363,18 @@ export default function FollowedRoomsScreen() {
                                   maxValue > 0 ? Math.max(0, Math.min(1, valNum / maxValue)) : 0;
                                 if (Platform.OS === 'ios') {
                                   return (
-                                    <LiquidGlassView
+                                    <View
                                       key={`${String(row.userId || row.id || 'u')}-${index}`}
-                                      variant="regular"
-                                      interactive={false}
-                                      borderRadius={16}
                                       style={[
                                         styles.roomRankRow,
                                         {
                                           borderBottomWidth: 0,
+                                          borderRadius: 16,
+                                          borderCurve: 'continuous',
+                                          backgroundColor: palette.fill2,
                                           paddingHorizontal: 12,
                                           paddingVertical: 10,
                                           marginBottom: 8,
-                                          overflow: 'visible',
                                         },
                                       ]}
                                     >
@@ -11392,7 +11396,7 @@ export default function FollowedRoomsScreen() {
                                           source={{ uri: row.avatar }}
                                           style={[
                                             styles.roomRankAvatar,
-                                            { backgroundColor: 'rgba(255,255,255,0.16)' },
+                                            { backgroundColor: palette.fill3 },
                                           ]}
                                           thumbnail={180}
                                         />
@@ -11400,7 +11404,7 @@ export default function FollowedRoomsScreen() {
                                         <View
                                           style={[
                                             styles.roomRankAvatar,
-                                            { backgroundColor: 'rgba(255,255,255,0.16)' },
+                                            { backgroundColor: palette.fill3 },
                                           ]}
                                         />
                                       )}
@@ -11439,7 +11443,7 @@ export default function FollowedRoomsScreen() {
                                           ? t('贡献 {value}', { value: row.value })
                                           : t('贡献用户')}
                                       </Text>
-                                    </LiquidGlassView>
+                                    </View>
                                   );
                                 }
                                 return (
@@ -11527,23 +11531,20 @@ export default function FollowedRoomsScreen() {
                         <LiquidGlassView
                           variant="regular"
                           borderRadius={28}
-                          style={[
-                            styles.roomRankPanel,
-                            {
-                              borderRadius: 28,
-                              borderCurve: 'continuous',
-                              overflow: 'hidden',
-                              marginLeft: isDualRoomLiveIos
-                                ? dualLivePaneLeft + 10
-                                : Math.max(10, duoStageInsets.left),
-                              marginRight: Math.max(10, duoStageInsets.right),
-                              marginBottom: Math.max(10, insets.bottom),
-                              paddingBottom: 14,
-                              ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
-                            },
-                          ]}
+                          style={{
+                            maxHeight: '82%',
+                            padding: 14,
+                            overflow: 'visible',
+                            marginLeft: isDualRoomLiveIos
+                              ? dualLivePaneLeft + 10
+                              : Math.max(10, duoStageInsets.left),
+                            marginRight: Math.max(10, duoStageInsets.right),
+                            marginBottom: Math.max(10, insets.bottom),
+                            paddingBottom: 14,
+                            ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
+                          }}
                         >
-                          {rankContent}
+                          <GlassBackdropProvider>{rankContent}</GlassBackdropProvider>
                         </LiquidGlassView>
                       );
                     }
@@ -11620,33 +11621,25 @@ export default function FollowedRoomsScreen() {
                             accessibilityRole="button"
                             accessibilityLabel={t('关闭')}
                           >
-                            {Platform.OS === 'ios' ? (
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive
-                                borderRadius={18}
-                                style={[
-                                  styles.roomRankClose,
-                                  { width: 36, height: 36, borderRadius: 18 },
-                                ]}
-                              >
-                                <MaterialCommunityIcons
-                                  name="close"
-                                  color={iosSheetInk}
-                                  size={18}
-                                />
-                              </LiquidGlassView>
-                            ) : (
-                              <View
-                                style={[styles.roomRankClose, { backgroundColor: palette.fill2 }]}
-                              >
-                                <MaterialCommunityIcons
-                                  name="close"
-                                  color={palette.labelSecondary}
-                                  size={18}
-                                />
-                              </View>
-                            )}
+                            <View
+                              style={[
+                                styles.roomRankClose,
+                                Platform.OS === 'ios'
+                                  ? {
+                                      width: 34,
+                                      height: 34,
+                                      borderRadius: 17,
+                                      backgroundColor: palette.fill2,
+                                    }
+                                  : { backgroundColor: palette.fill2 },
+                              ]}
+                            >
+                              <MaterialCommunityIcons
+                                name="close"
+                                color={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
+                                size={18}
+                              />
+                            </View>
                           </ScalePressable>
                         </View>
                         {(giftMode === 'room' && giftTarget?.memberName) ||
@@ -11693,85 +11686,76 @@ export default function FollowedRoomsScreen() {
                                 return (
                                   <TouchableOpacity
                                     key={`${gid}:${pocket ? 1 : 0}:${index}`}
-                                    style={{ width: '31%' }}
+                                    style={[
+                                      styles.rgCell,
+                                      {
+                                        borderRadius: 16,
+                                        backgroundColor: active ? palette.tint : palette.fill2,
+                                        borderColor: active ? palette.tint : palette.hairline,
+                                      },
+                                    ]}
                                     onPress={() => {
                                       setGiftSel(g);
                                       setGiftNum(1);
                                     }}
                                     activeOpacity={0.85}
                                   >
-                                    <LiquidGlassView
-                                      variant="regular"
-                                      interactive
-                                      borderRadius={16}
-                                      tintColor={active ? palette.tint : undefined}
-                                      style={[
-                                        styles.rgCell,
-                                        {
-                                          width: '100%',
-                                          borderWidth: 0,
-                                          backgroundColor: 'transparent',
-                                          overflow: 'visible',
-                                        },
-                                      ]}
-                                    >
-                                      {img ? (
-                                        <NetworkImage
-                                          source={{ uri: img }}
-                                          style={styles.rgCellImg}
-                                          thumbnail={96}
+                                    {img ? (
+                                      <NetworkImage
+                                        source={{ uri: img }}
+                                        style={styles.rgCellImg}
+                                        thumbnail={96}
+                                      />
+                                    ) : (
+                                      <View
+                                        style={[
+                                          styles.rgCellImg,
+                                          {
+                                            backgroundColor: 'rgba(255,255,255,0.14)',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                          },
+                                        ]}
+                                      >
+                                        <MaterialCommunityIcons
+                                          name="gift-outline"
+                                          size={18}
+                                          color={active ? palette.onTint : iosSheetInk}
                                         />
-                                      ) : (
-                                        <View
-                                          style={[
-                                            styles.rgCellImg,
-                                            {
-                                              backgroundColor: 'rgba(255,255,255,0.14)',
-                                              alignItems: 'center',
-                                              justifyContent: 'center',
-                                            },
-                                          ]}
-                                        >
-                                          <MaterialCommunityIcons
-                                            name="gift-outline"
-                                            size={18}
-                                            color={active ? palette.onTint : iosSheetInk}
-                                          />
-                                        </View>
-                                      )}
+                                      </View>
+                                    )}
+                                    <Text
+                                      style={[
+                                        styles.rgCellName,
+                                        { color: active ? palette.onTint : iosSheetInk },
+                                      ]}
+                                      numberOfLines={1}
+                                    >
+                                      {String(g.giftName || g.name || t('礼物 {n}', { n: index + 1 }))}
+                                      {pocket ? t('（背包）') : ''}
+                                    </Text>
+                                    {pocket ? (
                                       <Text
                                         style={[
-                                          styles.rgCellName,
-                                          { color: active ? palette.onTint : iosSheetInk },
+                                          styles.rgCellCost,
+                                          {
+                                            color: active ? palette.onTint : iosSheetInk,
+                                            opacity: active ? 0.92 : 0.78,
+                                          },
                                         ]}
-                                        numberOfLines={1}
                                       >
-                                        {String(g.giftName || g.name || t('礼物 {n}', { n: index + 1 }))}
-                                        {pocket ? t('（背包）') : ''}
+                                        ×{stock}
                                       </Text>
-                                      {pocket ? (
-                                        <Text
-                                          style={[
-                                            styles.rgCellCost,
-                                            {
-                                              color: active ? palette.onTint : iosSheetInk,
-                                              opacity: active ? 0.92 : 0.78,
-                                            },
-                                          ]}
-                                        >
-                                          ×{stock}
-                                        </Text>
-                                      ) : (
-                                        <Text
-                                          style={[
-                                            styles.rgCellCost,
-                                            { color: active ? palette.onTint : iosPriceTint },
-                                          ]}
-                                        >
-                                          {t('{count} 鸡腿', { count: cost })}
-                                        </Text>
-                                      )}
-                                    </LiquidGlassView>
+                                    ) : (
+                                      <Text
+                                        style={[
+                                          styles.rgCellCost,
+                                          { color: active ? palette.onTint : iosPriceTint },
+                                        ]}
+                                      >
+                                        {t('{count} 鸡腿', { count: cost })}
+                                      </Text>
+                                    )}
                                   </TouchableOpacity>
                                 );
                               }
@@ -11839,130 +11823,71 @@ export default function FollowedRoomsScreen() {
                           </View>
                         </ScrollView>
                         <View style={styles.rgFooter}>
-                          {Platform.OS === 'ios' ? (
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive={false}
-                              borderRadius={16}
-                              style={{
-                                width: 68,
-                                height: 44,
-                                justifyContent: 'center',
-                                overflow: 'visible',
-                              }}
-                            >
-                              <TextInput
-                                style={[
-                                  styles.rgNum,
-                                  {
-                                    width: '100%',
+                          <TextInput
+                            style={[
+                              styles.rgNum,
+                              Platform.OS === 'ios'
+                                ? {
+                                    width: 68,
+                                    height: 44,
+                                    borderRadius: 16,
                                     color: iosSheetInk,
-                                    borderWidth: 0,
-                                    backgroundColor: 'transparent',
+                                    borderColor: palette.hairline,
+                                    borderWidth: StyleSheet.hairlineWidth,
+                                    backgroundColor: palette.fill2,
                                     paddingHorizontal: 0,
                                     textAlign: 'center',
                                     fontWeight: '700',
                                     fontSize: 16,
+                                  }
+                                : {
+                                    color: palette.label,
+                                    borderColor: palette.hairline,
+                                    backgroundColor: palette.fill2,
                                   },
-                                ]}
-                                keyboardType="numeric"
-                                textAlign="center"
-                                value={giftNum ? String(giftNum) : ''}
-                                onChangeText={(s) => {
-                                  const digits = String(s).replace(/\D/g, '').slice(0, 3);
-                                  setGiftNum(digits ? Math.min(999, Number(digits)) : 0);
-                                }}
-                              />
-                            </LiquidGlassView>
-                          ) : (
-                            <TextInput
+                            ]}
+                            keyboardType="numeric"
+                            textAlign="center"
+                            value={giftNum ? String(giftNum) : ''}
+                            onChangeText={(s) => {
+                              const digits = String(s).replace(/\D/g, '').slice(0, 3);
+                              setGiftNum(digits ? Math.min(999, Number(digits)) : 0);
+                            }}
+                          />
+                          <TouchableOpacity
+                            style={[
+                              styles.rgSendBtn,
+                              Platform.OS === 'ios' && { borderRadius: 22 },
+                              { backgroundColor: giftSel ? palette.tint : palette.fill3 },
+                            ]}
+                            onPress={sendRoomGift}
+                            activeOpacity={0.85}
+                          >
+                            <Text
                               style={[
-                                styles.rgNum,
+                                styles.rgSendText,
                                 {
-                                  color: palette.label,
-                                  borderColor: palette.hairline,
-                                  backgroundColor: palette.fill2,
+                                  color: giftSel
+                                    ? palette.onTint
+                                    : Platform.OS === 'ios'
+                                      ? iosSheetInk
+                                      : palette.labelTertiary,
+                                  opacity: Platform.OS === 'ios' && !giftSel ? 0.6 : 1,
                                 },
                               ]}
-                              keyboardType="numeric"
-                              value={giftNum ? String(giftNum) : ''}
-                              onChangeText={(s) => {
-                                const digits = String(s).replace(/\D/g, '').slice(0, 3);
-                                setGiftNum(digits ? Math.min(999, Number(digits)) : 0);
-                              }}
-                            />
-                          )}
-                          {Platform.OS === 'ios' ? (
-                            <TouchableOpacity
-                              style={{ flex: 1 }}
-                              onPress={sendRoomGift}
-                              activeOpacity={0.85}
                             >
-                              <LiquidGlassView
-                                variant="regular"
-                                interactive={Boolean(giftSel)}
-                                borderRadius={22}
-                                tintColor={giftSel ? palette.tint : undefined}
-                                style={[
-                                  styles.rgSendBtn,
-                                  {
-                                    width: '100%',
-                                    borderRadius: 22,
-                                    backgroundColor: 'transparent',
-                                    overflow: 'visible',
-                                  },
-                                ]}
-                              >
-                                <Text
-                                  style={[
-                                    styles.rgSendText,
-                                    {
-                                      color: giftSel ? palette.onTint : iosSheetInk,
-                                      opacity: giftSel ? 1 : 0.78,
-                                    },
-                                  ]}
-                                >
-                                  {giftSel
-                                    ? t('送出 · {count}', {
-                                        count:
-                                          Number(giftSel.isPocketGift) === 1
-                                            ? Number(giftNum) || 1
-                                            : (Number(
-                                                giftSel.money ?? giftSel.cost ?? giftSel.price ?? 0,
-                                              ) || 0) * (Number(giftNum) || 1),
-                                      })
-                                    : t('选择礼物')}
-                                </Text>
-                              </LiquidGlassView>
-                            </TouchableOpacity>
-                          ) : (
-                            <TouchableOpacity
-                              style={[
-                                styles.rgSendBtn,
-                                { backgroundColor: giftSel ? palette.tint : palette.fill3 },
-                              ]}
-                              onPress={sendRoomGift}
-                              activeOpacity={0.85}
-                            >
-                              <Text
-                                style={[
-                                  styles.rgSendText,
-                                  { color: giftSel ? palette.onTint : palette.labelTertiary },
-                                ]}
-                              >
-                                {giftSel
-                                  ? t('送出 · {count}', {
-                                      count:
-                                        Number(giftSel.isPocketGift) === 1
-                                          ? Number(giftNum) || 1
-                                          : (Number(
-                                              giftSel.money ?? giftSel.cost ?? giftSel.price ?? 0,
-                                            ) || 0) * (Number(giftNum) || 1),
-                                    })
-                                  : t('选择礼物')}
-                              </Text>
-                            </TouchableOpacity>
-                          )}
+                              {giftSel
+                                ? t('送出 · {count}', {
+                                    count:
+                                      Number(giftSel.isPocketGift) === 1
+                                        ? Number(giftNum) || 1
+                                        : (Number(
+                                            giftSel.money ?? giftSel.cost ?? giftSel.price ?? 0,
+                                          ) || 0) * (Number(giftNum) || 1),
+                                  })
+                                : t('选择礼物')}
+                            </Text>
+                          </TouchableOpacity>
                         </View>
                         <TouchableOpacity
                           style={styles.rgRecharge}
@@ -11983,27 +11908,24 @@ export default function FollowedRoomsScreen() {
                         <LiquidGlassView
                           variant="regular"
                           borderRadius={28}
-                          style={[
-                            styles.rgPanel,
-                            {
-                              borderRadius: 28,
-                              borderCurve: 'continuous',
-                              overflow: 'hidden',
-                              marginLeft:
-                                isDualRoomLiveIos && giftMode === 'live'
-                                  ? dualLivePaneLeft + 10
-                                  : Math.max(10, duoStageInsets.left),
-                              marginRight:
-                                isDualRoomLiveIos && giftMode === 'room'
-                                  ? Math.max(10, duo.width - dualLivePaneLeft + 10)
-                                  : Math.max(10, duoStageInsets.right),
-                              marginBottom: Math.max(10, insets.bottom),
-                              paddingBottom: 14,
-                              ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
-                            },
-                          ]}
+                          style={{
+                            maxHeight: '82%',
+                            padding: 14,
+                            overflow: 'visible',
+                            marginLeft:
+                              isDualRoomLiveIos && giftMode === 'live'
+                                ? dualLivePaneLeft + 10
+                                : Math.max(10, duoStageInsets.left),
+                            marginRight:
+                              isDualRoomLiveIos && giftMode === 'room'
+                                ? Math.max(10, duo.width - dualLivePaneLeft + 10)
+                                : Math.max(10, duoStageInsets.right),
+                            marginBottom: Math.max(10, insets.bottom),
+                            paddingBottom: 14,
+                            ...(tabletopSheetMaxH ? { maxHeight: tabletopSheetMaxH } : null),
+                          }}
                         >
-                          {giftContent}
+                          <GlassBackdropProvider>{giftContent}</GlassBackdropProvider>
                         </LiquidGlassView>
                       );
                     }
@@ -12188,15 +12110,9 @@ export default function FollowedRoomsScreen() {
                           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                           accessibilityRole="button"
                           accessibilityLabel={t('关闭')}
+                          style={[styles.iosUserCardCloseBtn, { backgroundColor: palette.fill2 }]}
                         >
-                          <LiquidGlassView
-                            variant="regular"
-                            interactive
-                            borderRadius={18}
-                            style={styles.iosUserCardCloseBtn}
-                          >
-                            <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                          </LiquidGlassView>
+                          <MaterialCommunityIcons name="close" size={18} color={palette.label} />
                         </ScalePressable>
                       </View>
                       {userCard?.loading ? (
@@ -12226,67 +12142,65 @@ export default function FollowedRoomsScreen() {
                           disabled={!userCard || userCard.followBusy}
                           onPress={() => userCard && void toggleFollowUser(userCard)}
                           pressedScale={0.97}
+                          style={[
+                            styles.iosUserCardStackedBtn,
+                            {
+                              backgroundColor: userCard?.following ? palette.fill2 : palette.tint,
+                            },
+                          ]}
                         >
-                          <LiquidGlassView
-                            variant="regular"
-                            interactive
-                            borderRadius={23}
-                            tintColor={!userCard?.following ? palette.tint : undefined}
-                            style={styles.iosUserCardStackedBtn}
+                          <MaterialCommunityIcons
+                            name={userCard?.following ? 'account-check' : 'account-plus'}
+                            size={17}
+                            color={userCard?.following ? palette.label : palette.onTint}
+                          />
+                          <Text
+                            style={[
+                              styles.iosUserCardStackedBtnText,
+                              {
+                                color: userCard?.following ? palette.label : palette.onTint,
+                              },
+                            ]}
                           >
-                            <MaterialCommunityIcons
-                              name={userCard?.following ? 'account-check' : 'account-plus'}
-                              size={17}
-                              color={userCard?.following ? palette.label : palette.onTint}
-                            />
-                            <Text
-                              style={[
-                                styles.iosUserCardStackedBtnText,
-                                {
-                                  color: userCard?.following ? palette.label : palette.onTint,
-                                },
-                              ]}
-                            >
-                              {userCard?.mutual
-                                ? t('互相关注')
-                                : userCard?.following
-                                  ? t('已关注')
-                                  : t('关注')}
-                            </Text>
-                          </LiquidGlassView>
+                            {userCard?.mutual
+                              ? t('互相关注')
+                              : userCard?.following
+                                ? t('已关注')
+                                : t('关注')}
+                          </Text>
                         </ScalePressable>
 
                         <ScalePressable
                           disabled={!userCard}
                           onPress={() => userCard && openUserPrivateMessage(userCard)}
                           pressedScale={0.97}
+                          style={[
+                            styles.iosUserCardStackedBtn,
+                            { backgroundColor: palette.tint },
+                          ]}
                         >
-                          <LiquidGlassView
-                            variant="regular"
-                            interactive
-                            borderRadius={23}
-                            tintColor={palette.tint}
-                            style={styles.iosUserCardStackedBtn}
+                          <MaterialCommunityIcons
+                            name="message-text-outline"
+                            size={17}
+                            color={palette.onTint}
+                          />
+                          <Text
+                            style={[
+                              styles.iosUserCardStackedBtnText,
+                              { color: palette.onTint },
+                            ]}
                           >
-                            <MaterialCommunityIcons
-                              name="message-text-outline"
-                              size={17}
-                              color={palette.onTint}
-                            />
-                            <Text
-                              style={[
-                                styles.iosUserCardStackedBtnText,
-                                { color: palette.onTint },
-                              ]}
-                            >
-                              {t('私信')}
-                            </Text>
-                          </LiquidGlassView>
+                            {t('私信')}
+                          </Text>
                         </ScalePressable>
 
                         {userCard?.isMember && userCard.memberDbId ? (
                           <ScalePressable
                             pressedScale={0.97}
+                            style={[
+                              styles.iosUserCardStackedBtn,
+                              { backgroundColor: palette.fill2 },
+                            ]}
                             onPress={() => {
                               const mid = userCard.memberDbId;
                               if (usePlayerStore.getState().fullscreen) {
@@ -12299,27 +12213,20 @@ export default function FollowedRoomsScreen() {
                               });
                             }}
                           >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={23}
-                              style={styles.iosUserCardStackedBtn}
+                            <MaterialCommunityIcons
+                              name="card-account-details-outline"
+                              size={17}
+                              color={palette.label}
+                            />
+                            <Text
+                              style={[
+                                styles.iosUserCardStackedBtnText,
+                                { color: palette.label },
+                              ]}
+                              numberOfLines={1}
                             >
-                              <MaterialCommunityIcons
-                                name="card-account-details-outline"
-                                size={17}
-                                color={palette.label}
-                              />
-                              <Text
-                                style={[
-                                  styles.iosUserCardStackedBtnText,
-                                  { color: palette.label },
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {t('成员档案')}
-                              </Text>
-                            </LiquidGlassView>
+                              {t('成员档案')}
+                            </Text>
                           </ScalePressable>
                         ) : null}
                       </View>
@@ -12582,7 +12489,135 @@ export default function FollowedRoomsScreen() {
               )
             ) : null}
 
-            {roomToolsSheetOpen ? (
+            {Platform.OS === 'ios' ? (
+              <LiquidGlassPopoverMenu
+                visible={roomToolsSheetOpen}
+                onClose={() => setRoomToolsSheetOpen(false)}
+                title={t('房间工具')}
+                width={256}
+                maxHeight={480}
+                items={((): LiquidGlassPopoverMenuItem[] => {
+                  const list: LiquidGlassPopoverMenuItem[] = [];
+                  if (fid) {
+                    list.push({
+                      key: 'follow',
+                      icon: isFollowingRoom ? 'heart' : 'heart-outline',
+                      label: isFollowingRoom ? t('取消关注') : t('关注成员'),
+                      tint: !isFollowingRoom,
+                      disabled: followBusyRoom,
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        handleListFollowPress(selectedRoom, fid, isFollowingRoom);
+                      },
+                    });
+                  }
+                  if (hasActiveRoomOnMic) {
+                    list.push({
+                      key: 'onmic',
+                      icon: 'microphone',
+                      label: t('收听房间连麦'),
+                      tint: true,
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        void playRoomRadioInline();
+                      },
+                    });
+                  }
+                  list.push(
+                    {
+                      key: 'essence',
+                      icon: 'star-outline',
+                      label:
+                        roomEssences.length > 0
+                          ? `${t('精华消息')} (${roomEssences.length})`
+                          : t('精华消息'),
+                      tint: roomEssences.length > 0,
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        setEssenceSheetOpen(true);
+                        void loadRoomEssences(essenceChannelId);
+                      },
+                    },
+                    {
+                      key: 'album',
+                      icon: 'image-multiple-outline',
+                      label: t('房间相册'),
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        openSelectedRoomAlbum();
+                      },
+                    },
+                    {
+                      key: 'batch-asr',
+                      icon: 'text-to-speech',
+                      label: t('批量转写本房语音'),
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        handleStartBatchAsr();
+                      },
+                    },
+                    {
+                      key: 'export',
+                      icon: 'file-export-outline',
+                      label: t('导出本房记录'),
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        handleExportRoomHistory();
+                      },
+                    },
+                    {
+                      key: 'starred',
+                      icon: 'star-outline',
+                      label: t('收藏夹'),
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        setStarredOpen(true);
+                      },
+                    },
+                    {
+                      key: 'filter',
+                      icon: 'filter-variant',
+                      label: roomFilterOpen ? t('收起消息筛选') : t('按类型筛选消息'),
+                      selected: roomFilterOpen,
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        setRoomFilterOpen((v) => !v);
+                      },
+                    },
+                    {
+                      key: 'refresh',
+                      icon: 'refresh',
+                      label: t('刷新本房消息'),
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        if (roomGate) {
+                          void openRoom(selectedRoom, roomMode, showFanMessages, 'internal');
+                        } else {
+                          void refreshRoomMessages();
+                        }
+                      },
+                    },
+                    {
+                      key: 'clear-cache',
+                      icon: 'broom',
+                      label: t('清除本房本地缓存'),
+                      onPress: () => {
+                        setRoomToolsSheetOpen(false);
+                        const cid = activeChannelRef.current;
+                        if (token && cid) {
+                          delete lastPersistedCacheSigRef.current[`${cid}_all`];
+                          delete lastPersistedCacheSigRef.current[`${cid}_idol`];
+                          void clearRoomCache(token, cid).then(() => {
+                            showToast(t('已清除本房本地缓存'));
+                          });
+                        }
+                      },
+                    },
+                  );
+                  return list;
+                })()}
+              />
+            ) : roomToolsSheetOpen ? (
               <Modal
                 visible
                 transparent
@@ -12621,32 +12656,6 @@ export default function FollowedRoomsScreen() {
                       >
                         {t('房间工具')}
                       </Text>
-
-                      {Platform.OS === 'ios' && fid ? (
-                        <TouchableOpacity
-                          style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                          disabled={followBusyRoom}
-                          onPress={() => {
-                            setRoomToolsSheetOpen(false);
-                            handleListFollowPress(selectedRoom, fid, isFollowingRoom);
-                          }}
-                          activeOpacity={0.85}
-                        >
-                          <MaterialCommunityIcons
-                            name={isFollowingRoom ? 'heart' : 'heart-outline'}
-                            size={18}
-                            color={isFollowingRoom ? palette.labelSecondary : palette.tint}
-                          />
-                          <Text
-                            style={[
-                              styles.roomMenuItemText,
-                              { color: isFollowingRoom ? palette.label : palette.tint },
-                            ]}
-                          >
-                            {isFollowingRoom ? t('取消关注') : t('关注成员')}
-                          </Text>
-                        </TouchableOpacity>
-                      ) : null}
 
                       {hasActiveRoomOnMic ? (
                         <TouchableOpacity
@@ -12854,16 +12863,20 @@ export default function FollowedRoomsScreen() {
                         {t('精华消息')}
                       </Text>
                       {roomEssences.length > 0 ? (
-                        <LiquidGlassView
-                          variant="regular"
-                          interactive={false}
-                          borderRadius={13}
-                          style={styles.essenceCountBadgeIos}
+                        <View
+                          style={[
+                            styles.essenceCountBadgeIos,
+                            {
+                              borderRadius: 13,
+                              borderCurve: 'continuous',
+                              backgroundColor: palette.tintSoft,
+                            },
+                          ]}
                         >
                           <Text style={[styles.essenceCountBadgeText, { color: palette.tint }]}>
                             {roomEssences.length}
                           </Text>
-                        </LiquidGlassView>
+                        </View>
                       ) : null}
                     </View>
                     <ScalePressable
@@ -12872,15 +12885,16 @@ export default function FollowedRoomsScreen() {
                       hitSlop={8}
                       accessibilityRole="button"
                       accessibilityLabel={t('关闭')}
+                      style={[
+                        styles.essenceCloseGlass,
+                        {
+                          borderRadius: 18,
+                          borderCurve: 'continuous',
+                          backgroundColor: palette.fill2,
+                        },
+                      ]}
                     >
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive
-                        borderRadius={18}
-                        style={styles.essenceCloseGlass}
-                      >
-                        <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                      </LiquidGlassView>
+                      <MaterialCommunityIcons name="close" size={18} color={palette.label} />
                     </ScalePressable>
                   </View>
                   {roomEssences.length === 0 ? (
@@ -12903,12 +12917,16 @@ export default function FollowedRoomsScreen() {
                         const em = roomMedia(m);
                         if (!text && !em) return null;
                         return (
-                          <LiquidGlassView
+                          <View
                             key={String(m?.msgIdClient || m?.msgId || i)}
-                            variant="regular"
-                            interactive={false}
-                            borderRadius={16}
-                            style={styles.essenceRowIos}
+                            style={[
+                              styles.essenceRowIos,
+                              {
+                                borderRadius: 16,
+                                borderCurve: 'continuous',
+                                backgroundColor: palette.fill2,
+                              },
+                            ]}
                           >
                             <Text
                               style={[styles.essenceNameIos, { color: palette.tint }]}
@@ -12935,7 +12953,7 @@ export default function FollowedRoomsScreen() {
                                 />
                               </TouchableOpacity>
                             ) : null}
-                          </LiquidGlassView>
+                          </View>
                         );
                       })}
                     </ScrollView>
@@ -13310,92 +13328,119 @@ export default function FollowedRoomsScreen() {
                       }}
                     >
                       {roomSearchOpen ? (
-                        <GlassSurface
-                          role="bar"
-                          radius={22}
+                        <LiquidGlassContainer
+                          spacing={8}
                           style={{
                             flex: 1,
                             minWidth: 0,
-                            height: 44,
                             flexDirection: 'row',
                             alignItems: 'center',
                             gap: 8,
-                            paddingHorizontal: 14,
                           }}
                         >
-                          <MaterialCommunityIcons
-                            name="magnify"
-                            size={18}
-                            color={
-                              resolvedTheme === 'dark'
-                                ? 'rgba(255,255,255,0.72)'
-                                : 'rgba(15,23,42,0.64)'
-                            }
-                          />
-                          <TextInput
-                            ref={roomSearchInputRef}
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive={false}
+                            borderRadius={22}
                             style={{
                               flex: 1,
-                              fontSize: 14,
-                              fontFamily: fontFamily.system,
-                              color: palette.label,
-                              padding: 0,
-                              height: 36,
-                              alignSelf: 'center',
+                              minWidth: 0,
+                              height: 44,
+                              flexDirection: 'row',
+                              alignItems: 'center',
+                              gap: 8,
+                              paddingHorizontal: 14,
+                              overflow: 'visible',
                             }}
-                            placeholder={t('搜索聊天记录...')}
-                            placeholderTextColor={
-                              resolvedTheme === 'dark'
-                                ? 'rgba(255,255,255,0.68)'
-                                : 'rgba(15,23,42,0.58)'
-                            }
-                            value={roomSearchQuery}
-                            onChangeText={setRoomSearchQuery}
-                            autoFocus
-                            returnKeyType="search"
-                          />
-                          {!!roomSearchQuery ? (
-                            <TouchableOpacity
-                              onPress={() => {
-                                setRoomSearchQuery('');
-                                setDebouncedRoomSearch('');
-                                if (
-                                  roomMsgTypeFiltersRef.current.length === 0 &&
-                                  roomDateFilterRef.current === 'all'
-                                ) {
-                                  searchScanSeqRef.current += 1;
-                                  searchPausedByUserRef.current = false;
-                                  setSearchScanState({
-                                    scanning: false,
-                                    scannedCount: 0,
-                                    pausedAtLimit: false,
-                                    pausedByUser: false,
-                                  });
-                                }
+                          >
+                            <MaterialCommunityIcons
+                              name="magnify"
+                              size={18}
+                              color={
+                                resolvedTheme === 'dark'
+                                  ? 'rgba(255,255,255,0.72)'
+                                  : 'rgba(15,23,42,0.64)'
+                              }
+                            />
+                            <TextInput
+                              ref={roomSearchInputRef}
+                              style={{
+                                flex: 1,
+                                fontSize: 14,
+                                fontFamily: fontFamily.system,
+                                color: palette.label,
+                                padding: 0,
+                                height: 36,
+                                alignSelf: 'center',
                               }}
-                              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                              activeOpacity={0.7}
-                            >
-                              <MaterialCommunityIcons
-                                name="close-circle"
-                                size={17}
-                                color={palette.labelTertiary}
-                              />
-                            </TouchableOpacity>
-                          ) : null}
-                          <TouchableOpacity
+                              placeholder={t('搜索聊天记录...')}
+                              placeholderTextColor={
+                                resolvedTheme === 'dark'
+                                  ? 'rgba(255,255,255,0.68)'
+                                  : 'rgba(15,23,42,0.58)'
+                              }
+                              value={roomSearchQuery}
+                              onChangeText={setRoomSearchQuery}
+                              autoFocus
+                              returnKeyType="search"
+                            />
+                            {!!roomSearchQuery ? (
+                              <TouchableOpacity
+                                onPress={() => {
+                                  setRoomSearchQuery('');
+                                  setDebouncedRoomSearch('');
+                                  if (
+                                    roomMsgTypeFiltersRef.current.length === 0 &&
+                                    roomDateFilterRef.current === 'all'
+                                  ) {
+                                    searchScanSeqRef.current += 1;
+                                    searchPausedByUserRef.current = false;
+                                    setSearchScanState({
+                                      scanning: false,
+                                      scannedCount: 0,
+                                      pausedAtLimit: false,
+                                      pausedByUser: false,
+                                    });
+                                  }
+                                }}
+                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                activeOpacity={0.7}
+                              >
+                                <MaterialCommunityIcons
+                                  name="close-circle"
+                                  size={17}
+                                  color={palette.labelTertiary}
+                                />
+                              </TouchableOpacity>
+                            ) : null}
+                          </LiquidGlassView>
+                          <ScalePressable
                             onPress={toggleRoomSearchFromBar}
-                            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                            activeOpacity={0.75}
-                            style={styles.chatSearchCancelBtn}
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                            pressedScale={0.92}
                             accessibilityRole="button"
                             accessibilityLabel={t('关闭搜索')}
                           >
-                            <Text style={[styles.chatSearchCancelText, { color: palette.tint }]}>
-                              {t('取消')}
-                            </Text>
-                          </TouchableOpacity>
-                        </GlassSurface>
+                            <LiquidGlassView
+                              variant="regular"
+                              interactive
+                              borderRadius={22}
+                              style={{
+                                width: 44,
+                                height: 44,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                overflow: 'visible',
+                              }}
+                            >
+                              <MaterialCommunityIcons
+                                name="close"
+                                size={20}
+                                color={palette.label}
+                              />
+                            </LiquidGlassView>
+                          </ScalePressable>
+                        </LiquidGlassContainer>
                       ) : null}
                       {isInlineRoomBar && !roomPlayer && !roomClosing
                         ? iosPortraitSideToolPill
@@ -14331,90 +14376,47 @@ export default function FollowedRoomsScreen() {
         </View>
       ) : null}
 
-      {Platform.OS === 'ios' && filterMenuOpen ? (
-        <>
-          <Pressable
-            style={[StyleSheet.absoluteFill, { zIndex: 25 }]}
-            onPress={() => setFilterMenuOpen(false)}
-          />
-          <View
-            style={{
-              position: 'absolute',
-              top: duoTopBarInsets.top + FLOATING_BAR_HEIGHT + 16,
-              left:
-                duoStageInsets.left +
-                (Math.max(0, duoTopBarInsets.left - duoStageInsets.left) > 0
-                  ? Math.max(0, duoTopBarInsets.left - duoStageInsets.left) + 8
-                  : 12),
-              zIndex: 26,
-              width: 144,
-              borderRadius: 18,
-              borderCurve: 'continuous',
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 8 },
-              shadowOpacity: 0.14,
-              shadowRadius: 18,
-            }}
-          >
-            <GlassSurface role="modal" radius={18} style={{ overflow: 'hidden' }}>
-              {(
-                [
-                  { key: 'all', label: t('全部'), icon: 'account-group-outline' },
-                  { key: 'pinned', label: t('置顶'), icon: 'pin-outline' },
-                  {
-                    key: 'live',
-                    label: t('在播'),
-                    icon: 'broadcast',
-                    dot: liveOrMicCount > 0,
-                  },
-                ] as Array<{ key: RoomListFilter; label: string; icon: string; dot?: boolean }>
-              ).map((opt, idx) => {
-                const active = roomFilter === opt.key;
-                return (
-                  <TouchableOpacity
-                    key={opt.key}
-                    style={[
-                      styles.roomMenuItem,
-                      idx > 0 ? { borderTopColor: palette.hairline } : { borderTopWidth: 0 },
-                    ]}
-                    activeOpacity={0.78}
-                    onPress={() => {
-                      setFilterMenuOpen(false);
-                      startTransition(() => setRoomFilter(opt.key));
-                    }}
-                  >
-                    <MaterialCommunityIcons
-                      name={opt.icon as any}
-                      size={17}
-                      color={active ? palette.tint : palette.label}
-                    />
-                    <Text
-                      style={[
-                        styles.roomMenuItemText,
-                        { color: active ? palette.tint : palette.label, flex: 1 },
-                      ]}
-                    >
-                      {opt.label}
-                    </Text>
-                    {opt.dot ? (
-                      <View
-                        style={{
-                          width: 6,
-                          height: 6,
-                          borderRadius: 3,
-                          backgroundColor: palette.tint,
-                        }}
-                      />
-                    ) : null}
-                    {active ? (
-                      <MaterialCommunityIcons name="check" size={16} color={palette.tint} />
-                    ) : null}
-                  </TouchableOpacity>
-                );
-              })}
-            </GlassSurface>
-          </View>
-        </>
+      {Platform.OS === 'ios' ? (
+        <LiquidGlassPopoverMenu
+          visible={filterMenuOpen}
+          onClose={() => setFilterMenuOpen(false)}
+          anchor={filterMenuAnchor}
+          align="left"
+          width={176}
+          items={[
+            {
+              key: 'all',
+              label: t('全部'),
+              icon: 'account-group-outline',
+              selected: roomFilter === 'all',
+              onPress: () => {
+                setFilterMenuOpen(false);
+                startTransition(() => setRoomFilter('all'));
+              },
+            },
+            {
+              key: 'pinned',
+              label: t('置顶'),
+              icon: 'pin-outline',
+              selected: roomFilter === 'pinned',
+              onPress: () => {
+                setFilterMenuOpen(false);
+                startTransition(() => setRoomFilter('pinned'));
+              },
+            },
+            {
+              key: 'live',
+              label: t('在播'),
+              icon: 'broadcast',
+              selected: roomFilter === 'live',
+              tint: liveOrMicCount > 0 && roomFilter !== 'live',
+              onPress: () => {
+                setFilterMenuOpen(false);
+                startTransition(() => setRoomFilter('live'));
+              },
+            },
+          ]}
+        />
       ) : null}
 
         {roomMenu ? (
@@ -14533,16 +14535,22 @@ export default function FollowedRoomsScreen() {
                   </LiquidGlassView>
                   {dbActiveFilterCount > 0 ? (
                     <View pointerEvents="none" style={styles.dbFilterBadgeAnchor}>
-                      <LiquidGlassView
-                        variant="regular"
-                        interactive={false}
-                        borderRadius={10}
-                        style={styles.dbFilterBadgeIos}
+                      <View
+                        style={[
+                          styles.dbFilterBadgeIos,
+                          {
+                            borderRadius: 10,
+                            borderCurve: 'continuous',
+                            backgroundColor: palette.surfaceElevated,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: palette.hairline,
+                          },
+                        ]}
                       >
                         <Text style={[styles.dbFilterBadgeText, { color: palette.label }]}>
                           {dbActiveFilterCount}
                         </Text>
-                      </LiquidGlassView>
+                      </View>
                     </View>
                   ) : null}
                 </ScalePressable>
@@ -14632,16 +14640,20 @@ export default function FollowedRoomsScreen() {
                   {t('成员数据库')}
                 </Text>
                 {Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive={false}
-                    borderRadius={11}
-                    style={styles.memberHitsCountBadgeIos}
+                  <View
+                    style={[
+                      styles.memberHitsCountBadgeIos,
+                      {
+                        borderRadius: 11,
+                        borderCurve: 'continuous',
+                        backgroundColor: palette.fill2,
+                      },
+                    ]}
                   >
-                    <Text style={[styles.memberHitsCount, { color: palette.label }]}>
+                    <Text style={[styles.memberHitsCount, { color: palette.labelSecondary }]}>
                       {t('{count} 位', { count: dbMembers.length })}
                     </Text>
-                  </LiquidGlassView>
+                  </View>
                 ) : (
                   <View
                     style={[styles.memberHitsCountBadgeAndroid, { backgroundColor: palette.fill2 }]}
@@ -14956,7 +14968,6 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
   isPinned,
   isSelected,
   glassSidebar,
-  glassVariant = 'regular',
   name,
   teamLogo,
   teamLabel,
@@ -14983,7 +14994,6 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
   isPinned: boolean;
   isSelected?: boolean;
   glassSidebar?: boolean;
-  glassVariant?: 'regular' | 'clear';
   name: string;
   teamLogo: string;
   teamLabel: string;
@@ -15179,29 +15189,19 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
     <View style={styles.roomRow}>
       {Platform.OS === 'ios' ? (
         <View style={styles.roomRowCardShadow}>
-          <LiquidGlassView
-            variant={glassVariant}
-            interactive={false}
-            borderRadius={20}
-            tintColor={
-              isSelected
-                ? isDark
-                  ? 'rgba(255,111,145,0.22)'
-                  : 'rgba(255,93,143,0.14)'
-                : undefined
-            }
+          <View
             style={[
               styles.roomRowCardGlass,
-              isSelected
-                ? { borderWidth: 1.25, borderColor: palette.tint }
-                : {
-                    borderWidth: StyleSheet.hairlineWidth,
-                    borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.55)',
-                  },
+              {
+                backgroundColor: isSelected ? palette.tintSoft : palette.surface,
+                borderWidth: isSelected ? 1.25 : StyleSheet.hairlineWidth,
+                borderColor: isSelected ? palette.tint : palette.hairline,
+                overflow: 'hidden',
+              },
             ]}
           >
             {cardInner}
-          </LiquidGlassView>
+          </View>
           {isLiveNow ? (
             <View pointerEvents="none" style={styles.roomCardLiveBadgeCorner}>
               <LiquidGlassBadge label={t('直播中')} live size="xs" tone="clear" />

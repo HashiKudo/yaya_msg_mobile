@@ -11,7 +11,6 @@ import {
   View,
 } from 'react-native';
 import { NavigationProp, RouteProp, useNavigation, useRoute } from '@react-navigation/native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import Video from 'react-native-video';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import ScreenHeader from '../components/ScreenHeader';
@@ -128,23 +127,6 @@ const RadioRecordingStatusPill = React.memo(function RadioRecordingStatusPill({
     status === 'reconnecting'
       ? t('正在重连录音流 · {time}', { time: recTime })
       : t('正在录制 · {time} · {size}', { time: recTime, size: recSize });
-
-  if (Platform.OS === 'ios') {
-    return (
-      <LiquidGlassView
-        variant="regular"
-        interactive={false}
-        borderRadius={16}
-        tintColor="rgba(255,59,48,0.16)"
-        style={styles.statusBadgeIos}
-      >
-        <View style={[styles.statusDot, { backgroundColor: dangerColor }]} />
-        <Text style={[styles.statusBadgeText, { color: dangerColor }]} numberOfLines={1}>
-          {label}
-        </Text>
-      </LiquidGlassView>
-    );
-  }
 
   return (
     <View style={[styles.statusBadge, { backgroundColor: 'rgba(255,59,48,0.14)' }]}>
@@ -719,22 +701,6 @@ export default function RoomRadioScreen() {
       return <RadioRecordingStatusPill dangerColor={palette.danger} t={t} />;
     }
     if (muted && playing) {
-      if (Platform.OS === 'ios') {
-        return (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={16}
-            tintColor="rgba(255,159,10,0.16)"
-            style={styles.statusBadgeIos}
-          >
-            <MaterialCommunityIcons name="volume-off" size={13} color={palette.warning} />
-            <Text style={[styles.statusBadgeText, { color: palette.warning }]} numberOfLines={1}>
-              {t('已静音')}
-            </Text>
-          </LiquidGlassView>
-        );
-      }
       return (
         <View style={[styles.statusBadge, { backgroundColor: 'rgba(255,159,10,0.14)' }]}>
           <MaterialCommunityIcons name="volume-off" size={13} color={palette.warning} />
@@ -745,21 +711,6 @@ export default function RoomRadioScreen() {
       );
     }
     if (playing) {
-      if (Platform.OS === 'ios') {
-        return (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={16}
-            style={styles.statusBadgeIos}
-          >
-            <View style={[styles.statusDot, { backgroundColor: palette.tint }]} />
-            <Text style={[styles.statusBadgeText, { color: palette.tint }]} numberOfLines={1}>
-              {t('正在收听')}
-            </Text>
-          </LiquidGlassView>
-        );
-      }
       return (
         <View style={[styles.statusBadge, { backgroundColor: palette.tintSoft }]}>
           <View style={[styles.statusDot, { backgroundColor: palette.tint }]} />
@@ -767,25 +718,6 @@ export default function RoomRadioScreen() {
             {t('正在收听')}
           </Text>
         </View>
-      );
-    }
-    if (Platform.OS === 'ios') {
-      return (
-        <LiquidGlassView
-          variant="regular"
-          interactive={false}
-          borderRadius={16}
-          style={styles.statusBadgeIos}
-        >
-          <MaterialCommunityIcons
-            name="pause-circle-outline"
-            size={13}
-            color={palette.labelSecondary}
-          />
-          <Text style={[styles.statusBadgeText, { color: palette.labelSecondary }]} numberOfLines={1}>
-            {t('暂停')}
-          </Text>
-        </LiquidGlassView>
       );
     }
     return (
@@ -995,48 +927,24 @@ export default function RoomRadioScreen() {
                   </View>
                 )}
               </View>
-              {Platform.OS === 'ios' ? (
-                <LiquidGlassView
-                  variant="regular"
-                  interactive={false}
-                  borderRadius={12}
-                  tintColor={isRecordingCurrent ? palette.danger : palette.tint}
-                  style={styles.discBadgeIos}
-                >
-                  <MaterialCommunityIcons
-                    name={isRecordingCurrent ? 'radiobox-marked' : 'headphones'}
-                    size={12}
-                    color={isRecordingCurrent ? '#FFFFFF' : palette.onTint}
-                  />
-                  <Text
-                    style={[
-                      styles.discBadgeText,
-                      { color: isRecordingCurrent ? '#FFFFFF' : palette.onTint },
-                    ]}
-                  >
-                    {isRecordingCurrent ? 'REC' : t('纯音频')}
-                  </Text>
-                </LiquidGlassView>
-              ) : (
-                <View
-                  style={[
-                    styles.discBadge,
-                    {
-                      backgroundColor: isRecordingCurrent ? palette.danger : palette.tint,
-                      borderColor: palette.surfaceElevated,
-                    },
-                  ]}
-                >
-                  <MaterialCommunityIcons
-                    name={isRecordingCurrent ? 'radiobox-marked' : 'headphones'}
-                    size={12}
-                    color={palette.onTint}
-                  />
-                  <Text style={[styles.discBadgeText, { color: palette.onTint }]}>
-                    {isRecordingCurrent ? 'REC' : t('纯音频')}
-                  </Text>
-                </View>
-              )}
+              <View
+                style={[
+                  styles.discBadge,
+                  {
+                    backgroundColor: isRecordingCurrent ? palette.danger : palette.tint,
+                    borderColor: palette.surfaceElevated,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={isRecordingCurrent ? 'radiobox-marked' : 'headphones'}
+                  size={12}
+                  color={palette.onTint}
+                />
+                <Text style={[styles.discBadgeText, { color: palette.onTint }]}>
+                  {isRecordingCurrent ? 'REC' : t('纯音频')}
+                </Text>
+              </View>
             </View>
 
             {/* 5段均衡器微动条 */}
@@ -1080,51 +988,27 @@ export default function RoomRadioScreen() {
           {/* 主控三键：静音 / 播放暂停 / 胶囊小窗 */}
           <View style={styles.heroCluster}>
             <View style={styles.clusterSideItem}>
-              {Platform.OS === 'ios' ? (
-                <LiquidGlassView
-                  variant="regular"
-                  interactive={Boolean(radioUrl)}
-                  borderRadius={26}
-                  tintColor={muted ? 'rgba(255,159,10,0.18)' : undefined}
-                  style={[styles.circleActionIos, { opacity: radioUrl ? 1 : 0.45 }]}
-                >
-                  <ScalePressable
-                    pressedScale={0.92}
-                    disabled={!radioUrl}
-                    onPress={() => setMuted((v) => !v)}
-                    accessibilityRole="button"
-                    accessibilityLabel={muted ? t('取消静音') : t('静音')}
-                    style={styles.circleActionIosTap}
-                  >
-                    <MaterialCommunityIcons
-                      name={muted ? 'volume-off' : 'volume-high'}
-                      size={22}
-                      color={muted ? palette.warning : palette.label}
-                    />
-                  </ScalePressable>
-                </LiquidGlassView>
-              ) : (
-                <ScalePressable
-                  pressedScale={0.92}
-                  disabled={!radioUrl}
-                  onPress={() => setMuted((v) => !v)}
-                  accessibilityRole="button"
-                  accessibilityLabel={muted ? t('取消静音') : t('静音')}
-                  style={[
-                    styles.circleAction,
-                    {
-                      backgroundColor: muted ? 'rgba(255,159,10,0.16)' : palette.fill2,
-                      borderColor: muted ? palette.warning : palette.hairline,
-                    },
-                  ]}
-                >
-                  <MaterialCommunityIcons
-                    name={muted ? 'volume-off' : 'volume-high'}
-                    size={22}
-                    color={muted ? palette.warning : palette.label}
-                  />
-                </ScalePressable>
-              )}
+              <ScalePressable
+                pressedScale={0.92}
+                disabled={!radioUrl}
+                onPress={() => setMuted((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={muted ? t('取消静音') : t('静音')}
+                style={[
+                  styles.circleAction,
+                  {
+                    backgroundColor: muted ? 'rgba(255,159,10,0.16)' : palette.fill2,
+                    borderColor: muted ? palette.warning : palette.hairline,
+                    opacity: radioUrl ? 1 : 0.45,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={muted ? 'volume-off' : 'volume-high'}
+                  size={22}
+                  color={muted ? palette.warning : palette.label}
+                />
+              </ScalePressable>
               <Text
                 style={[styles.clusterLabel, { color: palette.labelSecondary }]}
                 numberOfLines={1}
@@ -1134,102 +1018,53 @@ export default function RoomRadioScreen() {
             </View>
 
             <View style={styles.clusterCenterItem}>
-              {Platform.OS === 'ios' ? (
-                <LiquidGlassView
-                  variant="regular"
-                  interactive={!loading}
-                  borderRadius={34}
-                  tintColor={palette.tint}
-                  style={[styles.heroPlayBtnIos, { opacity: loading ? 0.65 : 1 }]}
-                >
-                  <ScalePressable
-                    pressedScale={0.94}
-                    disabled={loading}
-                    onPress={handleHeroPlayPress}
-                    accessibilityRole="button"
-                    accessibilityLabel={playing ? t('暂停') : t('继续播放')}
-                    style={styles.heroPlayBtnIosTap}
-                  >
-                    <MaterialCommunityIcons
-                      name={playing ? 'pause' : 'play'}
-                      size={32}
-                      color={palette.onTint}
-                    />
-                  </ScalePressable>
-                </LiquidGlassView>
-              ) : (
-                <ScalePressable
-                  pressedScale={0.94}
-                  disabled={loading}
-                  onPress={handleHeroPlayPress}
-                  accessibilityRole="button"
-                  accessibilityLabel={playing ? t('暂停') : t('继续播放')}
-                  style={[
-                    styles.heroPlayBtn,
-                    {
-                      backgroundColor: palette.tint,
-                      opacity: loading ? 0.65 : 1,
-                    },
-                  ]}
-                >
-                  <MaterialCommunityIcons
-                    name={playing ? 'pause' : 'play'}
-                    size={32}
-                    color={palette.onTint}
-                  />
-                </ScalePressable>
-              )}
+              <ScalePressable
+                pressedScale={0.94}
+                disabled={loading}
+                onPress={handleHeroPlayPress}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? t('暂停') : t('继续播放')}
+                style={[
+                  styles.heroPlayBtn,
+                  {
+                    backgroundColor: palette.tint,
+                    opacity: loading ? 0.65 : 1,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name={playing ? 'pause' : 'play'}
+                  size={32}
+                  color={palette.onTint}
+                />
+              </ScalePressable>
               <Text style={[styles.clusterLabel, { color: palette.label }]} numberOfLines={1}>
                 {playing ? t('暂停') : t('继续播放')}
               </Text>
             </View>
 
             <View style={styles.clusterSideItem}>
-              {Platform.OS === 'ios' ? (
-                <LiquidGlassView
-                  variant="regular"
-                  interactive={Boolean(radioUrl)}
-                  borderRadius={26}
-                  style={[styles.circleActionIos, { opacity: radioUrl ? 1 : 0.45 }]}
-                >
-                  <ScalePressable
-                    pressedScale={0.92}
-                    disabled={!radioUrl}
-                    onPress={handleMinimizeToCapsule}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('胶囊')}
-                    style={styles.circleActionIosTap}
-                  >
-                    <MaterialCommunityIcons
-                      name="picture-in-picture-bottom-right-outline"
-                      size={21}
-                      color={palette.label}
-                    />
-                  </ScalePressable>
-                </LiquidGlassView>
-              ) : (
-                <ScalePressable
-                  pressedScale={0.92}
-                  disabled={!radioUrl}
-                  onPress={handleMinimizeToCapsule}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('胶囊')}
-                  style={[
-                    styles.circleAction,
-                    {
-                      backgroundColor: palette.fill2,
-                      borderColor: palette.hairline,
-                      opacity: radioUrl ? 1 : 0.45,
-                    },
-                  ]}
-                >
-                  <MaterialCommunityIcons
-                    name="picture-in-picture-bottom-right-outline"
-                    size={21}
-                    color={palette.label}
-                  />
-                </ScalePressable>
-              )}
+              <ScalePressable
+                pressedScale={0.92}
+                disabled={!radioUrl}
+                onPress={handleMinimizeToCapsule}
+                accessibilityRole="button"
+                accessibilityLabel={t('胶囊')}
+                style={[
+                  styles.circleAction,
+                  {
+                    backgroundColor: palette.fill2,
+                    borderColor: palette.hairline,
+                    opacity: radioUrl ? 1 : 0.45,
+                  },
+                ]}
+              >
+                <MaterialCommunityIcons
+                  name="picture-in-picture-bottom-right-outline"
+                  size={21}
+                  color={palette.label}
+                />
+              </ScalePressable>
               <Text
                 style={[styles.clusterLabel, { color: palette.labelSecondary }]}
                 numberOfLines={1}
@@ -1290,93 +1125,43 @@ export default function RoomRadioScreen() {
               </ScalePressable>
             ) : null}
 
-            {Platform.OS === 'ios' ? (
-              <LiquidGlassView
-                variant="regular"
-                interactive={!loading}
-                borderRadius={16}
-                style={styles.dockBtnIos}
-              >
-                <ScalePressable
-                  pressedScale={0.96}
-                  disabled={loading}
-                  onPress={() => void loadMember(selectedMember, roomMode)}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('重连')}
-                  style={styles.dockBtnIosTap}
-                >
-                  {loading ? (
-                    <ActivityIndicator size="small" color={palette.tint} />
-                  ) : (
-                    <MaterialCommunityIcons name="refresh" size={20} color={palette.label} />
-                  )}
-                  <Text style={[styles.dockBtnText, { color: palette.label }]} numberOfLines={1}>
-                    {t('重连')}
-                  </Text>
-                </ScalePressable>
-              </LiquidGlassView>
-            ) : (
-              <ScalePressable
-                pressedScale={0.96}
-                disabled={loading}
-                onPress={() => void loadMember(selectedMember, roomMode)}
-                accessibilityRole="button"
-                accessibilityLabel={t('重连')}
-                style={[styles.dockBtn, { backgroundColor: palette.fill2 }]}
-              >
-                {loading ? (
-                  <ActivityIndicator size="small" color={palette.tint} />
-                ) : (
-                  <MaterialCommunityIcons name="refresh" size={20} color={palette.label} />
-                )}
-                <Text style={[styles.dockBtnText, { color: palette.label }]} numberOfLines={1}>
-                  {t('重连')}
-                </Text>
-              </ScalePressable>
-            )}
+            <ScalePressable
+              pressedScale={0.96}
+              disabled={loading}
+              onPress={() => void loadMember(selectedMember, roomMode)}
+              accessibilityRole="button"
+              accessibilityLabel={t('重连')}
+              style={[styles.dockBtn, { backgroundColor: palette.fill2 }]}
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color={palette.tint} />
+              ) : (
+                <MaterialCommunityIcons name="refresh" size={20} color={palette.label} />
+              )}
+              <Text style={[styles.dockBtnText, { color: palette.label }]} numberOfLines={1}>
+                {t('重连')}
+              </Text>
+            </ScalePressable>
 
-            {Platform.OS === 'ios' ? (
-              <LiquidGlassView
-                variant="regular"
-                interactive={Boolean(playing || radioUrl)}
-                borderRadius={16}
-                style={[styles.dockBtnIos, { opacity: playing || radioUrl ? 1 : 0.45 }]}
-              >
-                <ScalePressable
-                  pressedScale={0.96}
-                  disabled={!playing && !radioUrl}
-                  onPress={() => handleStopPlayback()}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('停止')}
-                  style={styles.dockBtnIosTap}
-                >
-                  <MaterialCommunityIcons name="stop" size={20} color={palette.label} />
-                  <Text style={[styles.dockBtnText, { color: palette.label }]} numberOfLines={1}>
-                    {t('停止')}
-                  </Text>
-                </ScalePressable>
-              </LiquidGlassView>
-            ) : (
-              <ScalePressable
-                pressedScale={0.96}
-                disabled={!playing && !radioUrl}
-                onPress={() => handleStopPlayback()}
-                accessibilityRole="button"
-                accessibilityLabel={t('停止')}
-                style={[
-                  styles.dockBtn,
-                  {
-                    backgroundColor: palette.fill2,
-                    opacity: playing || radioUrl ? 1 : 0.45,
-                  },
-                ]}
-              >
-                <MaterialCommunityIcons name="stop" size={20} color={palette.label} />
-                <Text style={[styles.dockBtnText, { color: palette.label }]} numberOfLines={1}>
-                  {t('停止')}
-                </Text>
-              </ScalePressable>
-            )}
+            <ScalePressable
+              pressedScale={0.96}
+              disabled={!playing && !radioUrl}
+              onPress={() => handleStopPlayback()}
+              accessibilityRole="button"
+              accessibilityLabel={t('停止')}
+              style={[
+                styles.dockBtn,
+                {
+                  backgroundColor: palette.fill2,
+                  opacity: playing || radioUrl ? 1 : 0.45,
+                },
+              ]}
+            >
+              <MaterialCommunityIcons name="stop" size={20} color={palette.label} />
+              <Text style={[styles.dockBtnText, { color: palette.label }]} numberOfLines={1}>
+                {t('停止')}
+              </Text>
+            </ScalePressable>
           </View>
 
           <View style={[styles.dockFooter, { borderTopColor: palette.hairline }]}>
@@ -1672,15 +1457,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     flexShrink: 1,
   },
-  statusBadgeIos: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    height: 30,
-    paddingHorizontal: 12,
-    flexShrink: 1,
-    overflow: 'visible',
-  },
   statusDot: {
     width: 7,
     height: 7,
@@ -1773,16 +1549,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: 2,
   },
-  discBadgeIos: {
-    position: 'absolute',
-    bottom: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    height: 24,
-    paddingHorizontal: 10,
-    overflow: 'visible',
-  },
   discBadgeText: {
     fontSize: 10.5,
     fontFamily: fontFamily.system,
@@ -1855,33 +1621,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  circleActionIos: {
-    width: 52,
-    height: 52,
-    overflow: 'visible',
-  },
-  circleActionIosTap: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   heroPlayBtn: {
     width: 68,
     height: 68,
     borderRadius: 34,
     borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroPlayBtnIos: {
-    width: 68,
-    height: 68,
-    overflow: 'visible',
-  },
-  heroPlayBtnIosTap: {
-    width: 68,
-    height: 68,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1908,19 +1652,6 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'transparent',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingHorizontal: 6,
-  },
-  dockBtnIos: {
-    flex: 1,
-    minHeight: 56,
-    overflow: 'visible',
-  },
-  dockBtnIosTap: {
-    flex: 1,
-    minHeight: 56,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,

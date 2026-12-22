@@ -13,7 +13,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { resetDefaultOrientation } from '../utils/orientation';
 import { useIsFocused, useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useSettingsStore, useUiStore } from '../store';
@@ -138,26 +137,13 @@ function StatusDot({
     </>
   );
 
-  if (Platform.OS === 'ios') {
-    return (
-      <LiquidGlassView
-        variant="regular"
-        interactive={false}
-        borderRadius={13}
-        style={styles.statusGlassPill}
-      >
-        {content}
-      </LiquidGlassView>
-    );
-  }
-
   return (
     <View
       style={[
         styles.statusWrap,
         {
           backgroundColor: live ? 'rgba(52,199,89,0.12)' : palette.fill2,
-          borderColor: palette.innerStroke,
+          borderColor: live ? 'rgba(52,199,89,0.24)' : palette.innerStroke,
         },
       ]}
     >
@@ -1412,15 +1398,6 @@ const styles = StyleSheet.create({
   roomInfo: { flex: 1, minWidth: 0 },
   roomName: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700', lineHeight: 20 },
   roomId: { fontSize: 11.5, marginTop: 4 },
-  statusGlassPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 5,
-    height: 26,
-    paddingHorizontal: 10,
-    marginLeft: 10,
-  },
   statusWrap: {
     flexDirection: 'row',
     alignItems: 'center',

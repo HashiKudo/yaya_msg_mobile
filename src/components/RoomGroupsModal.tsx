@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { FlatList, Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  FlatList,
+  Modal,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
@@ -8,6 +17,7 @@ import { useRoomGroupsStore, type RoomGroup } from '../services/roomGroups';
 import { useUiStore } from '../store';
 import { fontFamily, usePalette } from '../theme';
 import { showDialog } from './AppDialog';
+import { IosLiquidSheet } from './IosLiquidSheet';
 import { ScalePressable } from './Motion';
 
 export function RoomGroupsModal({
@@ -83,6 +93,179 @@ export function RoomGroupsModal({
 
   if (!visible) return null;
 
+  const isIos = Platform.OS === 'ios';
+  const isDark = palette.name === 'dark';
+  const fieldBg = isIos
+    ? isDark
+      ? 'rgba(255,255,255,0.10)'
+      : 'rgba(15,23,42,0.06)'
+    : palette.fill2;
+
+  const renderGroupRow = (item: RoomGroup) => {
+    const checked = memberId ? item.memberIds.includes(memberId) : false;
+    const isEditing = editingId === item.id;
+    return (
+      <View
+        key={item.id}
+        style={[
+          styles.groupRow,
+          {
+            backgroundColor: fieldBg,
+            borderColor: checked ? palette.tint : isIos ? 'transparent' : palette.innerStroke,
+          },
+        ]}
+      >
+        {isAssignMode ? (
+          <ScalePressable
+            pressedScale={0.97}
+            onPress={() => memberId && void toggleMemberInGroup(item.id, memberId)}
+            style={styles.assignTap}
+          >
+            <MaterialCommunityIcons
+              name={checked ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'}
+              size={21}
+              color={checked ? palette.tint : palette.labelTertiary}
+            />
+            <Text style={[styles.groupName, { color: palette.label }]} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <Text style={[styles.groupCount, { color: palette.labelTertiary }]}>
+              {t('{count} 人', { count: item.memberIds.length })}
+            </Text>
+          </ScalePressable>
+        ) : isEditing ? (
+          <View style={styles.editRow}>
+            <TextInput
+              value={editingText}
+              onChangeText={setEditingText}
+              style={[
+                styles.renameInput,
+                { color: palette.label, backgroundColor: palette.fill3 },
+              ]}
+              autoFocus
+              onSubmitEditing={() => {
+                void renameGroup(item.id, editingText);
+                setEditingId('');
+              }}
+            />
+            <ScalePressable
+              pressedScale={0.95}
+              onPress={() => {
+                void renameGroup(item.id, editingText);
+                setEditingId('');
+              }}
+              style={[styles.iconBtn, { backgroundColor: palette.tintSoft }]}
+            >
+              <MaterialCommunityIcons name="check" size={16} color={palette.tint} />
+            </ScalePressable>
+          </View>
+        ) : (
+          <>
+            <View style={styles.groupMeta}>
+              <Text style={[styles.groupName, { color: palette.label }]} numberOfLines={1}>
+                {item.name}
+              </Text>
+              <Text style={[styles.groupCount, { color: palette.labelTertiary }]}>
+                {t('{count} 人', { count: item.memberIds.length })}
+              </Text>
+            </View>
+            <ScalePressable
+              pressedScale={0.92}
+              onPress={() => {
+                setEditingId(item.id);
+                setEditingText(item.name);
+              }}
+              style={[styles.iconBtn, { backgroundColor: palette.fill3 }]}
+            >
+              <MaterialCommunityIcons
+                name="pencil-outline"
+                size={15}
+                color={palette.labelSecondary}
+              />
+            </ScalePressable>
+            <ScalePressable
+              pressedScale={0.92}
+              onPress={() => confirmDelete(item)}
+              style={styles.iconBtn}
+            >
+              <MaterialCommunityIcons name="delete-outline" size={16} color={palette.danger} />
+            </ScalePressable>
+          </>
+        )}
+      </View>
+    );
+  };
+
+  const headerAndCreate = (
+    <>
+      <View style={styles.header}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={[styles.title, { color: palette.label }]} numberOfLines={1}>
+            {isAssignMode
+              ? t('设置分组 · {name}', { name: memberName || '' })
+              : t('管理推单分组')}
+          </Text>
+        </View>
+        <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.createRow}>
+        <TextInput
+          value={newName}
+          onChangeText={setNewName}
+          placeholder={t('输入新分组名（如：主推、SNH48）')}
+          placeholderTextColor={palette.labelTertiary}
+          style={[
+            styles.createInput,
+            {
+              color: palette.label,
+              backgroundColor: fieldBg,
+              borderColor: isIos ? 'transparent' : palette.innerStroke,
+            },
+          ]}
+          onSubmitEditing={() => void handleCreate()}
+          returnKeyType="done"
+        />
+        <ScalePressable
+          pressedScale={0.95}
+          onPress={() => void handleCreate()}
+          style={[styles.createBtn, { backgroundColor: palette.tint }]}
+        >
+          <Text style={[styles.createBtnText, { color: palette.onTint }]}>{t('新建')}</Text>
+        </ScalePressable>
+      </View>
+    </>
+  );
+
+  if (isIos) {
+    return (
+      <IosLiquidSheet
+        visible={visible}
+        onClose={onClose}
+        maxHeightRatio={0.82}
+        contentStyle={kbHeight > 0 ? { paddingBottom: kbHeight + 16 } : undefined}
+      >
+        {headerAndCreate}
+        {groups.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <MaterialCommunityIcons
+              name="folder-heart-outline"
+              size={34}
+              color={palette.labelTertiary}
+            />
+            <Text style={[styles.emptyText, { color: palette.labelTertiary }]}>
+              {t('暂无自定义分组，在上方新建后即可快速筛选房间')}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.listContent}>{groups.map(renderGroupRow)}</View>
+        )}
+      </IosLiquidSheet>
+    );
+  }
+
   return (
     <Modal
       visible={visible}
@@ -104,44 +287,7 @@ export function RoomGroupsModal({
           ]}
         >
           <View style={[styles.handleBar, { backgroundColor: palette.fill3 }]} />
-          <View style={styles.header}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.title, { color: palette.label }]} numberOfLines={1}>
-                {isAssignMode
-                  ? t('设置分组 · {name}', { name: memberName || '' })
-                  : t('管理推单分组')}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.createRow}>
-            <TextInput
-              value={newName}
-              onChangeText={setNewName}
-              placeholder={t('输入新分组名（如：主推、SNH48）')}
-              placeholderTextColor={palette.labelTertiary}
-              style={[
-                styles.createInput,
-                {
-                  color: palette.label,
-                  backgroundColor: palette.fill2,
-                  borderColor: palette.innerStroke,
-                },
-              ]}
-              onSubmitEditing={() => void handleCreate()}
-              returnKeyType="done"
-            />
-            <ScalePressable
-              pressedScale={0.95}
-              onPress={() => void handleCreate()}
-              style={[styles.createBtn, { backgroundColor: palette.tint }]}
-            >
-              <Text style={[styles.createBtnText, { color: palette.onTint }]}>{t('新建')}</Text>
-            </ScalePressable>
-          </View>
+          {headerAndCreate}
 
           {groups.length === 0 ? (
             <View style={styles.emptyBox}>
@@ -161,111 +307,7 @@ export function RoomGroupsModal({
               keyboardShouldPersistTaps="handled"
               keyboardDismissMode="on-drag"
               contentContainerStyle={styles.listContent}
-              renderItem={({ item }) => {
-                const checked = memberId ? item.memberIds.includes(memberId) : false;
-                const isEditing = editingId === item.id;
-                return (
-                  <View
-                    style={[
-                      styles.groupRow,
-                      {
-                        backgroundColor: palette.fill2,
-                        borderColor: checked ? palette.tint : palette.innerStroke,
-                      },
-                    ]}
-                  >
-                    {isAssignMode ? (
-                      <ScalePressable
-                        pressedScale={0.97}
-                        onPress={() => memberId && void toggleMemberInGroup(item.id, memberId)}
-                        style={styles.assignTap}
-                      >
-                        <MaterialCommunityIcons
-                          name={
-                            checked ? 'checkbox-marked-circle' : 'checkbox-blank-circle-outline'
-                          }
-                          size={21}
-                          color={checked ? palette.tint : palette.labelTertiary}
-                        />
-                        <Text
-                          style={[styles.groupName, { color: palette.label }]}
-                          numberOfLines={1}
-                        >
-                          {item.name}
-                        </Text>
-                        <Text style={[styles.groupCount, { color: palette.labelTertiary }]}>
-                          {t('{count} 人', { count: item.memberIds.length })}
-                        </Text>
-                      </ScalePressable>
-                    ) : isEditing ? (
-                      <View style={styles.editRow}>
-                        <TextInput
-                          value={editingText}
-                          onChangeText={setEditingText}
-                          style={[
-                            styles.renameInput,
-                            { color: palette.label, backgroundColor: palette.fill3 },
-                          ]}
-                          autoFocus
-                          onSubmitEditing={() => {
-                            void renameGroup(item.id, editingText);
-                            setEditingId('');
-                          }}
-                        />
-                        <ScalePressable
-                          pressedScale={0.95}
-                          onPress={() => {
-                            void renameGroup(item.id, editingText);
-                            setEditingId('');
-                          }}
-                          style={[styles.iconBtn, { backgroundColor: palette.tintSoft }]}
-                        >
-                          <MaterialCommunityIcons name="check" size={16} color={palette.tint} />
-                        </ScalePressable>
-                      </View>
-                    ) : (
-                      <>
-                        <View style={styles.groupMeta}>
-                          <Text
-                            style={[styles.groupName, { color: palette.label }]}
-                            numberOfLines={1}
-                          >
-                            {item.name}
-                          </Text>
-                          <Text style={[styles.groupCount, { color: palette.labelTertiary }]}>
-                            {t('{count} 人', { count: item.memberIds.length })}
-                          </Text>
-                        </View>
-                        <ScalePressable
-                          pressedScale={0.92}
-                          onPress={() => {
-                            setEditingId(item.id);
-                            setEditingText(item.name);
-                          }}
-                          style={[styles.iconBtn, { backgroundColor: palette.fill3 }]}
-                        >
-                          <MaterialCommunityIcons
-                            name="pencil-outline"
-                            size={15}
-                            color={palette.labelSecondary}
-                          />
-                        </ScalePressable>
-                        <ScalePressable
-                          pressedScale={0.92}
-                          onPress={() => confirmDelete(item)}
-                          style={styles.iconBtn}
-                        >
-                          <MaterialCommunityIcons
-                            name="delete-outline"
-                            size={16}
-                            color={palette.danger}
-                          />
-                        </ScalePressable>
-                      </>
-                    )}
-                  </View>
-                );
-              }}
+              renderItem={({ item }) => renderGroupRow(item)}
             />
           )}
         </View>

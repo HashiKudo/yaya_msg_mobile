@@ -26,6 +26,7 @@ import { errorMessage, normalizeUrl, unwrapList } from '../utils/data';
 import { normalizePocketToken } from '../utils/pocketToken';
 import { NetworkImage } from './NetworkImage';
 import { Button } from './Button';
+import { IosLiquidSheet } from './IosLiquidSheet';
 
 export interface OpenLiveGiftModalProps {
   visible: boolean;
@@ -439,6 +440,413 @@ export default function OpenLiveGiftModal({
     </View>
   );
 
+  const modalBody = (
+    <>
+      <View style={[styles.header, isLandscape && styles.headerLandscape]}>
+        <View style={[styles.headerLeft, isLandscape && styles.headerLeftLandscape]}>
+          <Text style={[styles.title, { color: palette.label }]} numberOfLines={1}>
+            {t('公演送礼')}
+          </Text>
+          {title ? (
+            <Text
+              style={[
+                styles.subtitle,
+                isLandscape && styles.subtitleLandscape,
+                { color: palette.labelSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              {title}
+            </Text>
+          ) : null}
+        </View>
+        {isLandscape && selectedMember ? (
+          <Text style={[styles.selectedHint, { color: palette.tint }]} numberOfLines={1}>
+            {selectedMember.name}
+            {selectedMember.team ? ` · ${selectedMember.team}` : ''}
+          </Text>
+        ) : null}
+        {balance != null && token ? (
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={() => {
+              onClose();
+              navigation.navigate('RechargeScreen');
+            }}
+            style={[styles.balancePill, { backgroundColor: palette.tintSoft }]}
+          >
+            <MaterialCommunityIcons name="food-drumstick" size={14} color={palette.tint} />
+            <Text style={[styles.balanceText, { color: palette.tint }]}>
+              {t('{balance} 鸡腿', { balance })}
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity
+          onPress={onClose}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          activeOpacity={0.7}
+          style={[styles.closeBtn, { backgroundColor: palette.fill2 }]}
+          accessibilityRole="button"
+          accessibilityLabel={t('关闭')}
+        >
+          <MaterialCommunityIcons name="close" size={18} color={palette.labelSecondary} />
+        </TouchableOpacity>
+      </View>
+
+      {!token ? (
+        <View style={[styles.emptyBox, isLandscape && styles.emptyBoxLandscape]}>
+          <View style={[styles.emptyIcon, { backgroundColor: palette.tintSoft }]}>
+            <MaterialCommunityIcons name="account-lock-outline" size={26} color={palette.tint} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: palette.label }]}>{t('未登录口袋48账号')}</Text>
+          <Text style={[styles.emptyHint, { color: palette.labelSecondary }]}>
+            {t('登录后即可查看演出成员并送出公演礼物')}
+          </Text>
+          <Button
+            title={t('前往登录')}
+            onPress={() => {
+              onClose();
+              navigation.navigate('LoginScreen');
+            }}
+            style={styles.loginBtn}
+          />
+        </View>
+      ) : isLandscape ? (
+        <View style={styles.landscapeBody}>
+          <View
+            style={[
+              styles.landscapeMemberCol,
+              {
+                width: Math.min(260, Math.max(196, Math.round(win.width * 0.32))),
+                borderRightColor: palette.hairline,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.searchWrap,
+                styles.searchWrapLandscape,
+                { backgroundColor: palette.fill2, borderColor: palette.hairline },
+              ]}
+            >
+              <MaterialCommunityIcons name="magnify" size={15} color={palette.labelTertiary} />
+              <TextInput
+                style={[styles.searchInput, { color: palette.label }]}
+                value={memberQuery}
+                onChangeText={setMemberQuery}
+                placeholder={t('搜索演出成员或队伍')}
+                placeholderTextColor={palette.labelTertiary}
+                returnKeyType="search"
+              />
+              {memberQuery ? (
+                <TouchableOpacity
+                  onPress={() => setMemberQuery('')}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                >
+                  <MaterialCommunityIcons
+                    name="close-circle"
+                    size={15}
+                    color={palette.labelTertiary}
+                  />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {membersLoading ? (
+              <View style={styles.inlineLoading}>
+                <ActivityIndicator size="small" color={palette.tint} />
+                <Text style={[styles.inlineLoadingText, { color: palette.labelSecondary }]}>
+                  {t('正在加载演出成员...')}
+                </Text>
+              </View>
+            ) : membersError ? (
+              <View style={styles.inlineError}>
+                <Text
+                  style={[styles.inlineErrorText, { color: palette.danger }]}
+                  numberOfLines={2}
+                >
+                  {membersError}
+                </Text>
+                <Button title={t('重试')} size="sm" variant="tinted" onPress={loadParticipants} />
+              </View>
+            ) : filteredParticipants.length === 0 ? (
+              <Text style={[styles.noMemberText, { color: palette.labelTertiary }]}>
+                {participants.length ? t('未找到匹配成员') : t('暂无公演成员数据')}
+              </Text>
+            ) : (
+              <ScrollView
+                style={styles.landscapeMemberScroll}
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+                contentContainerStyle={styles.landscapeMemberList}
+              >
+                {filteredParticipants.map((m) => {
+                  const active = m.id === selectedMemberId;
+                  return (
+                    <TouchableOpacity
+                      key={m.id}
+                      activeOpacity={0.82}
+                      onPress={() => setSelectedMemberId(m.id)}
+                      style={[
+                        styles.landscapeMemberRow,
+                        {
+                          backgroundColor: active ? palette.tintSoft : palette.fill2,
+                          borderColor: active ? palette.tint : palette.hairline,
+                        },
+                      ]}
+                    >
+                      <View style={styles.landscapeAvatarWrap}>
+                        {m.avatar ? (
+                          <NetworkImage
+                            source={{ uri: m.avatar }}
+                            style={styles.landscapeAvatar}
+                            resizeMode="cover"
+                            thumbnail={96}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.landscapeAvatar,
+                              styles.memberAvatarFallback,
+                              { backgroundColor: palette.fill3 },
+                            ]}
+                          >
+                            <MaterialCommunityIcons
+                              name="account"
+                              size={16}
+                              color={palette.labelTertiary}
+                            />
+                          </View>
+                        )}
+                        <View
+                          style={[
+                            styles.rankBadge,
+                            { backgroundColor: active ? palette.tint : palette.surface },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.rankBadgeText,
+                              { color: active ? palette.onTint : palette.labelSecondary },
+                            ]}
+                          >
+                            {m.rank}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={styles.landscapeMemberInfo}>
+                        <Text
+                          style={[
+                            styles.memberName,
+                            { color: active ? palette.tint : palette.label },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {m.name}
+                        </Text>
+                        {m.team ? (
+                          <Text
+                            style={[styles.memberTeam, { color: palette.labelTertiary }]}
+                            numberOfLines={1}
+                          >
+                            {m.team}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+
+          <View style={styles.landscapeGiftCol}>
+            {renderGiftArea(true)}
+            {renderFooter(true)}
+          </View>
+        </View>
+      ) : (
+        <>
+          <View style={styles.memberSection}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionLabel, { color: palette.labelSecondary }]}>
+                {t('选择收礼成员')}
+              </Text>
+              {selectedMember ? (
+                <Text style={[styles.selectedHint, { color: palette.tint }]} numberOfLines={1}>
+                  {selectedMember.name}
+                  {selectedMember.team ? ` · ${selectedMember.team}` : ''}
+                </Text>
+              ) : null}
+            </View>
+
+            <View
+              style={[
+                styles.searchWrap,
+                { backgroundColor: palette.fill2, borderColor: palette.hairline },
+              ]}
+            >
+              <MaterialCommunityIcons name="magnify" size={16} color={palette.labelTertiary} />
+              <TextInput
+                style={[styles.searchInput, { color: palette.label }]}
+                value={memberQuery}
+                onChangeText={setMemberQuery}
+                placeholder={t('搜索演出成员或队伍')}
+                placeholderTextColor={palette.labelTertiary}
+                returnKeyType="search"
+              />
+              {memberQuery ? (
+                <TouchableOpacity
+                  onPress={() => setMemberQuery('')}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                >
+                  <MaterialCommunityIcons
+                    name="close-circle"
+                    size={15}
+                    color={palette.labelTertiary}
+                  />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {membersLoading ? (
+              <View style={styles.inlineLoading}>
+                <ActivityIndicator size="small" color={palette.tint} />
+                <Text style={[styles.inlineLoadingText, { color: palette.labelSecondary }]}>
+                  {t('正在加载演出成员...')}
+                </Text>
+              </View>
+            ) : membersError ? (
+              <View style={styles.inlineError}>
+                <Text
+                  style={[styles.inlineErrorText, { color: palette.danger }]}
+                  numberOfLines={2}
+                >
+                  {membersError}
+                </Text>
+                <Button title={t('重试')} size="sm" variant="tinted" onPress={loadParticipants} />
+              </View>
+            ) : filteredParticipants.length === 0 ? (
+              <Text style={[styles.noMemberText, { color: palette.labelTertiary }]}>
+                {participants.length ? t('未找到匹配成员') : t('暂无公演成员数据')}
+              </Text>
+            ) : (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.memberStrip}
+                keyboardShouldPersistTaps="handled"
+                nestedScrollEnabled
+              >
+                {filteredParticipants.map((m) => {
+                  const active = m.id === selectedMemberId;
+                  return (
+                    <TouchableOpacity
+                      key={m.id}
+                      activeOpacity={0.82}
+                      onPress={() => setSelectedMemberId(m.id)}
+                      style={[
+                        styles.memberChip,
+                        {
+                          backgroundColor: active ? palette.tintSoft : palette.fill2,
+                          borderColor: active ? palette.tint : palette.hairline,
+                        },
+                      ]}
+                    >
+                      <View style={styles.memberAvatarWrap}>
+                        {m.avatar ? (
+                          <NetworkImage
+                            source={{ uri: m.avatar }}
+                            style={styles.memberAvatar}
+                            resizeMode="cover"
+                            thumbnail={96}
+                          />
+                        ) : (
+                          <View
+                            style={[
+                              styles.memberAvatar,
+                              styles.memberAvatarFallback,
+                              { backgroundColor: palette.fill3 },
+                            ]}
+                          >
+                            <MaterialCommunityIcons
+                              name="account"
+                              size={18}
+                              color={palette.labelTertiary}
+                            />
+                          </View>
+                        )}
+                        <View
+                          style={[
+                            styles.rankBadge,
+                            { backgroundColor: active ? palette.tint : palette.surface },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.rankBadgeText,
+                              { color: active ? palette.onTint : palette.labelSecondary },
+                            ]}
+                          >
+                            {m.rank}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text
+                        style={[
+                          styles.memberName,
+                          { color: active ? palette.tint : palette.label },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {m.name}
+                      </Text>
+                      {m.team ? (
+                        <Text
+                          style={[styles.memberTeam, { color: palette.labelTertiary }]}
+                          numberOfLines={1}
+                        >
+                          {m.team}
+                        </Text>
+                      ) : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+
+          {renderGiftArea(false)}
+          {renderFooter(false)}
+        </>
+      )}
+    </>
+  );
+
+  if (Platform.OS === 'ios') {
+    return (
+      <IosLiquidSheet
+        visible={visible}
+        onClose={onClose}
+        scrollable={false}
+        maxWidth={isLandscape ? Math.min(760, Math.round(win.width * 0.94)) : 520}
+        maxHeightRatio={isLandscape ? 0.92 : 0.84}
+        contentStyle={
+          isLandscape
+            ? {
+                height: Math.min(Math.round(win.height * 0.86), 410),
+                paddingHorizontal: 14,
+                paddingBottom: 10,
+              }
+            : undefined
+        }
+      >
+        {modalBody}
+      </IosLiquidSheet>
+    );
+  }
+
   return (
     <Modal
       visible={visible}
@@ -451,7 +859,7 @@ export default function OpenLiveGiftModal({
     >
       <KeyboardAvoidingView
         style={styles.mask}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={undefined}
       >
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
         <View
@@ -479,401 +887,7 @@ export default function OpenLiveGiftModal({
           {!isLandscape ? (
             <View style={[styles.handle, { backgroundColor: palette.fill3 }]} />
           ) : null}
-          <View style={[styles.header, isLandscape && styles.headerLandscape]}>
-            <View style={[styles.headerLeft, isLandscape && styles.headerLeftLandscape]}>
-              <Text style={[styles.title, { color: palette.label }]} numberOfLines={1}>
-                {t('公演送礼')}
-              </Text>
-              {title ? (
-                <Text
-                  style={[
-                    styles.subtitle,
-                    isLandscape && styles.subtitleLandscape,
-                    { color: palette.labelSecondary },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {title}
-                </Text>
-              ) : null}
-            </View>
-            {isLandscape && selectedMember ? (
-              <Text style={[styles.selectedHint, { color: palette.tint }]} numberOfLines={1}>
-                {selectedMember.name}
-                {selectedMember.team ? ` · ${selectedMember.team}` : ''}
-              </Text>
-            ) : null}
-            {balance != null && token ? (
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() => {
-                  onClose();
-                  navigation.navigate('RechargeScreen');
-                }}
-                style={[styles.balancePill, { backgroundColor: palette.tintSoft }]}
-              >
-                <MaterialCommunityIcons name="food-drumstick" size={14} color={palette.tint} />
-                <Text style={[styles.balanceText, { color: palette.tint }]}>
-                  {t('{balance} 鸡腿', { balance })}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              activeOpacity={0.7}
-              style={[styles.closeBtn, { backgroundColor: palette.fill2 }]}
-              accessibilityRole="button"
-              accessibilityLabel={t('关闭')}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={palette.labelSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          {!token ? (
-            <View style={[styles.emptyBox, isLandscape && styles.emptyBoxLandscape]}>
-              <View style={[styles.emptyIcon, { backgroundColor: palette.tintSoft }]}>
-                <MaterialCommunityIcons
-                  name="account-lock-outline"
-                  size={26}
-                  color={palette.tint}
-                />
-              </View>
-              <Text style={[styles.emptyTitle, { color: palette.label }]}>
-                {t('未登录口袋48账号')}
-              </Text>
-              <Text style={[styles.emptyHint, { color: palette.labelSecondary }]}>
-                {t('登录后即可查看演出成员并送出公演礼物')}
-              </Text>
-              <Button
-                title={t('前往登录')}
-                onPress={() => {
-                  onClose();
-                  navigation.navigate('LoginScreen');
-                }}
-                style={styles.loginBtn}
-              />
-            </View>
-          ) : isLandscape ? (
-            <View style={styles.landscapeBody}>
-              <View
-                style={[
-                  styles.landscapeMemberCol,
-                  {
-                    width: Math.min(260, Math.max(196, Math.round(win.width * 0.32))),
-                    borderRightColor: palette.hairline,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.searchWrap,
-                    styles.searchWrapLandscape,
-                    { backgroundColor: palette.fill2, borderColor: palette.hairline },
-                  ]}
-                >
-                  <MaterialCommunityIcons name="magnify" size={15} color={palette.labelTertiary} />
-                  <TextInput
-                    style={[styles.searchInput, { color: palette.label }]}
-                    value={memberQuery}
-                    onChangeText={setMemberQuery}
-                    placeholder={t('搜索演出成员或队伍')}
-                    placeholderTextColor={palette.labelTertiary}
-                    returnKeyType="search"
-                  />
-                  {memberQuery ? (
-                    <TouchableOpacity
-                      onPress={() => setMemberQuery('')}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    >
-                      <MaterialCommunityIcons
-                        name="close-circle"
-                        size={15}
-                        color={palette.labelTertiary}
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-
-                {membersLoading ? (
-                  <View style={styles.inlineLoading}>
-                    <ActivityIndicator size="small" color={palette.tint} />
-                    <Text style={[styles.inlineLoadingText, { color: palette.labelSecondary }]}>
-                      {t('正在加载演出成员...')}
-                    </Text>
-                  </View>
-                ) : membersError ? (
-                  <View style={styles.inlineError}>
-                    <Text
-                      style={[styles.inlineErrorText, { color: palette.danger }]}
-                      numberOfLines={2}
-                    >
-                      {membersError}
-                    </Text>
-                    <Button
-                      title={t('重试')}
-                      size="sm"
-                      variant="tinted"
-                      onPress={loadParticipants}
-                    />
-                  </View>
-                ) : filteredParticipants.length === 0 ? (
-                  <Text style={[styles.noMemberText, { color: palette.labelTertiary }]}>
-                    {participants.length ? t('未找到匹配成员') : t('暂无公演成员数据')}
-                  </Text>
-                ) : (
-                  <ScrollView
-                    style={styles.landscapeMemberScroll}
-                    showsVerticalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                    nestedScrollEnabled
-                    contentContainerStyle={styles.landscapeMemberList}
-                  >
-                    {filteredParticipants.map((m) => {
-                      const active = m.id === selectedMemberId;
-                      return (
-                        <TouchableOpacity
-                          key={m.id}
-                          activeOpacity={0.82}
-                          onPress={() => setSelectedMemberId(m.id)}
-                          style={[
-                            styles.landscapeMemberRow,
-                            {
-                              backgroundColor: active ? palette.tintSoft : palette.fill2,
-                              borderColor: active ? palette.tint : palette.hairline,
-                            },
-                          ]}
-                        >
-                          <View style={styles.landscapeAvatarWrap}>
-                            {m.avatar ? (
-                              <NetworkImage
-                                source={{ uri: m.avatar }}
-                                style={styles.landscapeAvatar}
-                                resizeMode="cover"
-                                thumbnail={96}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.landscapeAvatar,
-                                  styles.memberAvatarFallback,
-                                  { backgroundColor: palette.fill3 },
-                                ]}
-                              >
-                                <MaterialCommunityIcons
-                                  name="account"
-                                  size={16}
-                                  color={palette.labelTertiary}
-                                />
-                              </View>
-                            )}
-                            <View
-                              style={[
-                                styles.rankBadge,
-                                { backgroundColor: active ? palette.tint : palette.surface },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.rankBadgeText,
-                                  { color: active ? palette.onTint : palette.labelSecondary },
-                                ]}
-                              >
-                                {m.rank}
-                              </Text>
-                            </View>
-                          </View>
-                          <View style={styles.landscapeMemberInfo}>
-                            <Text
-                              style={[
-                                styles.memberName,
-                                { color: active ? palette.tint : palette.label },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {m.name}
-                            </Text>
-                            {m.team ? (
-                              <Text
-                                style={[styles.memberTeam, { color: palette.labelTertiary }]}
-                                numberOfLines={1}
-                              >
-                                {m.team}
-                              </Text>
-                            ) : null}
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                )}
-              </View>
-
-              <View style={styles.landscapeGiftCol}>
-                {renderGiftArea(true)}
-                {renderFooter(true)}
-              </View>
-            </View>
-          ) : (
-            <>
-              <View style={styles.memberSection}>
-                <View style={styles.sectionHeaderRow}>
-                  <Text style={[styles.sectionLabel, { color: palette.labelSecondary }]}>
-                    {t('选择收礼成员')}
-                  </Text>
-                  {selectedMember ? (
-                    <Text style={[styles.selectedHint, { color: palette.tint }]} numberOfLines={1}>
-                      {selectedMember.name}
-                      {selectedMember.team ? ` · ${selectedMember.team}` : ''}
-                    </Text>
-                  ) : null}
-                </View>
-
-                <View
-                  style={[
-                    styles.searchWrap,
-                    { backgroundColor: palette.fill2, borderColor: palette.hairline },
-                  ]}
-                >
-                  <MaterialCommunityIcons name="magnify" size={16} color={palette.labelTertiary} />
-                  <TextInput
-                    style={[styles.searchInput, { color: palette.label }]}
-                    value={memberQuery}
-                    onChangeText={setMemberQuery}
-                    placeholder={t('搜索演出成员或队伍')}
-                    placeholderTextColor={palette.labelTertiary}
-                    returnKeyType="search"
-                  />
-                  {memberQuery ? (
-                    <TouchableOpacity
-                      onPress={() => setMemberQuery('')}
-                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    >
-                      <MaterialCommunityIcons
-                        name="close-circle"
-                        size={15}
-                        color={palette.labelTertiary}
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-
-                {membersLoading ? (
-                  <View style={styles.inlineLoading}>
-                    <ActivityIndicator size="small" color={palette.tint} />
-                    <Text style={[styles.inlineLoadingText, { color: palette.labelSecondary }]}>
-                      {t('正在加载演出成员...')}
-                    </Text>
-                  </View>
-                ) : membersError ? (
-                  <View style={styles.inlineError}>
-                    <Text
-                      style={[styles.inlineErrorText, { color: palette.danger }]}
-                      numberOfLines={2}
-                    >
-                      {membersError}
-                    </Text>
-                    <Button
-                      title={t('重试')}
-                      size="sm"
-                      variant="tinted"
-                      onPress={loadParticipants}
-                    />
-                  </View>
-                ) : filteredParticipants.length === 0 ? (
-                  <Text style={[styles.noMemberText, { color: palette.labelTertiary }]}>
-                    {participants.length ? t('未找到匹配成员') : t('暂无公演成员数据')}
-                  </Text>
-                ) : (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.memberStrip}
-                    keyboardShouldPersistTaps="handled"
-                    nestedScrollEnabled
-                  >
-                    {filteredParticipants.map((m) => {
-                      const active = m.id === selectedMemberId;
-                      return (
-                        <TouchableOpacity
-                          key={m.id}
-                          activeOpacity={0.82}
-                          onPress={() => setSelectedMemberId(m.id)}
-                          style={[
-                            styles.memberChip,
-                            {
-                              backgroundColor: active ? palette.tintSoft : palette.fill2,
-                              borderColor: active ? palette.tint : palette.hairline,
-                            },
-                          ]}
-                        >
-                          <View style={styles.memberAvatarWrap}>
-                            {m.avatar ? (
-                              <NetworkImage
-                                source={{ uri: m.avatar }}
-                                style={styles.memberAvatar}
-                                resizeMode="cover"
-                                thumbnail={96}
-                              />
-                            ) : (
-                              <View
-                                style={[
-                                  styles.memberAvatar,
-                                  styles.memberAvatarFallback,
-                                  { backgroundColor: palette.fill3 },
-                                ]}
-                              >
-                                <MaterialCommunityIcons
-                                  name="account"
-                                  size={18}
-                                  color={palette.labelTertiary}
-                                />
-                              </View>
-                            )}
-                            <View
-                              style={[
-                                styles.rankBadge,
-                                { backgroundColor: active ? palette.tint : palette.surface },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.rankBadgeText,
-                                  { color: active ? palette.onTint : palette.labelSecondary },
-                                ]}
-                              >
-                                {m.rank}
-                              </Text>
-                            </View>
-                          </View>
-                          <Text
-                            style={[
-                              styles.memberName,
-                              { color: active ? palette.tint : palette.label },
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {m.name}
-                          </Text>
-                          {m.team ? (
-                            <Text
-                              style={[styles.memberTeam, { color: palette.labelTertiary }]}
-                              numberOfLines={1}
-                            >
-                              {m.team}
-                            </Text>
-                          ) : null}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                )}
-              </View>
-
-              {renderGiftArea(false)}
-              {renderFooter(false)}
-            </>
-          )}
+          {modalBody}
         </View>
       </KeyboardAvoidingView>
     </Modal>

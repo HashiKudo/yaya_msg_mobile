@@ -9,7 +9,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkImage } from './NetworkImage';
@@ -332,6 +331,7 @@ export function UserProfileSheet({
     /^\d+$/.test(memberPageId) &&
     !!(target?.member || target?.memberId || card?.isMember || card?.detail?.isStar);
   const glassNoticeBg = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)';
+  const iosSubtleFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
   const iosGlassInk = (
     Platform.OS === 'ios' ? PlatformColor('label') : p.label
   ) as unknown as string;
@@ -389,15 +389,9 @@ export function UserProfileSheet({
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel={t('关闭')}
+            style={[styles.iosCloseBtn, { backgroundColor: iosSubtleFill }]}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={18}
-              style={styles.iosCloseBtn}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
-            </LiquidGlassView>
+            <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
           </ScalePressable>
         </View>
 
@@ -429,30 +423,26 @@ export function UserProfileSheet({
             disabled={!card || card.followBusy || !canFollow}
             onPress={() => void toggleFollow()}
             pressedScale={0.97}
-            style={!canFollow ? styles.btnDisabled : undefined}
+            style={[
+              styles.iosStackedBtn,
+              { backgroundColor: !card?.following ? p.tint : iosSubtleFill },
+              !canFollow ? styles.btnDisabled : undefined,
+            ]}
           >
-            <LiquidGlassView
-              variant="regular"
-              interactive={canFollow}
-              borderRadius={23}
-              tintColor={!card?.following ? p.tint : undefined}
-              style={styles.iosStackedBtn}
+            <MaterialCommunityIcons
+              name={card?.following ? 'account-check' : 'account-plus'}
+              size={17}
+              color={card?.following ? iosGlassInk : p.onTint}
+            />
+            <Text
+              style={[
+                styles.iosStackedBtnText,
+                { color: card?.following ? iosGlassInk : p.onTint },
+              ]}
+              numberOfLines={1}
             >
-              <MaterialCommunityIcons
-                name={card?.following ? 'account-check' : 'account-plus'}
-                size={17}
-                color={card?.following ? iosGlassInk : p.onTint}
-              />
-              <Text
-                style={[
-                  styles.iosStackedBtnText,
-                  { color: card?.following ? iosGlassInk : p.onTint },
-                ]}
-                numberOfLines={1}
-              >
-                {card?.mutual ? t('互相关注') : card?.following ? t('已关注') : t('关注')}
-              </Text>
-            </LiquidGlassView>
+              {card?.mutual ? t('互相关注') : card?.following ? t('已关注') : t('关注')}
+            </Text>
           </ScalePressable>
 
           {onOpenChat ? (
@@ -460,24 +450,16 @@ export function UserProfileSheet({
               disabled={!canFollow}
               onPress={() => card && canFollow && onOpenChat({ id: card.id, name: cardName })}
               pressedScale={0.97}
-              style={!canFollow ? styles.btnDisabled : undefined}
+              style={[
+                styles.iosStackedBtn,
+                { backgroundColor: p.tint },
+                !canFollow ? styles.btnDisabled : undefined,
+              ]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive={canFollow}
-                borderRadius={23}
-                tintColor={p.tint}
-                style={styles.iosStackedBtn}
-              >
-                <MaterialCommunityIcons
-                  name="message-text-outline"
-                  size={17}
-                  color={p.onTint}
-                />
-                <Text style={[styles.iosStackedBtnText, { color: p.onTint }]} numberOfLines={1}>
-                  {t('私信')}
-                </Text>
-              </LiquidGlassView>
+              <MaterialCommunityIcons name="message-text-outline" size={17} color={p.onTint} />
+              <Text style={[styles.iosStackedBtnText, { color: p.onTint }]} numberOfLines={1}>
+                {t('私信')}
+              </Text>
             </ScalePressable>
           ) : null}
 
@@ -492,25 +474,19 @@ export function UserProfileSheet({
                   member: target?.member,
                 })
               }
+              style={[styles.iosStackedBtn, { backgroundColor: iosSubtleFill }]}
             >
-              <LiquidGlassView
-                variant="regular"
-                interactive
-                borderRadius={23}
-                style={styles.iosStackedBtn}
+              <MaterialCommunityIcons
+                name="card-account-details-outline"
+                size={17}
+                color={iosGlassInk}
+              />
+              <Text
+                style={[styles.iosStackedBtnText, { color: iosGlassInk }]}
+                numberOfLines={1}
               >
-                <MaterialCommunityIcons
-                  name="card-account-details-outline"
-                  size={17}
-                  color={iosGlassInk}
-                />
-                <Text
-                  style={[styles.iosStackedBtnText, { color: iosGlassInk }]}
-                  numberOfLines={1}
-                >
-                  {t('成员档案')}
-                </Text>
-              </LiquidGlassView>
+                {t('成员档案')}
+              </Text>
             </ScalePressable>
           ) : null}
         </View>
@@ -708,9 +684,9 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'visible',
   },
   iosMetaText: {
     opacity: 0.82,
@@ -727,12 +703,12 @@ const styles = StyleSheet.create({
     width: '100%',
     minHeight: 46,
     borderRadius: 23,
+    borderCurve: 'continuous',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
     paddingHorizontal: 16,
-    overflow: 'visible',
   },
   iosStackedBtnText: {
     fontSize: 15,

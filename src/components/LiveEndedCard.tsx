@@ -2,6 +2,7 @@ import React from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { GlassBackdropProvider } from './GlassBackdropContext';
 import { computeDuoStageInsets, useDuoLayout, useTabletopLayout } from '../hooks/useDuoLayout';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useI18n } from '../i18n';
@@ -181,27 +182,13 @@ export const LiveEndedCard = React.memo(function LiveEndedCard({
         </View>
       ) : null}
 
-      {isIos ? (
-        <TouchableOpacity onPress={onBack} activeOpacity={0.85} style={styles.btnWrap}>
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={23}
-            tintColor={palette.tint}
-            style={styles.backBtn}
-          >
-            <Text style={styles.backBtnText}>{t('返回')}</Text>
-          </LiquidGlassView>
-        </TouchableOpacity>
-      ) : (
-        <TouchableOpacity
-          onPress={onBack}
-          activeOpacity={0.85}
-          style={[styles.backBtn, styles.btnWrap, { backgroundColor: palette.tint }]}
-        >
-          <Text style={styles.backBtnText}>{t('返回')}</Text>
-        </TouchableOpacity>
-      )}
+      <TouchableOpacity
+        onPress={onBack}
+        activeOpacity={0.85}
+        style={[styles.backBtn, styles.btnWrap, { backgroundColor: palette.tint }]}
+      >
+        <Text style={styles.backBtnText}>{t('返回')}</Text>
+      </TouchableOpacity>
     </>
   );
 
@@ -229,7 +216,7 @@ export const LiveEndedCard = React.memo(function LiveEndedCard({
             tintColor={glassTint}
             style={[styles.cardIos, isWideUnfolded && styles.cardWide]}
           >
-            {cardInner}
+            <GlassBackdropProvider>{cardInner}</GlassBackdropProvider>
           </LiquidGlassView>
         </View>
       ) : (
