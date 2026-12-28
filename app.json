@@ -2,7 +2,7 @@
   "expo": {
     "name": "牙牙消息",
     "slug": "yaya-msg-mobile",
-    "version": "2.14",
+    "version": "2.15",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,7 +14,7 @@
     },
     "ios": {
       "bundleIdentifier": "com.yk1z.yayamsg",
-      "buildNumber": "3000028",
+      "buildNumber": "3000033",
       "supportsTablet": true,
       "infoPlist": {
         "UIRequiresFullScreen": false,
@@ -37,6 +37,7 @@
         "NSCalendarsWriteOnlyAccessUsageDescription": "用于将公演与行程一键添加到系统日历",
         "NSMicrophoneUsageDescription": "用于房间语音与连麦互动",
         "NSCameraUsageDescription": "用于扫码与视频连线功能",
+        "NSLocalNetworkUsageDescription": "用于局域网隔空播放（AirPlay）投屏发现设备",
         "UIApplicationSceneManifest": {
           "UIApplicationSupportsMultipleScenes": false,
           "UISceneConfigurations": {
@@ -68,6 +69,10 @@
               "NSIncludesSubdomains": true,
               "NSExceptionAllowsInsecureHTTPLoads": true
             },
+            "snh48.com": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
             "netease.im": {
               "NSIncludesSubdomains": true,
               "NSExceptionAllowsInsecureHTTPLoads": true
@@ -80,11 +85,31 @@
               "NSIncludesSubdomains": true,
               "NSExceptionAllowsInsecureHTTPLoads": true
             },
+            "127.net": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "163yun.com": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
             "bilibili.com": {
               "NSIncludesSubdomains": true,
               "NSExceptionAllowsInsecureHTTPLoads": true
             },
+            "bilivideo.com": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "bilivideo.cn": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
             "hdslb.com": {
+              "NSIncludesSubdomains": true,
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            },
+            "sinaimg.cn": {
               "NSIncludesSubdomains": true,
               "NSExceptionAllowsInsecureHTTPLoads": true
             }
@@ -99,7 +124,7 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.yk1z.yayamsg",
-      "versionCode": 3000028,
+      "versionCode": 3000033,
       "usesCleartextTraffic": false,
       "permissions": [
         "INTERNET",

@@ -867,8 +867,23 @@ final class RadioAudioCoordinator {
       completion(nil)
       return
     }
-    URLSession.shared.dataTask(with: url) { data, _, _ in
-      guard let data, let img = UIImage(data: data) else {
+    let hostLower = (url.host ?? "").lowercased()
+    if hostLower == "music.gnz.hk" || hostLower == "gnz.hk" ||
+      hostLower.hasSuffix(".r2.dev") || hostLower.hasSuffix(".r2.cloudflarestorage.com")
+    {
+      completion(nil)
+      return
+    }
+    var req = URLRequest(url: url)
+    if hostLower.hasSuffix("48.cn") || hostLower.hasSuffix("snh48.com") {
+      req.setValue("https://h5.48.cn/", forHTTPHeaderField: "Referer")
+    }
+    URLSession.shared.dataTask(with: req) { data, response, error in
+      if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+        DispatchQueue.main.async { completion(nil) }
+        return
+      }
+      guard error == nil, let data, let img = UIImage(data: data) else {
         DispatchQueue.main.async { completion(nil) }
         return
       }

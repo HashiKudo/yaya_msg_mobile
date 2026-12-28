@@ -11,7 +11,6 @@ import {
 import {
   Linking,
   Platform,
-  Alert,
   NativeEventEmitter,
   NativeModules,
   DeviceEventEmitter,
@@ -1456,13 +1455,14 @@ export async function resolvePlayableUri(url: string): Promise<string | null> {
 }
 
 export async function openDownloadItem(item: DownloadItem) {
+  const nativeOpenUri = Platform.OS === 'ios' ? item.publicUri || item.localUri : item.publicUri;
   if (
     (Platform.OS === 'android' || Platform.OS === 'ios') &&
-    item.publicUri &&
+    nativeOpenUri &&
     NativeModules.PublicDownloads?.openPublicDownload
   ) {
     await NativeModules.PublicDownloads.openPublicDownload(
-      item.publicUri,
+      nativeOpenUri,
       mimeTypeForDownload(item.name),
     );
     return;
@@ -1477,7 +1477,9 @@ export async function openDownloadItem(item: DownloadItem) {
     target = item.url;
   }
   if (!target) {
-    Alert.alert('无法打开', '本地文件已失效，且无法在线打开');
+    const { showDialog } =
+      require('../components/AppDialog') as typeof import('../components/AppDialog');
+    showDialog('无法打开', '本地文件已失效，且无法在线打开');
     return;
   }
 

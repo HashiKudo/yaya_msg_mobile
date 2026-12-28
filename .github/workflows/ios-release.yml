@@ -60,6 +60,9 @@ jobs:
       - name: Configure Xcode Node binary
         run: echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
 
+      - name: Download sherpa-onnx iOS xcframework
+        run: bash scripts/download-ios-sherpa.sh
+
       - name: Install CocoaPods
         working-directory: ios
         run: pod install

@@ -47,7 +47,7 @@ import {
 } from '../services/pocketSharedData';
 import { pocketApi } from '../api/pocket48';
 import { externalApi } from '../api/external';
-import bilibiliApi from '../api/bilibili';
+import bilibiliApi, { isBiliRoomPubliclyLive } from '../api/bilibili';
 import { BilibiliLiveRoom } from '../types';
 import { normalizeUrl, pickText, unwrapList } from '../utils/data';
 import { privateUnreadCount, sumPrivateConversationUnread } from '../utils/privateUnread';
@@ -274,6 +274,19 @@ export default function HomeScreen() {
   const scrollRef = useRef<ScrollView>(null);
   useScrollToTop(scrollRef);
   const focusedRef = useRef(navigation.isFocused());
+  useEffect(() => {
+    focusedRef.current = navigation.isFocused();
+    const offFocus = navigation.addListener('focus', () => {
+      focusedRef.current = true;
+    });
+    const offBlur = navigation.addListener('blur', () => {
+      focusedRef.current = false;
+    });
+    return () => {
+      offFocus();
+      offBlur();
+    };
+  }, [navigation]);
   const lastGongyanAtRef = useRef(0);
   const lastFollowedIdsAtRef = useRef(0);
   const lastLivesAtRef = useRef(0);
@@ -354,9 +367,13 @@ export default function HomeScreen() {
   const gongyanRetryRef = useRef(0);
   const gongyanHasDataRef = useRef(false);
 
+  const gongyanRoomsRef = useRef<BilibiliLiveRoom[]>([]);
   const gongyanLiveRef = useRef<Record<string, boolean>>({});
 
   const gongyanInfoRef = useRef<Record<string, { title: string; cover: string }>>({});
+  useEffect(() => {
+    gongyanRoomsRef.current = gongyanRooms;
+  }, [gongyanRooms]);
   useEffect(() => {
     gongyanLiveRef.current = gongyanLive;
   }, [gongyanLive]);
@@ -424,7 +441,7 @@ export default function HomeScreen() {
           filtered.forEach((room, index) => {
             const r = results[index];
             if (r.status === 'fulfilled' && r.value) {
-              next[room.roomId] = Number(r.value?.data?.live_status) === 1;
+              next[room.roomId] = isBiliRoomPubliclyLive(r.value?.data);
             } else {
               next[room.roomId] = !!prevLive[room.roomId];
             }
@@ -469,7 +486,7 @@ export default function HomeScreen() {
       AsyncStorage.setItem(
         GONGYAN_CACHE_KEY,
         JSON.stringify({
-          rooms: biliSettled.status === 'fulfilled' ? filtered : undefined,
+          rooms: biliSettled.status === 'fulfilled' ? filtered : gongyanRoomsRef.current,
           live: next,
           info: infoMap,
           openLives: nextOpenLives,
@@ -536,22 +553,33 @@ export default function HomeScreen() {
         }
       }, delayMs);
     };
+    const startGongyanTimer = () => {
+      if (gongyanTimer.current || !focusedRef.current || !isAppForeground()) return;
+      gongyanTimer.current = setInterval(
+        () => {
+          if (!focusedRef.current || !isAppForeground()) return;
+          void fetchGongyanStatus();
+        },
+        2 * 60 * 1000,
+      );
+    };
+    const stopGongyanTimer = () => {
+      if (gongyanTimer.current) {
+        clearInterval(gongyanTimer.current);
+        gongyanTimer.current = null;
+      }
+    };
     if (navigation.isFocused()) {
       focusedRef.current = true;
       if (!gongyanHasDataRef.current) void fetchGongyanStatus();
       else if (Date.now() - lastGongyanAtRef.current >= HOME_FOCUS_COOLDOWN_MS) {
         scheduleGongyan(HOME_FOCUS_DEFER_MS);
       }
+      startGongyanTimer();
     }
-    gongyanTimer.current = setInterval(
-      () => {
-        if (!focusedRef.current || !isAppForeground()) return;
-        void fetchGongyanStatus();
-      },
-      2 * 60 * 1000,
-    );
     const offFocus = navigation.addListener('focus', () => {
       focusedRef.current = true;
+      startGongyanTimer();
       if (
         !gongyanHasDataRef.current ||
         Date.now() - lastGongyanAtRef.current >= HOME_FOCUS_COOLDOWN_MS
@@ -562,9 +590,11 @@ export default function HomeScreen() {
     const offBlur = navigation.addListener('blur', () => {
       focusedRef.current = false;
       cancelDefer();
+      stopGongyanTimer();
     });
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && focusedRef.current) {
+        startGongyanTimer();
         if (
           !gongyanHasDataRef.current ||
           Date.now() - lastGongyanAtRef.current >= HOME_FOCUS_COOLDOWN_MS
@@ -572,12 +602,13 @@ export default function HomeScreen() {
           scheduleGongyan(HOME_FOCUS_DEFER_MS);
         }
       } else {
+        stopGongyanTimer();
         cancelDefer();
       }
     });
     return () => {
       cancelDefer();
-      if (gongyanTimer.current) clearInterval(gongyanTimer.current);
+      stopGongyanTimer();
       offFocus();
       offBlur();
       sub.remove();
@@ -867,18 +898,30 @@ export default function HomeScreen() {
         }
       }, delayMs);
     };
+    let id: ReturnType<typeof setInterval> | null = null;
+    const startLivesTimer = () => {
+      if (id || !focusedRef.current || !isAppForeground()) return;
+      id = setInterval(() => {
+        if (focusedRef.current && isAppForeground()) fetchLives();
+      }, 60 * 1000);
+    };
+    const stopLivesTimer = () => {
+      if (id) {
+        clearInterval(id);
+        id = null;
+      }
+    };
     if (navigation.isFocused() && isAppForeground()) {
       focusedRef.current = true;
       if (!fetchedRef.current) fetchLives({ authoritative: true });
       else if (Date.now() - lastLivesAtRef.current >= HOME_FOCUS_COOLDOWN_MS) {
         scheduleLives(true, HOME_FOCUS_DEFER_MS);
       }
+      startLivesTimer();
     }
-    const id = setInterval(() => {
-      if (focusedRef.current && isAppForeground()) fetchLives();
-    }, 60 * 1000);
     const offFocus = navigation.addListener('focus', () => {
       focusedRef.current = true;
+      startLivesTimer();
       if (!fetchedRef.current || Date.now() - lastLivesAtRef.current >= HOME_FOCUS_COOLDOWN_MS) {
         scheduleLives(true, HOME_FOCUS_DEFER_MS);
       }
@@ -886,19 +929,22 @@ export default function HomeScreen() {
     const offBlur = navigation.addListener('blur', () => {
       focusedRef.current = false;
       cancelDefer();
+      stopLivesTimer();
     });
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && focusedRef.current) {
+        startLivesTimer();
         if (Date.now() - lastLivesAtRef.current >= HOME_FOCUS_COOLDOWN_MS) {
           scheduleLives(false, HOME_FOCUS_DEFER_MS);
         }
       } else {
+        stopLivesTimer();
         cancelDefer();
       }
     });
     return () => {
       cancelDefer();
-      clearInterval(id);
+      stopLivesTimer();
       offFocus();
       offBlur();
       sub.remove();

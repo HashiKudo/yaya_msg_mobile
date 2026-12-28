@@ -3,6 +3,7 @@ import { Image, type ImageProps, Platform, StyleSheet, View } from 'react-native
 import type { ImageContentFit } from 'expo-image';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { USER_AGENT } from '../constants';
+import { fetchCoverToFile, isR2MusicCoverHost, peekCoverFile } from '../utils/coverToFile';
 import { buildImageFallbackCandidates } from '../utils/imageThumb';
 
 const POCKET_IMAGE_HEADERS = { 'User-Agent': USER_AGENT, Referer: 'https://h5.48.cn/' };
@@ -144,6 +145,41 @@ function NetworkImageInner({
   );
 
   const active = candidates[candidateIdx] || candidates[0];
+  const activeUri = active?.uri || '';
+  const isR2Uri = Boolean(activeUri && isR2MusicCoverHost(activeUri));
+  const [r2Resolved, setR2Resolved] = useState<{ remote: string; local: string }>(() => {
+    if (!isR2Uri) return { remote: '', local: '' };
+    const hit = peekCoverFile(activeUri);
+    return { remote: activeUri, local: hit };
+  });
+
+  useEffect(() => {
+    if (!isR2Uri) return;
+    const hit = peekCoverFile(activeUri);
+    if (hit) {
+      setR2Resolved((prev) =>
+        prev.remote === activeUri && prev.local === hit ? prev : { remote: activeUri, local: hit },
+      );
+      return;
+    }
+    let alive = true;
+    void fetchCoverToFile(activeUri).then((local) => {
+      if (!alive) return;
+      if (local && local.startsWith('file://')) {
+        setR2Resolved({ remote: activeUri, local });
+      } else if (fallback) {
+        setErrored(true);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeUri, fallback, isR2Uri]);
+
+  const effectiveR2Local = isR2Uri
+    ? peekCoverFile(activeUri) || (r2Resolved.remote === activeUri ? r2Resolved.local : '')
+    : '';
+
   const existingHeaders =
     rest.source && typeof rest.source === 'object' && 'headers' in rest.source
       ? ((rest.source as any).headers as Record<string, string> | undefined)
@@ -153,6 +189,13 @@ function NetworkImageInner({
 
   const source = useMemo(() => {
     if (!active) return extraSource ?? rest.source;
+    if (isR2Uri) {
+      if (!effectiveR2Local) return null;
+      const baseSource =
+        extraSource && typeof extraSource === 'object' ? (extraSource as Record<string, any>) : {};
+      const { headers: _unusedHeaders, ...otherFields } = baseSource;
+      return { ...otherFields, uri: effectiveR2Local };
+    }
     const baseSource =
       extraSource && typeof extraSource === 'object' ? (extraSource as Record<string, any>) : {};
     const { headers: _unusedHeaders, ...otherFields } = baseSource;
@@ -167,18 +210,18 @@ function NetworkImageInner({
     return mergedHeaders
       ? { ...otherFields, uri: active.uri, headers: mergedHeaders }
       : { ...otherFields, uri: active.uri };
-  }, [active, existingHeaders, extraSource, rest.source]);
+  }, [active, effectiveR2Local, existingHeaders, extraSource, isR2Uri, rest.source]);
 
   const handleError = useCallback(
     (e: any) => {
-      if (candidateIdx + 1 < candidates.length) {
+      if (!isR2Uri && candidateIdx + 1 < candidates.length) {
         setCandidateIdx((idx) => idx + 1);
         return;
       }
       if (onError) onError(e);
       if (fallback) setErrored(true);
     },
-    [candidateIdx, candidates.length, fallback, onError],
+    [candidateIdx, candidates.length, fallback, isR2Uri, onError],
   );
 
   useEffect(() => {
@@ -186,7 +229,8 @@ function NetworkImageInner({
     setCandidateIdx((prev) => (prev !== 0 ? 0 : prev));
   }, [rawUri, thumbnail, highResFallback]);
 
-  if (errored) {
+  if (errored || (isR2Uri && !effectiveR2Local)) {
+    if (!fallback) return null;
     return (
       <View style={[styles.fallbackBox, style as any]}>
         {fallbackIcon ? (
@@ -209,7 +253,7 @@ function NetworkImageInner({
         style={style as any}
         contentFit={contentFit}
         cachePolicy="memory-disk"
-        recyclingKey={active?.uri || rawUri}
+        recyclingKey={effectiveR2Local || active?.uri || rawUri}
         transition={transitionMs}
         blurRadius={blurRadius}
         tintColor={typeof tintColor === 'string' ? tintColor : undefined}

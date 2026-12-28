@@ -1,5 +1,6 @@
 import Foundation
 import React
+import UIKit
 
 @objc(PocketNimQChat)
 final class PocketNimQChatModule: RCTEventEmitter {
@@ -40,6 +41,29 @@ final class PocketNimQChatModule: RCTEventEmitter {
   private var lastQChatState = "idle"
   private var lastNimState = "idle"
   private var transientErrorCount = 0
+  private var fgObserver: NSObjectProtocol?
+
+  override init() {
+    super.init()
+    fgObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification,
+      object: nil,
+      queue: nil
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.stateLock.lock()
+      let activeClient = self.client
+      self.stateLock.unlock()
+      activeClient?.nudgeReconnect(resetBackoff: true)
+    }
+  }
+
+  deinit {
+    if let obs = fgObserver {
+      NotificationCenter.default.removeObserver(obs)
+      fgObserver = nil
+    }
+  }
 
   @objc
   override static func requiresMainQueueSetup() -> Bool {
@@ -161,8 +185,7 @@ final class PocketNimQChatModule: RCTEventEmitter {
     ])
   }
 
-  private func handleQChatMessage(generation: UInt64, _ message: NimQChatMessage) {
-    guard isCurrentGeneration(generation) else { return }
+  private func messageToDict(_ message: NimQChatMessage) -> [String: Any] {
     let msgType: String
     switch message.type {
     case 0: msgType = "text"
@@ -176,7 +199,7 @@ final class PocketNimQChatModule: RCTEventEmitter {
     case 100: msgType = "qchatCustom"
     default: msgType = String(message.type)
     }
-    emit("PocketNimQChat:message", [
+    return [
       "serverId": message.serverId,
       "channelId": message.channelId,
       "fromAccount": message.fromAccount,
@@ -189,7 +212,12 @@ final class PocketNimQChatModule: RCTEventEmitter {
       "ext": message.ext,
       "msgIdClient": message.msgIdClient,
       "msgIdServer": message.msgIdServer,
-    ])
+    ]
+  }
+
+  private func handleQChatMessage(generation: UInt64, _ message: NimQChatMessage) {
+    guard isCurrentGeneration(generation) else { return }
+    emit("PocketNimQChat:message", messageToDict(message))
   }
 
   @objc(connect:account:token:resolver:rejecter:)
@@ -313,6 +341,59 @@ final class PocketNimQChatModule: RCTEventEmitter {
         resolve(try active.sendCustom(serverId: serverId, channelId: channelId, attachment: attachment, extJson: extJson))
       } catch {
         reject("E_SEND", error.localizedDescription, error)
+      }
+    }
+  }
+
+  @objc(getHistoryMessages:channelId:beginTime:endTime:excludeMsgId:limit:reverse:resolver:rejecter:)
+  func getHistoryMessages(
+    _ serverId: String,
+    channelId: String,
+    beginTime: Double,
+    endTime: Double,
+    excludeMsgId: String?,
+    limit: Int,
+    reverse: Bool,
+    resolver resolve: @escaping RCTPromiseResolveBlock,
+    rejecter reject: @escaping RCTPromiseRejectBlock
+  ) {
+    stateLock.lock()
+    let active = client
+    stateLock.unlock()
+    guard let active else {
+      reject("E_STATE", "成员房间尚未连接", nil)
+      return
+    }
+    let maxSafeJsInteger: Double = 9007199254740991.0
+    guard beginTime.isFinite, endTime.isFinite, beginTime >= 0, endTime >= 0,
+          beginTime <= maxSafeJsInteger, endTime <= maxSafeJsInteger,
+          beginTime.rounded(.towardZero) == beginTime, endTime.rounded(.towardZero) == endTime else {
+      reject("E_PARAM", "成员房间历史查询参数无效", nil)
+      return
+    }
+    let beginMs = Int64(beginTime)
+    let endMs = Int64(endTime)
+    guard endMs == 0 || beginMs <= endMs else {
+      reject("E_PARAM", "成员房间历史查询参数无效", nil)
+      return
+    }
+    let safeLimit = min(100, max(1, limit))
+    rpcQueue.async {
+      do {
+        let messages = try active.getHistoryMessages(
+          serverId: serverId,
+          channelId: channelId,
+          beginTime: beginMs,
+          endTime: endMs,
+          excludeMsgId: excludeMsgId,
+          limit: safeLimit,
+          reverse: reverse
+        )
+        resolve(messages.map { self.messageToDict($0) })
+      } catch {
+        let nsErr = error as NSError
+        let code = nsErr.code == -2 ? "E_PARAM" : "E_HISTORY"
+        reject(code, error.localizedDescription, error)
       }
     }
   }
@@ -476,7 +557,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
 
   private func emitSlotStatus(_ key: String, roomId: String, state: String, detail: String?) {
     if key == Self.defaultChannel {
-      emit("PocketNimChatroom:status", ["state": state, "detail": detail ?? ""])
+      emit("PocketNimChatroom:status", ["roomId": roomId, "state": state, "detail": detail ?? ""])
     } else {
       emit("PocketNimChatroom:channelStatus", [
         "channelKey": key,
@@ -528,9 +609,12 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
   private func handlePendingStatusLocked(slot: ChannelSlot, pendingOwner: NimChatroomClient, state: String, detail: String?) {
     if state == "connected" {
       let prev = slot.client
+      let oldConnectRej = slot.connectReject
       let res = slot.switchResolve
       let timer = slot.switchTimer
       slot.pendingClient = nil
+      slot.connectResolve = nil
+      slot.connectReject = nil
       slot.switchResolve = nil
       slot.switchReject = nil
       slot.switchTimer = nil
@@ -544,6 +628,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       lock.unlock()
 
       timer?.cancel()
+      oldConnectRej?("E_CANCELLED", "已切换到新房间", nil)
       stopAsync(prev)
       emitSlotStatus(key, roomId: rid, state: "connected", detail: "")
       res?(true)
@@ -557,15 +642,22 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       slot.switchReject = nil
       slot.switchTimer = nil
       slot.pendingRoomId = ""
-      slot.lastStatus = state
-      slot.lastStatusDetail = resolved
+      let oldStillRunning = slot.client != nil && (slot.lastStatus == "connected" || slot.lastStatus == "reconnecting")
+      var shouldEmitFailure = false
+      if !oldStillRunning {
+        slot.lastStatus = state
+        slot.lastStatusDetail = resolved
+        shouldEmitFailure = true
+      }
       let key = slot.key
       let rid = slot.roomId
       lock.unlock()
 
       timer?.cancel()
       stopAsync(pendingOwner)
-      emitSlotStatus(key, roomId: rid, state: state, detail: resolved)
+      if shouldEmitFailure {
+        emitSlotStatus(key, roomId: rid, state: state, detail: resolved)
+      }
       rej?("E_SWITCH", resolved, nil)
     } else {
       lock.unlock()
@@ -584,6 +676,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
 
     if key == Self.defaultChannel {
       emit("PocketNimChatroom:message", [
+        "roomId": rid,
         "uuid": message.uuid,
         "msgType": message.msgType,
         "text": message.text,
@@ -616,8 +709,9 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       lock.unlock()
       return
     }
+    let rid = slot.roomId
     lock.unlock()
-    emit("PocketNimChatroom:online", ["count": count])
+    emit("PocketNimChatroom:online", ["roomId": rid, "count": count])
   }
 
   func onChatroomSendResult(_ client: NimChatroomClient, idClient: String, ok: Bool, detail: String?) {
@@ -655,7 +749,6 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
     resolve: @escaping RCTPromiseResolveBlock,
     reject: @escaping RCTPromiseRejectBlock
   ) {
-    disconnectSlot(channelKey: channelKey, emitDisconnected: false)
     guard !appKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
           !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -674,17 +767,33 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
     )
     lock.lock()
     let slot = getOrCreateSlotLocked(channelKey)
+    let oldClient = slot.client
+    let pendingClient = slot.pendingClient
     let oldReject = slot.connectReject
+    let oldSwitchRej = slot.switchReject
+    let timer = slot.switchTimer
+    let pendingSends = Array(slot.sendCallbacks.values)
+    slot.pendingClient = nil
+    slot.pendingRoomId = ""
+    slot.switchResolve = nil
+    slot.switchReject = nil
+    slot.switchTimer = nil
+    slot.sendCallbacks.removeAll()
     slot.client = next
     slot.roomId = roomId
     slot.connectResolve = resolve
     slot.connectReject = reject
     slot.lastStatus = "connecting"
     slot.lastStatusDetail = nil
+    next.start()
     lock.unlock()
 
+    timer?.cancel()
+    stopAsync(pendingClient)
+    stopAsync(oldClient)
     oldReject?("E_CANCELLED", "已重连", nil)
-    next.start()
+    oldSwitchRej?("E_CANCELLED", "已断开", nil)
+    for (_, rej) in pendingSends { rej("E_CANCELLED", "已断开", nil) }
   }
 
   @objc(connect:account:token:roomId:resolver:rejecter:)
@@ -853,13 +962,20 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       slot.switchReject = nil
       slot.switchTimer = nil
       slot.pendingRoomId = ""
-      slot.lastStatus = "error"
-      slot.lastStatusDetail = "连接成员聊天室超时"
+      let oldStillRunning = slot.client != nil && (slot.lastStatus == "connected" || slot.lastStatus == "reconnecting")
+      var shouldEmitFailure = false
+      if !oldStillRunning {
+        slot.lastStatus = "error"
+        slot.lastStatusDetail = "连接成员聊天室超时"
+        shouldEmitFailure = true
+      }
       let rid = slot.roomId
       self.lock.unlock()
 
       self.stopAsync(nextClient)
-      self.emitSlotStatus(key, roomId: rid, state: "error", detail: "连接成员聊天室超时")
+      if shouldEmitFailure {
+        self.emitSlotStatus(key, roomId: rid, state: "error", detail: "连接成员聊天室超时")
+      }
       rej?("E_TIMEOUT", "连接成员聊天室超时", nil)
     }
 
@@ -958,6 +1074,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       lock.unlock()
       return
     }
+    let oldRoomId = slot.roomId
     let oldClient = slot.client
     let pendingClient = slot.pendingClient
     let oldConnectRej = slot.connectReject
@@ -985,7 +1102,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
     oldConnectRej?("E_CANCELLED", "已断开", nil)
     oldSwitchRej?("E_CANCELLED", "已断开", nil)
     for (_, rej) in pendingSends { rej("E_CANCELLED", "已断开", nil) }
-    if emitDisconnected { emitSlotStatus(key, roomId: "", state: "disconnected", detail: nil) }
+    if emitDisconnected { emitSlotStatus(key, roomId: oldRoomId, state: "disconnected", detail: nil) }
   }
 
   override func invalidate() {

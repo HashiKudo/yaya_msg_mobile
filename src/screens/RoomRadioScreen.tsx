@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Easing,
   Keyboard,
   Platform,
@@ -383,13 +384,61 @@ export default function RoomRadioScreen() {
     return () => loops.forEach((l) => l.stop());
   }, [eqAnims, waveActive]);
 
-  // 收听计时器
+  // 收听计时器：仅前台定时刷新，避免后台每 1s 唤醒 JS
+  const listeningAccMsRef = useRef(0);
+  const listeningStartedAtRef = useRef<number | null>(null);
+  const prevListeningSecRef = useRef(0);
   useEffect(() => {
-    if (!playing || !radioUrl) return;
-    const timer = setInterval(() => {
-      setListeningSec((s) => s + 1);
-    }, 1000);
-    return () => clearInterval(timer);
+    if (listeningSec === 0 && prevListeningSecRef.current > 0) {
+      listeningAccMsRef.current = 0;
+      listeningStartedAtRef.current = playing && radioUrl ? Date.now() : null;
+    }
+    prevListeningSecRef.current = listeningSec;
+  }, [listeningSec, playing, radioUrl]);
+  useEffect(() => {
+    const active = playing && Boolean(radioUrl);
+    if (active) {
+      if (listeningStartedAtRef.current == null) {
+        listeningStartedAtRef.current = Date.now();
+      }
+    } else if (listeningStartedAtRef.current != null) {
+      listeningAccMsRef.current += Math.max(0, Date.now() - listeningStartedAtRef.current);
+      listeningStartedAtRef.current = null;
+      const next = Math.floor(listeningAccMsRef.current / 1000);
+      setListeningSec((prev) => (prev === next ? prev : next));
+    }
+    if (!active) return;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const sync = () => {
+      const elapsed =
+        listeningAccMsRef.current +
+        (listeningStartedAtRef.current != null
+          ? Math.max(0, Date.now() - listeningStartedAtRef.current)
+          : 0);
+      const next = Math.floor(elapsed / 1000);
+      setListeningSec((prev) => (prev === next ? prev : next));
+    };
+    const stopTimer = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      sync();
+      if (!timer && AppState.currentState === 'active') {
+        timer = setInterval(sync, 1000);
+      }
+    };
+    startTimer();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') startTimer();
+      else stopTimer();
+    });
+    return () => {
+      stopTimer();
+      sub.remove();
+    };
   }, [playing, radioUrl]);
 
   const loadMember = useCallback(

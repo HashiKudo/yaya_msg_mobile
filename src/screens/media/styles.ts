@@ -30,7 +30,7 @@ export const styles = StyleSheet.create({
   },
 
   container: { flex: 1, backgroundColor: 'transparent' },
-  headerSeg: { width: 132, alignSelf: 'auto' },
+  headerSeg: { width: 186, alignSelf: 'auto' },
   filterRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -437,4 +437,31 @@ export const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   filterResetText: { fontSize: 12, fontFamily: fontFamily.system, fontWeight: '600' },
+  favSubFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+  },
+  favCountText: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  cardFavBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(16,18,26,0.58)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  cardFavBtnActive: {
+    backgroundColor: 'rgba(255,77,109,0.22)',
+  },
 });

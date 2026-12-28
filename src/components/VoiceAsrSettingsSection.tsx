@@ -28,6 +28,7 @@ import {
   fetchAsrManifest,
   type AsrPluginModelMeta,
 } from '../services/voiceAsr';
+import { useShallow } from 'zustand/react/shallow';
 import { useSettingsStore, useUiStore } from '../store';
 import { useI18n } from '../i18n';
 import { usePalette, fontFamily } from '../theme';
@@ -71,7 +72,19 @@ export function VoiceAsrSettingsSection({
 }) {
   const { t } = useI18n();
   const palette = usePalette();
-  const settings = useSettingsStore((s) => s.settings);
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      yaya_asr_cloud_api_key: s.settings.yaya_asr_cloud_api_key,
+      yaya_asr_cloud_base_url: s.settings.yaya_asr_cloud_base_url,
+      yaya_asr_cloud_model: s.settings.yaya_asr_cloud_model,
+      yaya_asr_mode: s.settings.yaya_asr_mode,
+      yaya_asr_cloud_consent_version: s.settings.yaya_asr_cloud_consent_version,
+      yaya_asr_cloud_provider: s.settings.yaya_asr_cloud_provider,
+      yaya_asr_local_model: s.settings.yaya_asr_local_model,
+      yaya_asr_language: s.settings.yaya_asr_language,
+      yaya_asr_cloud_block_private: s.settings.yaya_asr_cloud_block_private,
+    })),
+  );
   const showToast = useUiStore((s) => s.showToast);
 
   const [models, setModels] = useState<AsrPluginModelMeta[]>(FALLBACK_ASR_MANIFEST.models);
@@ -1058,7 +1071,16 @@ export function VoiceAsrSettingsSection({
                   />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  onPress={() => void onUpdateSetting('yaya_asr_cloud_api_key', apiKeyDraft.trim())}
+                  onPress={() => {
+                    const cleaned = apiKeyDraft
+                      .trim()
+                      .replace(/^Bearer\s+/i, '')
+                      .replace(/^["']|["']$/g, '')
+                      .replace(/[\r\n\t]+/g, '')
+                      .trim();
+                    setApiKeyDraft(cleaned);
+                    void onUpdateSetting('yaya_asr_cloud_api_key', cleaned);
+                  }}
                   style={[styles.saveKeyBtn, { backgroundColor: palette.tint }]}
                 >
                   <Text style={[styles.saveKeyText, { color: palette.onTint }]}>{t('保存')}</Text>

@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
   AppState,
-  Easing,
   PanResponder,
   Platform,
   Pressable,
@@ -11,8 +9,9 @@ import {
   Text,
   View,
 } from 'react-native';
+import Reanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
-import { useMusicPlayerStore } from '../store/musicPlayerStore';
+import { trackIdentityKey, useMusicPlayerStore } from '../store/musicPlayerStore';
 import { usePalette, makeShadows } from '../theme';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from './DockPortal';
@@ -38,41 +37,63 @@ const MiniProgressLine = React.memo(function MiniProgressLine({
   trackColor: string;
   bufferColor: string;
 }) {
-  const duration = useMusicPlayerStore((s) => s.duration);
-  const position = useMusicPlayerStore((s) => s.position);
-  const buffered = useMusicPlayerStore((s) => s.buffered);
+  const progressSV = useSharedValue(0);
+  const bufferSV = useSharedValue(0);
 
-  const progress = duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0;
-  const bufRatio = duration > 0 ? Math.min(1, Math.max(progress, buffered / duration)) : progress;
-
-  const displayPos = useRef(new Animated.Value(progress)).current;
   useEffect(() => {
-    Animated.timing(displayPos, {
-      toValue: progress,
-      duration: 180,
-      easing: Easing.inOut(Easing.quad),
-      useNativeDriver: true,
-    }).start();
-  }, [progress, displayPos]);
+    const sync = (st: ReturnType<typeof useMusicPlayerStore.getState>) => {
+      if (st.duration <= 0) {
+        progressSV.value = 0;
+        bufferSV.value = 0;
+        return;
+      }
+      const p = Math.min(1, Math.max(0, st.position / st.duration));
+      const b = Math.min(1, Math.max(p, st.buffered / st.duration));
+      progressSV.value = p;
+      bufferSV.value = b;
+    };
+    sync(useMusicPlayerStore.getState());
+    return useMusicPlayerStore.subscribe((st, prev) => {
+      if (
+        st.position !== prev.position ||
+        st.duration !== prev.duration ||
+        st.buffered !== prev.buffered
+      ) {
+        sync(st);
+      }
+    });
+  }, [bufferSV, progressSV]);
+
+  const bufferAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: bufferSV.value }],
+  }));
+
+  const fillAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: progressSV.value }],
+  }));
 
   return (
     <View pointerEvents="none" style={[styles.progressTrack, { backgroundColor: trackColor }]}>
-      {bufRatio > 0 ? (
-        <View
-          style={[
-            styles.progressBuffer,
-            { backgroundColor: bufferColor, width: `${bufRatio * 100}%` as any },
-          ]}
-        />
-      ) : null}
-      <Animated.View
+      <Reanimated.View
+        style={[
+          styles.progressBuffer,
+          {
+            width: '100%',
+            backgroundColor: bufferColor,
+            transformOrigin: 'left',
+          },
+          bufferAnimStyle,
+        ]}
+      />
+      <Reanimated.View
         style={[
           styles.progressFill,
           {
+            width: '100%',
             backgroundColor: tintColor,
-            transform: [{ scaleX: displayPos }],
             transformOrigin: 'left',
           },
+          fillAnimStyle,
         ]}
       />
     </View>
@@ -103,6 +124,10 @@ const MiniLyricSubtitle = React.memo(function MiniLyricSubtitle({
   color: string;
 }) {
   const lyrics = useMusicPlayerStore((s) => s.lyrics);
+  const lyricOffset = useMusicPlayerStore((s) => {
+    const k = trackIdentityKey(s.queue[s.currentIndex]);
+    return k ? Number(s.lyricOffsets?.[k]) || 0 : 0;
+  });
   const playbackState = useMusicPlayerStore((s) => s.playbackState);
   const pausedPos = useMusicPlayerStore((s) =>
     s.playbackState !== 'playing' && s.playbackState !== 'loading' ? s.position : 0,
@@ -117,7 +142,7 @@ const MiniLyricSubtitle = React.memo(function MiniLyricSubtitle({
       return undefined;
     }
     if (playbackState !== 'playing' && playbackState !== 'loading') {
-      setLyricIdx(findLyricIndex(lyrics, pausedPos));
+      setLyricIdx(findLyricIndex(lyrics, Math.max(0, pausedPos + lyricOffset)));
       return undefined;
     }
     const initPos = Number(useMusicPlayerStore.getState().position) || 0;
@@ -141,7 +166,9 @@ const MiniLyricSubtitle = React.memo(function MiniLyricSubtitle({
       const curAnchor = lyricAnchor.current;
       const playing = st.playbackState === 'playing' || st.playbackState === 'loading';
       const est = playing ? curAnchor.pos + (Date.now() - curAnchor.at) / 1000 : pos;
-      const hit = findLyricIndex(list, Math.max(pos, est));
+      const curKey = trackIdentityKey(st.queue[st.currentIndex]);
+      const curOffset = curKey ? Number(st.lyricOffsets?.[curKey]) || 0 : 0;
+      const hit = findLyricIndex(list, Math.max(0, Math.max(pos, est) + curOffset));
       setLyricIdx((v) => (v === hit ? v : hit));
     };
     const startTicker = () => {
@@ -164,7 +191,7 @@ const MiniLyricSubtitle = React.memo(function MiniLyricSubtitle({
       appSub.remove();
       stopTicker();
     };
-  }, [lyrics, playbackState, pausedPos]);
+  }, [lyrics, lyricOffset, playbackState, pausedPos]);
 
   const handleLayout = useCallback((e: { nativeEvent: { layout: { width: number } } }) => {
     const w = Math.floor(e.nativeEvent.layout.width);

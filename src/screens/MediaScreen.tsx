@@ -13,6 +13,7 @@ import {
   AppState,
   DeviceEventEmitter,
   FlatList,
+  Keyboard,
   Modal,
   Platform,
   PlatformColor,
@@ -39,6 +40,14 @@ import {
 import { TabParamList } from '../navigation/types';
 import { useSettingsStore, useUiStore, useMemberStore } from '../store';
 import { useDiscoveredLivesStore } from '../store/discoveredLivesStore';
+import {
+  deriveVodFavoriteAccountKey,
+  filterVodFavorites,
+  toVodItemFromFavorite,
+  useVodFavoritesStore,
+  type VodFavoriteMediaType,
+} from '../store/vodFavoritesStore';
+import { hapticLight } from '../utils/haptics';
 import { setPipPlaying, setPipAspectLive } from '../utils/pip';
 import { useMiniPlayerStore } from '../store/miniPlayerStore';
 import {
@@ -65,6 +74,7 @@ import {
   isGiftEffectSupported,
   playGiftEffect,
 } from '../services/giftEffect';
+import { PkScoreOverlay } from '../components/PkScoreOverlay';
 import { LiveBarrageBoard } from '../components/LiveBarrageBoard';
 import { useLiveBarrage } from '../hooks/useLiveBarrage';
 import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
@@ -106,6 +116,8 @@ import {
   matchesMediaDateFilter,
   matchesSelectedMember,
   pickPlayableUrls,
+  liveStreamScore,
+  streamScore,
   isSharePageUrl,
   resolveMediaPlayableUrls,
   resolveSharePlayableUrls,
@@ -288,8 +300,16 @@ export default function MediaScreen() {
     });
   }, []);
   const members = useMemberStore((state) => state.members);
-  const [tab, setTab] = useState<'live' | 'vod'>(route.params?.mode ?? 'live');
+  const [tab, setTab] = useState<'live' | 'vod' | 'fav'>(route.params?.mode ?? 'live');
+  const [favMediaType, setFavMediaType] = useState<VodFavoriteMediaType>('all');
   const token = useSettingsStore((s) => s.settings.p48Token);
+  const favAccountKey = useMemo(() => deriveVodFavoriteAccountKey(token), [token]);
+  const vodFavorites = useVodFavoritesStore((s) => s.items);
+  const vodFavoriteIds = useVodFavoritesStore((s) => s.favoriteIds);
+  const vodFavoritesHydrated = useVodFavoritesStore((s) => s.hydrated);
+  useEffect(() => {
+    void useVodFavoritesStore.getState().hydrateForAccount(favAccountKey);
+  }, [favAccountKey]);
   const [showSearch, setShowSearch] = useState(false);
   const [vodList, setVodList] = useState<VODItem[]>([]);
   const initialCachedLives = useMemo(() => {
@@ -389,7 +409,9 @@ export default function MediaScreen() {
   const liveBarrageId = playing?.isLive
     ? String(playing.item?.liveId || playing.item?.id || '')
     : '';
+  const showPkScores = usePlayerStore((s) => s.showPkScores);
   const liveBarrage = useLiveBarrage({
+    showPkScores,
     liveId: liveBarrageId,
     enabled: !!liveBarrageId,
     module: 'live',
@@ -470,9 +492,10 @@ export default function MediaScreen() {
     const save = (force = false) => {
       const st = usePlayerStore.getState();
       const stUrl = String((st as any)?.source?.url || '');
-      const sameSource = !stUrl || activeUrls.has(stUrl);
-      const pos = sameSource ? st.position : lastKnownPos;
-      if (sameSource && st.position > 0) lastKnownPos = st.position;
+      const sameSource = !!stUrl && activeUrls.has(stUrl);
+      if (!sameSource && !force) return;
+      const pos = sameSource ? (st.clipPreview?.position ?? st.position) : lastKnownPos;
+      if (sameSource && pos > 0) lastKnownPos = pos;
       const dur =
         (sameSource ? st.duration : 0) ||
         lastKnownDur ||
@@ -501,17 +524,18 @@ export default function MediaScreen() {
         });
       }
     };
+    const unsubscribe = usePlayerStore.subscribe((next, prev) => {
+      if (next.source === prev.source || !prev.source || !activeUrls.has(prev.source.url)) return;
+      lastKnownPos = prev.clipPreview?.position ?? prev.position;
+      if (prev.duration > 0) lastKnownDur = prev.duration;
+    });
     const timer = setInterval(() => {
-      const st = usePlayerStore.getState();
-      if (st.state === 'playing') {
-        if (st.position > 0) lastKnownPos = st.position;
-        if (st.duration > 0) lastKnownDur = st.duration;
-        void save();
-      }
+      if (usePlayerStore.getState().state === 'playing') save();
     }, 10000);
     return () => {
+      unsubscribe();
       clearInterval(timer);
-      void save(true);
+      save(true);
     };
   }, [playing, resumeKey, t]);
 
@@ -854,6 +878,7 @@ export default function MediaScreen() {
   }, [playing?.url, showControls]);
 
   const handleGroupChange = useCallback((k: string) => {
+    if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
     const nextGroup = Number(k);
     setGroupId(nextGroup);
     if (selectedMemberRef.current) setSelectedMember(null);
@@ -907,6 +932,26 @@ export default function MediaScreen() {
     return names;
   }, [members, followedIds]);
   const list = useMemo(() => {
+    if (tab === 'fav') {
+      const g = groupId > 0 ? MEDIA_GROUPS.find((x) => x.id === groupId) : undefined;
+      let favItems = filterVodFavorites(vodFavorites, {
+        groupId,
+        groupMatch: g?.match,
+        mediaType: favMediaType,
+        search: debouncedSearch,
+        followedIds,
+        followedNames,
+      }).map(toVodItemFromFavorite);
+      if (selectedMember) {
+        favItems = favItems.filter((item: any) => matchesSelectedMember(item, selectedMember));
+      }
+      if (dateFilter) {
+        favItems = favItems.filter((item: any) =>
+          matchesMediaDateFilter(item.startTime ?? item.ctime, dateFilter),
+        );
+      }
+      return favItems;
+    }
     let raw =
       tab === 'live'
         ? discoveredLives.length
@@ -964,6 +1009,8 @@ export default function MediaScreen() {
     });
   }, [
     tab,
+    favMediaType,
+    vodFavorites,
     liveList,
     vodList,
     discoveredLives,
@@ -986,7 +1033,7 @@ export default function MediaScreen() {
       : 2;
 
   const vodRows = useMemo(() => {
-    if (tab !== 'vod') return null;
+    if (tab !== 'vod' && tab !== 'fav') return null;
 
     const flat: { type: 'header' | 'row'; key: string; title?: string; cells?: any[] }[] = [];
     for (let i = 0; i < list.length; i += gridCols) {
@@ -1022,12 +1069,24 @@ export default function MediaScreen() {
   tRef.current = t;
   const tabRef = useRef(tab);
   tabRef.current = tab;
-  const switchTab = useCallback((next: 'live' | 'vod') => {
-    startTransition(() => {
-      setTab(next);
-      setHasMore(loadedOnceRef.current[next] ? hasMoreByTabRef.current[next] : true);
-    });
-  }, []);
+  const switchTab = useCallback(
+    (next: 'live' | 'vod' | 'fav') => {
+      if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
+      startTransition(() => {
+        setTab(next);
+        if (next === 'fav') {
+          setHasMore(false);
+          const favState = useVodFavoritesStore.getState();
+          if (!favState.hydrated || favState.accountKey !== favAccountKey) {
+            void favState.hydrateForAccount(favAccountKey);
+          }
+        } else {
+          setHasMore(loadedOnceRef.current[next] ? hasMoreByTabRef.current[next] : true);
+        }
+      });
+    },
+    [favAccountKey],
+  );
 
   useEffect(() => {
     const lid = routeParamsRef.current?.playLiveId;
@@ -1177,6 +1236,18 @@ export default function MediaScreen() {
 
   const showSearchRef = useRef(showSearch);
   showSearchRef.current = showSearch;
+  const prevShowSearchRef = useRef(showSearch);
+  useEffect(() => {
+    if (prevShowSearchRef.current && !showSearch) {
+      Keyboard.dismiss();
+    }
+    prevShowSearchRef.current = showSearch;
+  }, [showSearch]);
+  useEffect(() => {
+    return navigation.addListener('blur', () => {
+      if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
+    });
+  }, [navigation]);
   const closePlayerRef = useRef<() => void>(() => {});
   useFocusedBackHandler(() => {
     if (playingRef.current) {
@@ -1188,6 +1259,7 @@ export default function MediaScreen() {
       return true;
     }
     if (showSearchRef.current) {
+      Keyboard.dismiss();
       setShowSearch(false);
       setSearch('');
       return true;
@@ -1333,16 +1405,24 @@ export default function MediaScreen() {
   );
 
   const reloadList = useCallback(() => {
+    if (tab === 'fav') {
+      const favState = useVodFavoritesStore.getState();
+      if (!favState.hydrated || favState.accountKey !== favAccountKey) {
+        void favState.hydrateForAccount(favAccountKey);
+      }
+      setRefreshing(false);
+      return;
+    }
     nextCursorByTabRef.current[tab] = 0;
     hasMoreByTabRef.current[tab] = true;
     setHasMore(true);
     const mid = tab === 'vod' ? selectedMemberIdOf(selectedMemberRef.current) : '';
     void doFetch(tab, 0, false, false, mid || undefined, true);
-  }, [doFetch, tab]);
+  }, [doFetch, favAccountKey, tab]);
 
   useFocusEffect(
     useCallback(() => {
-      if (playingRef.current) return undefined;
+      if (playingRef.current || tab === 'fav') return undefined;
       const existingCount = tab === 'live' ? liveListRef.current.length : vodListRef.current.length;
       const lastAt = lastFocusFetchAtRef.current.get(tab) || 0;
       const hasLoaded = loadedOnceRef.current[tab] || existingCount > 0 || lastAt > 0;
@@ -1405,6 +1485,10 @@ export default function MediaScreen() {
   const [followFetching, setFollowFetching] = useState(false);
 
   useEffect(() => {
+    if (tab === 'fav') {
+      setAutoScanActive(false);
+      return undefined;
+    }
     if (loadingRef.current || loading || followFetching) {
       setAutoScanActive(!!dateFilter && tab === 'vod');
       return;
@@ -1644,11 +1728,35 @@ export default function MediaScreen() {
 
   useEffect(() => {
     if (tab !== 'live' || playing) return;
-    const id = setInterval(() => {
-      if (AppState.currentState !== 'active' || !navigation.isFocused()) return;
-      doFetch('live', 0, false, true);
-    }, 60000);
-    return () => clearInterval(id);
+    let id: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (id) {
+        clearInterval(id);
+        id = null;
+      }
+    };
+    const sync = () => {
+      if (AppState.currentState === 'active' && navigation.isFocused()) {
+        if (!id) {
+          id = setInterval(() => {
+            if (AppState.currentState !== 'active' || !navigation.isFocused()) return;
+            doFetch('live', 0, false, true);
+          }, 60000);
+        }
+      } else {
+        stop();
+      }
+    };
+    sync();
+    const offFocus = navigation.addListener('focus', sync);
+    const offBlur = navigation.addListener('blur', stop);
+    const appSub = AppState.addEventListener('change', sync);
+    return () => {
+      stop();
+      offFocus();
+      offBlur();
+      appSub.remove();
+    };
   }, [tab, playing, doFetch, navigation]);
 
   useEffect(
@@ -1662,11 +1770,11 @@ export default function MediaScreen() {
   const inSystemPipRef = useRef(false);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') {
+      if (state === 'background') {
         if (!inSystemPipRef.current) {
           resetDefaultOrientation();
         }
-      } else if (playing) {
+      } else if (state === 'active' && playing) {
         const wantLandscape = usePlayerStore.getState().fullscreen || isFullscreen || isLandscape;
         if (wantLandscape) lockLandscapeOrientation();
         else resetDefaultOrientation();
@@ -1726,24 +1834,6 @@ export default function MediaScreen() {
     setLiveEnded(false);
     setLiveSummary(null);
   }, [playing?.item?.liveId, playing?.url]);
-
-  const lastLiveEventRef = useRef('');
-  useEffect(() => {
-    const event = liveBarrage.lastLiveEvent;
-    if (!event || event === lastLiveEventRef.current) return;
-    lastLiveEventRef.current = event;
-    const evUpper = String(event).toUpperCase();
-    if (evUpper.includes('FINISH')) {
-      showToast(t('连麦已结束，正在刷新直播'));
-      void refreshLiveStreamRef.current();
-    } else if (
-      evUpper === 'MULTI_MIC_PK_SUCCESS' ||
-      evUpper.startsWith('MICROPHONE_CONNECTION_AGREE')
-    ) {
-      showToast(t('PK连麦已开始，正在切换画面'));
-      void refreshLiveStreamRef.current();
-    }
-  }, [liveBarrage.lastLiveEvent, showToast, t]);
 
   useEffect(() => {
     if (!liveBarrage.liveEnded || !playing?.isLive) return;
@@ -1875,12 +1965,24 @@ export default function MediaScreen() {
   useEffect(() => {
     const mode = route.params?.mode;
     if (mode === 'live' || mode === 'vod') {
+      if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
       setTab((prev) => (prev === mode ? prev : mode));
       setHasMore(loadedOnceRef.current[mode] ? hasMoreByTabRef.current[mode] : true);
     }
   }, [route.params?.mode]);
 
   const refreshList = useCallback(() => {
+    if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
+    if (tab === 'fav') {
+      const favState = useVodFavoritesStore.getState();
+      if (!favState.hydrated || favState.accountKey !== favAccountKey) {
+        setRefreshing(true);
+        void favState.hydrateForAccount(favAccountKey).finally(() => setRefreshing(false));
+      } else {
+        setRefreshing(false);
+      }
+      return;
+    }
     setRefreshing(true);
     if (tab === 'live') {
       void useDiscoveredLivesStore.getState().revalidate();
@@ -1888,17 +1990,22 @@ export default function MediaScreen() {
     reloadList();
 
     setRefreshTick((v) => v + 1);
-  }, [reloadList, tab]);
+  }, [favAccountKey, reloadList, tab]);
 
   const handleOpenDownloads = useCallback(
     () => navigation.navigate('DownloadScreen' as never),
     [navigation],
   );
-  const handleOpenCalendar = useCallback(() => startTransition(() => setShowCalendar(true)), []);
-  const handleToggleSearch = useCallback(
-    () => startTransition(() => setShowSearch((v) => !v)),
-    [],
-  );
+  const handleOpenCalendar = useCallback(() => {
+    if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
+    startTransition(() => setShowCalendar(true));
+  }, []);
+  const handleToggleSearch = useCallback(() => {
+    if (showSearchRef.current) {
+      Keyboard.dismiss();
+    }
+    startTransition(() => setShowSearch((v) => !v));
+  }, []);
   const downloadBadge =
     activeDownloadCount > 9 ? '9+' : activeDownloadCount > 0 ? activeDownloadCount : undefined;
   const headerRight = useMemo(
@@ -1937,7 +2044,7 @@ export default function MediaScreen() {
   );
 
   const loadMore = (silent = false) => {
-    if (loading || loadingRef.current || !hasMore) return;
+    if (tab === 'fav' || loading || loadingRef.current || !hasMore) return;
     const mid = selectedMember
       ? String(
           selectedMember.id ||
@@ -1951,6 +2058,7 @@ export default function MediaScreen() {
   loadMoreRef.current = loadMore;
 
   const startPlay = async (item: VODItem, forceLive = tab === 'live') => {
+    if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
     const request = ++playRequestRef.current;
     setError('');
     setPlayerError('');
@@ -2023,15 +2131,18 @@ export default function MediaScreen() {
           setAnnounceVisible(true);
 
           announceAutoShownRef.current = true;
-        } else {
+        }
+        if (!urls.filter(Boolean).length) {
           const detail2 = await pocketApi.getOpenLiveOne(item.liveId).catch(() => null);
           if (request !== playRequestRef.current) return;
           if (detail2) {
+            detail = detail2;
+            urls = [...pickPlayableUrls(detail2, forceLive), ...urls];
             const d2 = detail2 as any;
             const annText2 = String(
               d2?.content?.announcement || d2?.announcement || d2?.data?.announcement || '',
             ).trim();
-            if (annText2) {
+            if (annText2 && !annText) {
               setAnnouncement(annText2);
               if (item.liveId) {
                 LIVE_ANNOUNCEMENT_CACHE.set(String(item.liveId), {
@@ -2043,11 +2154,28 @@ export default function MediaScreen() {
               announceAutoShownRef.current = true;
             }
           }
-        }
-        if (!urls.filter(Boolean).length) {
-          detail = await pocketApi.getOpenLiveOne(item.liveId).catch(() => null);
-          if (request !== playRequestRef.current) return;
-          urls = [...pickPlayableUrls(detail, forceLive), ...urls];
+        } else if (!annText) {
+          // 公告兜底查询放到后台，绝不阻塞播放器首帧启动
+          const capturedLiveId = item.liveId;
+          void pocketApi
+            .getOpenLiveOne(capturedLiveId)
+            .then((detail2) => {
+              if (!detail2 || request !== playRequestRef.current) return;
+              const d2 = detail2 as any;
+              const annText2 = String(
+                d2?.content?.announcement || d2?.announcement || d2?.data?.announcement || '',
+              ).trim();
+              if (annText2) {
+                setAnnouncement(annText2);
+                LIVE_ANNOUNCEMENT_CACHE.set(String(capturedLiveId), {
+                  text: annText2,
+                  ts: Date.now(),
+                });
+                setAnnounceVisible(true);
+                announceAutoShownRef.current = true;
+              }
+            })
+            .catch(() => {});
         }
         const detailShareResolved = await resolveSharePlayableUrls(urls, forceLive);
         if (request !== playRequestRef.current) return;
@@ -2058,7 +2186,8 @@ export default function MediaScreen() {
         }
         urls = detailShareResolved.urls;
       }
-      urls = Array.from(new Set(urls.filter(Boolean)));
+      const scorer = forceLive ? liveStreamScore : streamScore;
+      urls = Array.from(new Set(urls.filter(Boolean))).sort((a, b) => scorer(b) - scorer(a));
       const baseUrl = urls[0] || '';
       if (!baseUrl) {
         setPlayerError(t('未解析到播放地址，可点击重试'));
@@ -2099,24 +2228,9 @@ export default function MediaScreen() {
     }
   };
 
-  const liveRetryFollowupRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const refreshLiveStreamRef = useRef<(allowFollowup?: boolean) => Promise<void> | void>(
-    () => undefined,
-  );
-  useEffect(
-    () => () => {
-      if (liveRetryFollowupRef.current) clearTimeout(liveRetryFollowupRef.current);
-    },
-    [],
-  );
-
-  const refreshLiveStream = async (allowFollowup = true) => {
+  const refreshLiveStream = async () => {
     const current = playingRef.current;
     if (!current?.isLive) return;
-    if (liveRetryFollowupRef.current) {
-      clearTimeout(liveRetryFollowupRef.current);
-      liveRetryFollowupRef.current = null;
-    }
     const id = String(current.item?.liveId || current.item?.id || '');
     if (!id) {
       usePlayerStore.getState().requestKernelRebuild();
@@ -2148,16 +2262,7 @@ export default function MediaScreen() {
       return;
     }
     usePlayerStore.getState().requestKernelRebuild();
-    if (allowFollowup) {
-      liveRetryFollowupRef.current = setTimeout(() => {
-        liveRetryFollowupRef.current = null;
-        if (playingRef.current === current && !liveEnded) {
-          void refreshLiveStream(false);
-        }
-      }, 1800);
-    }
   };
-  refreshLiveStreamRef.current = refreshLiveStream;
 
   const openGiftPanel = async (source = playingRef.current || playing) => {
     if (!source?.item?.liveId) {
@@ -2493,9 +2598,41 @@ export default function MediaScreen() {
     return String(item?.liveId || item?.key || index);
   }, []);
 
+  const handleToggleFavorite = useCallback(
+    (it: VODItem) => {
+      const store = useVodFavoritesStore.getState();
+      const liveId = String(it?.liveId ?? '');
+      if (liveId && store.isFavorited(liveId)) {
+        store.removeFavorite(liveId);
+        hapticLight();
+        showToast(t('已取消收藏'));
+        return;
+      }
+      const next = store.toggleFavorite(it);
+      hapticLight();
+      showToast(next ? t('已加入收藏夹') : t('已取消收藏'));
+    },
+    [showToast, t],
+  );
+  const handleToggleFavoriteRef = useRef(handleToggleFavorite);
+  handleToggleFavoriteRef.current = handleToggleFavorite;
+
+  const headerSegStyle = useMemo(
+    () => ({
+      width: screen.width < 360 ? 150 : screen.width < 390 ? 166 : 186,
+      alignSelf: 'auto' as const,
+    }),
+    [screen.width],
+  );
+  const headerSegFontSize = screen.width < 360 ? 11.5 : 13;
+  const gridExtraData = useMemo(
+    () => ({ width: screen.width, vodFavoriteIds }),
+    [screen.width, vodFavoriteIds],
+  );
+
   const renderMediaItem = useCallback(
     ({ item }: { item: any }) => {
-      if (tab === 'vod') {
+      if (tab === 'vod' || tab === 'fav') {
         if (item.type === 'header') {
           return (
             <Text style={[styles.vodGroupTitle, { color: palette.labelTertiary }]}>
@@ -2510,11 +2647,15 @@ export default function MediaScreen() {
                 key={cell ? String(cell.liveId || cell.id || idx) : `empty-${idx}`}
                 item={cell}
                 isVod
+                isFavorited={
+                  cell ? vodFavoriteIds.has(String(cell.liveId || '')) : false
+                }
                 columns={gridCols}
                 palette={palette}
                 t={t}
                 onPlay={handlePlayCard}
                 onLongPress={handleLongPressVodCard}
+                onToggleFavorite={handleToggleFavorite}
               />
             ))}
           </View>
@@ -2532,24 +2673,54 @@ export default function MediaScreen() {
         />
       );
     },
-    [gridCols, handleLongPressVodCard, handlePlayCard, palette, playerOverlayVisible, t, tab],
+    [
+      gridCols,
+      handleLongPressVodCard,
+      handlePlayCard,
+      handleToggleFavorite,
+      palette,
+      playerOverlayVisible,
+      t,
+      tab,
+      vodFavoriteIds,
+    ],
   );
 
   const modeOptions = useMemo(
     () => [
       { key: 'live' as const, label: t('直播') },
       { key: 'vod' as const, label: t('录播') },
+      { key: 'fav' as const, label: t('收藏') },
     ],
     [t],
   );
 
   const isPlayingLive = Boolean(playing?.isLive);
+  const playingLiveId = String(playing?.item?.liveId || playing?.item?.id || '').trim();
+  const isPlayingFavorited = Boolean(
+    !isPlayingLive && playingLiveId && vodFavoriteIds.has(playingLiveId),
+  );
   const openGiftPanelRef = useRef(openGiftPanel);
   openGiftPanelRef.current = openGiftPanel;
   const openRankPanelRef = useRef(openRankPanel);
   openRankPanelRef.current = openRankPanel;
   const extraActions = useMemo(
     () => [
+      ...(!isPlayingLive && playingLiveId
+        ? [
+            {
+              key: 'favorite',
+              icon: isPlayingFavorited ? 'heart' : 'heart-outline',
+              label: isPlayingFavorited ? t('已收藏') : t('收藏'),
+              active: isPlayingFavorited,
+              onPress: () => {
+                if (playingRef.current?.item) {
+                  handleToggleFavoriteRef.current(playingRef.current.item);
+                }
+              },
+            },
+          ]
+        : []),
       ...(isPlayingLive
         ? [
             {
@@ -2609,7 +2780,9 @@ export default function MediaScreen() {
       announceVisible,
       announcement,
       handleMiniPlayer,
+      isPlayingFavorited,
       isPlayingLive,
+      playingLiveId,
       showDanmakuList,
       t,
     ],
@@ -2996,23 +3169,56 @@ export default function MediaScreen() {
         )}
 
         {playing?.isLive &&
+        !liveEnded &&
         !inSystemPip &&
         !cleanScreen &&
-        liveBarrage.pkState === 'start' &&
-        liveBarrage.multiMicUsers.length ? (
-          <View style={[styles.pkOverlay, { top: insets.top + 58 }]} pointerEvents="none">
-            <Text style={styles.pkOverlayTitle}>{t('PK成员')}</Text>
-            <Text style={styles.pkOverlayUsers} numberOfLines={2}>
-              {liveBarrage.multiMicUsers
-                .slice(0, 5)
-                .map(
-                  (user: any) =>
-                    user?.userName || user?.nickname || user?.nickName || user?.name || '',
-                )
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
-          </View>
+        (liveBarrage.pkState === 'start' || (liveBarrage.pkState !== null && showPkScores)) &&
+        (liveBarrage.multiMicUsers.length || liveBarrage.pkResult?.topUserInfo) ? (
+          showPkScores ? (
+            <PkScoreOverlay
+              top={
+                Math.max(insets.top, duo.topBarInsets.top) +
+                58 +
+                (announceVisible && announcement ? 36 : 0)
+              }
+              users={liveBarrage.multiMicUsers}
+              hostId={String(
+                liveBarrage.liveInfo.hostId ||
+                  extractReplayDownloadMeta(playing.item).hostUserId ||
+                  '',
+              )}
+              countdownMs={liveBarrage.pkCountdownMs}
+              status={
+                liveBarrage.pkState === 'start' ? 'active' : (liveBarrage.pkState ?? 'active')
+              }
+              topUserInfo={liveBarrage.pkResult?.topUserInfo}
+              onDismissResult={liveBarrage.dismissPkResult}
+            />
+          ) : (
+            <View
+              style={[
+                styles.pkOverlay,
+                {
+                  top:
+                    Math.max(insets.top, duo.topBarInsets.top) +
+                    58 +
+                    (announceVisible && announcement ? 36 : 0),
+                },
+              ]}
+              pointerEvents="none"
+            >
+              <Text style={styles.pkOverlayTitle}>{t('PK成员')}</Text>
+              <Text style={styles.pkOverlayUsers} numberOfLines={3}>
+                {liveBarrage.multiMicUsers
+                  .map(
+                    (user: any) =>
+                      user?.userName || user?.nickname || user?.nickName || user?.name || '',
+                  )
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+            </View>
+          )
         ) : null}
 
         {liveEnded && !cleanScreen ? (
@@ -3737,7 +3943,7 @@ export default function MediaScreen() {
           frostedOnly={playerOverlayVisible}
           hidden={playerOverlayVisible}
           leftFlush
-          leftStyle={styles.headerSeg}
+          leftStyle={[styles.headerSeg, headerSegStyle]}
           left={
             <GlassSegmented
               key="media-mode-seg"
@@ -3746,10 +3952,10 @@ export default function MediaScreen() {
               frostedOnly={playerOverlayVisible}
               options={modeOptions}
               value={tab}
-              onChange={(k) => switchTab(k as 'live' | 'vod')}
+              onChange={(k) => switchTab(k as 'live' | 'vod' | 'fav')}
               height={FLOATING_BAR_HEIGHT}
-              labelFontSize={13}
-              style={styles.headerSeg}
+              labelFontSize={headerSegFontSize}
+              style={[styles.headerSeg, headerSegStyle]}
             />
           }
           right={headerRight}
@@ -3768,7 +3974,9 @@ export default function MediaScreen() {
                       : t('搜索成员名、标题、时间...')
                   }
                   autoFocus
+                  onSubmitEditing={() => Keyboard.dismiss()}
                   onClose={() => {
+                    Keyboard.dismiss();
                     setShowSearch(false);
                     setSearch('');
                   }}
@@ -3941,6 +4149,7 @@ export default function MediaScreen() {
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
                 style={styles.memberHits}
                 contentContainerStyle={styles.memberHitsContent}
               >
@@ -3952,6 +4161,7 @@ export default function MediaScreen() {
                       { backgroundColor: palette.fill2, borderColor: palette.hairline },
                     ]}
                     onPress={() => {
+                      if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
                       setSelectedMember(m);
                       setSearch('');
                     }}
@@ -4005,29 +4215,86 @@ export default function MediaScreen() {
           onClose={() => setShowCalendar(false)}
         />
 
-        <View style={{ paddingTop: hasTopControls ? 2 : headerOffset }}>{filterBarNode}</View>
+        <View style={{ paddingTop: hasTopControls ? 2 : headerOffset }}>
+          {filterBarNode}
+          {tab === 'fav' ? (
+            <View style={styles.favSubFilterRow}>
+              <View style={{ width: 186 }}>
+                <GlassSegmented
+                  role="chip"
+                  height={32}
+                  frostedOnly
+                  options={[
+                    { key: 'all', label: t('全部') },
+                    { key: 'video', label: t('视频') },
+                    { key: 'radio', label: t('电台') },
+                  ]}
+                  value={favMediaType}
+                  onChange={(k) => {
+                    const nextType = k as VodFavoriteMediaType;
+                    if (favMediaType !== nextType) {
+                      hapticLight();
+                      setFavMediaType(nextType);
+                    }
+                  }}
+                />
+              </View>
+              <Text style={[styles.favCountText, { color: palette.labelTertiary }]}>
+                {list.length === vodFavorites.length
+                  ? `${vodFavorites.length}`
+                  : `${list.length}/${vodFavorites.length}`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
 
         <View style={{ flex: 1 }}>
           <PerfFlatList
             ref={listRef}
-            key={tab === 'vod' ? `vod-1col-${gridCols}` : `live-${gridCols}col`}
+            key={tab === 'live' ? `live-${gridCols}col` : `vod-1col-${gridCols}`}
 
             keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
 
-            data={tab === 'vod' ? ((vodRows ?? []) as any) : list}
+            data={tab === 'live' ? list : ((vodRows ?? []) as any)}
             keyExtractor={mediaKeyExtractor}
-            numColumns={tab === 'vod' ? 1 : gridCols}
-            columnWrapperStyle={tab === 'vod' ? null : styles.vodGridRow}
+            numColumns={tab === 'live' ? gridCols : 1}
+            columnWrapperStyle={tab === 'live' ? styles.vodGridRow : null}
 
-            extraData={screen.width}
+            extraData={gridExtraData}
             removeClippedSubviews={false}
 
             updateCellsBatchingPeriod={40}
             renderItem={renderMediaItem}
             ListEmptyComponent={
-              !loadedOnce[tab] ||
-              (groupId === -1 && !selectedMember && !!token && !followedIdsReady) ? (
+              tab === 'fav' ? (
+                !vodFavoritesHydrated ? (
+                  <MediaGridSkeleton />
+                ) : vodFavorites.length === 0 ? (
+                  <EmptyState
+                    icon="heart-outline"
+                    title={t('暂无收藏')}
+                    hint={t('点击录播卡片右上角或播放器内的心形按钮，即可收藏回放')}
+                    actionLabel={t('录播')}
+                    onAction={() => switchTab('vod')}
+                  />
+                ) : (
+                  <EmptyState
+                    icon="filter-remove-outline"
+                    title={t('当前筛选暂无收藏')}
+                    actionLabel={t('清除筛选')}
+                    onAction={() => {
+                      if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
+                      setGroupId(0);
+                      setFavMediaType('all');
+                      setSelectedMember(null);
+                      setDateFilter(null);
+                      setSearch('');
+                    }}
+                  />
+                )
+              ) : !loadedOnce[tab] ||
+                (groupId === -1 && !selectedMember && !!token && !followedIdsReady) ? (
                 <MediaGridSkeleton />
               ) : groupId === -1 && !selectedMember && !token ? (
                 <LoginPrompt hint={t('查看关注成员的直播/录播需要登录')} />
@@ -4058,6 +4325,7 @@ export default function MediaScreen() {
                   }
                   actionLabel={t('清除筛选')}
                   onAction={() => {
+                    if (showSearchRef.current || Keyboard.isVisible()) Keyboard.dismiss();
                     setDateFilter(null);
                     setSearch('');
                   }}
@@ -4076,6 +4344,7 @@ export default function MediaScreen() {
               )
             }
             onEndReached={() => {
+              if (tab === 'fav') return;
               if (groupId === -1 && !selectedMember && followFetching) return;
               loadMore(groupId === -1);
             }}
@@ -4097,8 +4366,8 @@ export default function MediaScreen() {
                 paddingTop: Platform.OS === 'ios' ? 4 : 2,
               },
             ]}
-            initialNumToRender={tab === 'vod' ? 4 : 6}
-            maxToRenderPerBatch={tab === 'vod' ? 4 : 6}
+            initialNumToRender={tab === 'live' ? 6 : 4}
+            maxToRenderPerBatch={tab === 'live' ? 6 : 4}
             windowSize={7}
           />
         </View>
@@ -4114,21 +4383,25 @@ const VOD_SHADE_LOCATIONS = [0, 0.45, 1] as const;
 const MediaGridCard = React.memo(function MediaGridCard({
   item,
   isVod,
+  isFavorited = false,
   columns = 2,
   pulsePaused = false,
   palette,
   t,
   onPlay,
   onLongPress,
+  onToggleFavorite,
 }: {
   item: any;
   isVod: boolean;
+  isFavorited?: boolean;
   columns?: number;
   pulsePaused?: boolean;
   palette: Palette;
   t: (key: string) => string;
   onPlay: (item: VODItem) => void;
   onLongPress?: (item: VODItem) => void;
+  onToggleFavorite?: (item: VODItem) => void;
 }) {
   const itemWidthStyle = { width: `${100 / Math.max(1, columns)}%` as `${number}%` };
   if (!item) return <View style={[styles.vodGridItem, itemWidthStyle]} />;
@@ -4177,13 +4450,59 @@ const MediaGridCard = React.memo(function MediaGridCard({
 
             <View style={styles.vodBadgeRow}>
               {isVod ? (
-                item.endTime && item.startTime ? (
-                  <LiquidGlassBadge
-                    label={formatDuration((item.endTime - item.startTime) / 1000)}
-                    size={compactCard ? 'xs' : 'sm'}
-                    tone="dark"
-                  />
-                ) : null
+                <>
+                  {item.endTime && item.startTime ? (
+                    <LiquidGlassBadge
+                      label={formatDuration((item.endTime - item.startTime) / 1000)}
+                      size={compactCard ? 'xs' : 'sm'}
+                      tone="dark"
+                    />
+                  ) : null}
+                  {onToggleFavorite ? (
+                    <TouchableOpacity
+                      activeOpacity={Platform.OS === 'ios' ? 1 : 0.76}
+                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                      onPress={(e) => {
+                        e.stopPropagation?.();
+                        onToggleFavorite(item);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={isFavorited ? t('取消收藏') : t('收藏')}
+                      accessibilityState={{ selected: isFavorited }}
+                    >
+                      {Platform.OS === 'ios' ? (
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive
+                          borderRadius={13}
+                          tintColor={
+                            isFavorited ? 'rgba(255,77,109,0.28)' : 'rgba(16,18,26,0.52)'
+                          }
+                          style={styles.cardFavBtn}
+                        >
+                          <MaterialCommunityIcons
+                            name={isFavorited ? 'heart' : 'heart-outline'}
+                            size={14}
+                            color={isFavorited ? '#FF4D6D' : '#FFFFFF'}
+                          />
+                        </LiquidGlassView>
+                      ) : (
+                        <View
+                          style={[
+                            styles.cardFavBtn,
+                            isFavorited ? styles.cardFavBtnActive : null,
+                          ]}
+                        >
+                          <MaterialCommunityIcons
+                            name={isFavorited ? 'heart' : 'heart-outline'}
+                            size={14}
+                            color={isFavorited ? '#FF4D6D' : '#FFFFFF'}
+                          />
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  ) : null}
+                </>
               ) : (
                 Platform.OS === 'ios' ? (
                   <LiquidGlassBadge

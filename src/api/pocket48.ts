@@ -3,6 +3,7 @@ import { generatePa, generatePaAsync, getWasmError, initWasm, invalidatePaCache 
 import { requestJson, xhrPost, fetchWithTimeout } from '../utils/network';
 import { unwrapList, normalizeUrl, parseMaybeJson, pickText } from '../utils/data';
 import { normalizePocketToken } from '../utils/pocketToken';
+import { visibleMicUsers } from '../services/pocketNim/codec';
 import {
   isRoomChannelMissingError,
   isRoomPermissionDeniedError,
@@ -407,10 +408,12 @@ async function tryPocketPost(
     label: string;
   }>,
   fallback: string,
-  opts: { perAttemptTimeout?: number; deadlineMs?: number } = {},
+  opts: { perAttemptTimeout?: number; deadlineMs?: number; withViewerSession?: boolean } = {},
 ) {
   const errors: string[] = [];
   const startedAt = Date.now();
+  const hasViewerToken = Boolean(opts.withViewerSession && tokenFromStore());
+  let retriedAnonymous = false;
   for (let i = 0; i < attempts.length; i += 1) {
     const attempt = attempts[i];
     const remaining = opts.deadlineMs ? opts.deadlineMs - (Date.now() - startedAt) : undefined;
@@ -426,8 +429,9 @@ async function tryPocketPost(
         : opts.perAttemptTimeout;
     try {
       const res = await pocketPost(attempt.url, attempt.payload, {
+        token: opts.withViewerSession && !retriedAnonymous ? tokenFromStore() : undefined,
         modern: attempt.modern,
-        tokenRequired: attempt.tokenRequired,
+        tokenRequired: retriedAnonymous ? false : attempt.tokenRequired,
         signed: attempt.signed,
         headers: attempt.headers,
         fallback: `${fallback}: ${attempt.label}`,
@@ -446,6 +450,30 @@ async function tryPocketPost(
       }
       const msg = error instanceof Error ? error.message : String(error);
       errors.push(`${attempt.label}: ${msg}`);
+      if (hasViewerToken && !retriedAnonymous && isPocketAuthError(msg)) {
+        retriedAnonymous = true;
+        try {
+          const anonRes = await pocketPost(attempt.url, attempt.payload, {
+            token: '',
+            modern: attempt.modern,
+            tokenRequired: false,
+            signed: attempt.signed,
+            headers: attempt.headers,
+            fallback: `${fallback}: ${attempt.label}`,
+            timeout,
+          });
+          return {
+            ...anonRes,
+            _request: {
+              label: `${attempt.label}:anon`,
+              payload: attempt.payload,
+            },
+          };
+        } catch (anonError: unknown) {
+          const anonMsg = anonError instanceof Error ? anonError.message : String(anonError);
+          errors.push(`${attempt.label}:anon: ${anonMsg}`);
+        }
+      }
       if (attempt.tokenRequired !== false && isPocketAuthError(msg)) {
         break;
       }
@@ -1596,12 +1624,13 @@ export const pocketApi = {
     );
   },
 
-  async getOpenLiveOne(liveId: string) {
+  async getOpenLiveOne(liveId: string, withViewerSession = false) {
     // iOS AVPlayer cannot decode raw RTMP/FLV streams (AVFoundationErrorDomain -11828);
     // buildLiveOneAttempts requests signed HTTPS HLS (.m3u8) first on iOS.
     return tryPocketPost(
       buildLiveOneAttempts('getOpenLiveOne', liveId, 'open live one', true),
       '获取公演详情失败',
+      { withViewerSession },
     );
   },
 
@@ -1643,10 +1672,11 @@ export const pocketApi = {
     );
   },
 
-  async getLiveOne(liveId: string) {
+  async getLiveOne(liveId: string, withViewerSession = false) {
     return tryPocketPost(
       buildLiveOneAttempts('getLiveOne', liveId, 'live one'),
       '获取直播详情失败',
+      { withViewerSession },
     );
   },
 
@@ -1659,22 +1689,47 @@ export const pocketApi = {
     hostId?: string;
     hostName?: string;
     hostAvatar?: string;
-    pkInfo?: { active: boolean; pkId?: string; users: any[] };
+    micUsers?: any[];
+    hasPkSnapshot?: boolean;
+    pkInfo?: { active: boolean; pkId?: string; users: any[]; countdownMs?: number };
   } | null> {
     const id = String(liveId || '');
     if (!id) return null;
     try {
-      const res = await pocketApi.getLiveOne(id);
+      // 仅进入直播间时关联观看账号，后台探测直播状态仍使用公开详情。
+      const res = await pocketApi.getLiveOne(id, true);
       const content = ((res && (res.content || res.data)) || {}) as WireRecord;
       const roomId = String(content.roomId || content.chatroomId || content.chatRoomId || '');
       const rawPk =
         content.pkInfo && typeof content.pkInfo === 'object'
           ? (content.pkInfo as WireRecord)
           : null;
-      const pkUsers = Array.isArray(rawPk?.pkUserInfoList) ? rawPk.pkUserInfoList : [];
+      const micUsers = Array.isArray(content.multiMicUserInfoList)
+        ? content.multiMicUserInfoList
+        : [];
+      const pkUsers =
+        Array.isArray(rawPk?.pkUserInfoList) && rawPk.pkUserInfoList.length
+          ? rawPk.pkUserInfoList
+          : visibleMicUsers(micUsers);
       const pkIdRaw =
         rawPk?.pkId !== undefined && rawPk?.pkId !== null ? String(rawPk.pkId).trim() : '';
-      const pkActive = Boolean(rawPk?.inMicrophonePkConnection) && pkUsers.length > 0;
+      const rawCountdown = rawPk?.countdown ?? rawPk?.pkCountdown ?? rawPk?.endTime;
+      const countdownNum =
+        rawCountdown !== null && rawCountdown !== undefined && rawCountdown !== ''
+          ? Number(rawCountdown)
+          : NaN;
+      const countdownMs =
+        Number.isFinite(countdownNum) && countdownNum > 0
+          ? countdownNum < 86_400
+            ? Date.now() + Math.round(countdownNum * 1000)
+            : countdownNum < 1_000_000_000
+              ? Date.now() + Math.round(countdownNum)
+              : countdownNum < 100_000_000_000
+                ? Math.round(countdownNum * 1000)
+                : Math.round(countdownNum)
+          : undefined;
+      const flag = rawPk?.inMicrophonePkConnection ?? content.inMicrophonePkConnection;
+      const pkActive = flag === true || flag === 1 || flag === '1' || flag === 'true';
       return {
         roomId,
         sourceId: id,
@@ -1704,12 +1759,17 @@ export const pocketApi = {
               )
               .filter(Boolean)
           : undefined,
+        ...(Array.isArray(content.multiMicUserInfoList) || content.inMicrophoneConnection === false
+          ? { micUsers }
+          : {}),
+        hasPkSnapshot: flag !== undefined || content.pkInfo === null,
         ...(pkActive
           ? {
               pkInfo: {
                 active: true,
                 pkId: pkIdRaw && pkIdRaw !== '0' ? pkIdRaw : undefined,
                 users: pkUsers,
+                ...(countdownMs ? { countdownMs } : {}),
               },
             }
           : {}),
@@ -2006,6 +2066,21 @@ export const pocketApi = {
         businessCode: 5,
       },
       { fallback: '获取礼物列表失败' },
+    );
+  },
+
+  async getOfficialGiftCatalog(memberId: string, businessCode: 0 | 5) {
+    const cleanId = String(memberId ?? '').trim();
+    if (!/^[1-9]\d{0,31}$/.test(cleanId) || (businessCode !== 0 && businessCode !== 5)) {
+      throw new Error('缺少礼物目录参数');
+    }
+    return pocketPost(
+      `${BASE}/gift/api/v1/gift/list`,
+      {
+        memberId: cleanId,
+        businessCode,
+      },
+      { fallback: '获取礼物目录失败' },
     );
   },
 
@@ -3159,11 +3234,21 @@ export const pocketApi = {
     if (!Array.isArray(eventIds) || !eventIds.length || eventIds.length > 100) {
       throw new Error('请选择有效的预约');
     }
-    return pocketPost(
+    const res = await pocketPost(
       `${BASE}/netface/api/v1/user/batch/balancetime`,
       { eventIds: eventIds.map((v) => validateNetfaceId(v, '场次 ID')) },
       { fallback: '获取云握手排队信息失败' },
     );
+    const content = res?.content ?? res?.data;
+    if (content && typeof content === 'object' && !Array.isArray(content)) {
+      const record = content as Record<string, any>;
+      if (!Array.isArray(record.waitTimeResps) && Array.isArray(record.infos)) {
+        record.waitTimeResps = record.infos;
+      } else if (!Array.isArray(record.infos) && Array.isArray(record.waitTimeResps)) {
+        record.infos = record.waitTimeResps;
+      }
+    }
+    return res;
   },
 
   async reserveNetface(eventId: string | number, tpNum: number) {
@@ -3194,11 +3279,12 @@ export const pocketApi = {
     );
   },
 
-  async quitNetface(eventId: string | number) {
+  async quitNetface(eventId: string | number, tokenOverride?: string) {
+    const cleanToken = tokenOverride ? normalizePocketToken(tokenOverride) : '';
     return pocketPost(
       `${BASE}/netface/api/v1/user/quit`,
       { eventId: validateNetfaceId(eventId, '场次 ID') },
-      { fallback: '退出云握手失败' },
+      { fallback: '退出云握手失败', ...(cleanToken ? { token: cleanToken } : {}) },
     );
   },
 

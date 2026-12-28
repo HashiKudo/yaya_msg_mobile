@@ -1,5 +1,6 @@
 import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   DeviceEventEmitter,
   findNodeHandle,
   Keyboard,
@@ -25,8 +26,10 @@ import { PlayerScreenProps } from './types';
 import { useDuoLayout, useTabletopLayout } from '../hooks/useDuoLayout';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { logInfo } from '../utils/runtimeLog';
-import { setPipAspect, setPipAspectLive, setPipPlaying } from '../utils/pip';
+import { setPipAspect, setPipAspectLive, setPipMediaPlaying, setPipPlaying } from '../utils/pip';
+import { setRealtimePushActiveLive } from '../services/realtimePush';
 import { setIosKeepScreenAwake } from '../native/LivePlayer';
 import { isSharePageUrl, resolveSharePageUrl } from './resolve/sharePage';
 import { computeRotatedMediaBox } from './utils/rotationLayout';
@@ -47,6 +50,10 @@ interface Props extends PlayerScreenProps {
   barrageInput?: ReactNode;
 
   bottomMetaSlot?: ReactNode;
+
+  dockTopExtra?: number;
+
+  topControlsSlot?: ReactNode;
 }
 
 export function PlayerScreen({
@@ -65,31 +72,21 @@ export function PlayerScreen({
   onRetry,
   barrageInput,
   bottomMetaSlot,
+  dockTopExtra = 0,
+  topControlsSlot,
   chromeHidden = false,
   liveTransitionKey = 0,
   dualPane = false,
   paneExpanded = false,
   onTogglePaneFullscreen,
   onTrimAbLoop,
+  initialClipOpen = false,
 }: Props) {
   const dbgState = usePlayerStore((s) => s.state);
   const autoRetryLeft = useRef(2);
 
   const onRetryRef = useRef(onRetry);
   onRetryRef.current = onRetry;
-  const lastTransition = useRef(liveTransitionKey);
-  useEffect(() => {
-    if (lastTransition.current === liveTransitionKey) return;
-    lastTransition.current = liveTransitionKey;
-    if (source.kind !== 'live') return;
-
-    const timer = setTimeout(() => {
-      if (usePlayerStore.getState().state === 'paused') return;
-      if (onRetryRef.current) onRetryRef.current();
-      else usePlayerStore.getState().requestKernelRebuild();
-    }, 900);
-    return () => clearTimeout(timer);
-  }, [liveTransitionKey, source.kind]);
   useEffect(() => {
     autoRetryLeft.current = 2;
   }, [source.url]);
@@ -134,6 +131,8 @@ export function PlayerScreen({
   const detectedLandscape = usePlayerStore((s) => s.detectedLandscape);
   const detectedAspect = usePlayerStore((s) => s.detectedAspect);
   const [inPip, setInPip] = useState(false);
+  const inPipRef = useRef(false);
+  inPipRef.current = inPip;
   const autoLandscapeRef = useRef('');
   const captureHostRef = useRef<View | null>(null);
   const getCaptureViewTag = useCallback(
@@ -152,6 +151,7 @@ export function PlayerScreen({
   const duo = useDuoLayout();
   const tabletop = useTabletopLayout();
   const safeInsets = useSafeAreaInsets();
+  const { reduceMotion } = useAccessibilityPrefs();
   const kbHeight = useKeyboardHeight(true);
   const tabletopActive =
     tabletop.isTabletop && !inline && !inPip && source.kind !== 'audio' && !source.audioOnly;
@@ -199,11 +199,85 @@ export function PlayerScreen({
     features.autoLandscape,
   ]);
 
+  const vodPipActive =
+    source.kind === 'vod' && Boolean(sourceUrl) && dbgState !== 'idle' && dbgState !== 'error';
   useEffect(() => {
-    if (source.kind !== 'vod' || !sourceUrl || dbgState === 'idle' || dbgState === 'error') return;
+    if (!vodPipActive) return;
     setPipPlaying(true, 'player-screen-vod');
     return () => setPipPlaying(false, 'player-screen-vod');
-  }, [source.kind, sourceUrl, dbgState]);
+  }, [vodPipActive]);
+
+  useEffect(() => {
+    if (!sourceUrl || source.kind === 'audio' || source.audioOnly) return;
+    if (dbgState === 'playing' || dbgState === 'paused') {
+      setPipMediaPlaying(dbgState === 'playing');
+    }
+  }, [sourceUrl, source.kind, source.audioOnly, dbgState]);
+
+  const activeLiveId =
+    source.kind === 'live' ? String(pocket?.liveId || source.liveId || '').trim() : '';
+  const lastTransition = useRef(liveTransitionKey);
+  const pendingTransitionRef = useRef(false);
+  useEffect(() => {
+    pendingTransitionRef.current = false;
+  }, [activeLiveId]);
+
+  const flushLiveTransition = useCallback(() => {
+    pendingTransitionRef.current = false;
+    if (onRetryRef.current) onRetryRef.current();
+    else usePlayerStore.getState().requestKernelRebuild();
+  }, []);
+
+  useEffect(() => {
+    if (lastTransition.current === liveTransitionKey) return;
+    lastTransition.current = liveTransitionKey;
+    if (source.kind !== 'live') return;
+
+    const timer = setTimeout(() => {
+      const state = usePlayerStore.getState().state;
+      if (
+        state === 'paused' ||
+        state === 'idle' ||
+        inPipRef.current ||
+        AppState.currentState !== 'active'
+      ) {
+        pendingTransitionRef.current = true;
+        return;
+      }
+      flushLiveTransition();
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [activeLiveId, flushLiveTransition, liveTransitionKey, source.kind]);
+
+  useEffect(() => {
+    if (!pendingTransitionRef.current || source.kind !== 'live') return undefined;
+    const tryFlush = () => {
+      if (!pendingTransitionRef.current) return;
+      const state = usePlayerStore.getState().state;
+      if (
+        state === 'paused' ||
+        state === 'idle' ||
+        inPipRef.current ||
+        AppState.currentState !== 'active'
+      ) {
+        return;
+      }
+      flushLiveTransition();
+    };
+    tryFlush();
+    const sub = AppState.addEventListener('change', tryFlush);
+    return () => sub.remove();
+  }, [dbgState, flushLiveTransition, inPip, source.kind]);
+
+  const activeLiveMemberId = source.kind === 'live' ? String(pocket?.hostUserId || '').trim() : '';
+  useEffect(() => {
+    if (!sourceUrl || (!activeLiveId && !activeLiveMemberId)) return;
+    setRealtimePushActiveLive(
+      { liveId: activeLiveId, memberId: activeLiveMemberId },
+      'player-screen',
+    );
+    return () => setRealtimePushActiveLive(null, 'player-screen');
+  }, [sourceUrl, activeLiveId, activeLiveMemberId]);
 
   const isKeepAwakeActive =
     Boolean(sourceUrl) &&
@@ -237,14 +311,23 @@ export function PlayerScreen({
       ? (() => {
           const topBase =
             Platform.OS === 'ios' ? Math.max(safeInsets.top, duo.topBarInsets.top) : safeInsets.top;
-          const topOffset = Math.round(topBase + (pocket ? 56 : 58));
+          const topOffset = Math.round(
+            topBase + (pocket ? 56 : 58) + Math.max(0, Number(dockTopExtra) || 0),
+          );
           const aspect =
             detectedAspect && detectedAspect.w > 0 && detectedAspect.h > 0
               ? detectedAspect.h / detectedAspect.w
               : 9 / 16;
           const availH = Math.max(120, stageH - topOffset);
           const height = Math.max(120, Math.min(availH, Math.round(stageW * aspect)));
-          return { left: 0, top: topOffset, width: stageW, height };
+          const hasBelowVideoFeed = Boolean(pocket || barrageInput);
+          if (hasBelowVideoFeed) {
+            return { left: 0, top: topOffset, width: stageW, height };
+          }
+          const bottomReserve = Math.max(safeInsets.bottom + 92, 108);
+          const usableH = Math.max(height, stageH - topOffset - bottomReserve);
+          const centeredTop = topOffset + Math.max(0, Math.round((usableH - height) / 2));
+          return { left: 0, top: centeredTop, width: stageW, height };
         })()
       : null;
   const mediaTransform: any = [];
@@ -359,6 +442,8 @@ export function PlayerScreen({
               onRetry={onRetry}
               tabletopMode
               onTrimAbLoop={onTrimAbLoop}
+              initialClipOpen={initialClipOpen}
+              topControlsSlot={topControlsSlot}
             />
           )}
         </View>
@@ -486,11 +571,13 @@ export function PlayerScreen({
             bottomMetaSlot={bottomMetaSlot}
             getCaptureViewTag={getCaptureViewTag}
             onTrimAbLoop={onTrimAbLoop}
+            initialClipOpen={initialClipOpen}
             dockedVideoBottom={
               portraitLandscapeBox
                 ? portraitLandscapeBox.top + portraitLandscapeBox.height
                 : undefined
             }
+            topControlsSlot={topControlsSlot}
           />
         )}
       </View>
@@ -503,7 +590,7 @@ export function PlayerScreen({
       {inline && fullscreen && !inPip ? (
         <Modal
           visible
-          animationType="fade"
+          animationType={reduceMotion ? 'none' : 'fade'}
           statusBarTranslucent
           navigationBarTranslucent
           supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}

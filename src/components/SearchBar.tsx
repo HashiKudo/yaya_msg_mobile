@@ -72,7 +72,19 @@ export function SearchBar({
   const suppressGlass = !forceGlass && (insideGlass || insideGlassCtx);
   const fallbackInputRef = useRef<TextInput>(null);
   const inputRef = externalInputRef ?? fallbackInputRef;
+  const focusedRef = useRef(Boolean(autoFocus));
   const [focused, setFocused] = useState(Boolean(autoFocus));
+
+  useEffect(() => {
+    const ref = inputRef;
+    return () => {
+      if (focusedRef.current) {
+        focusedRef.current = false;
+        ref.current?.blur();
+        Keyboard.dismiss();
+      }
+    };
+  }, [inputRef]);
 
   const showCancel = focused || Boolean(value) || Boolean(onClose);
   const [cancelMounted, setCancelMounted] = useState(showCancel);
@@ -167,15 +179,25 @@ export function SearchBar({
           ref={inputRef}
           value={value}
           onChangeText={onChangeText}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={() => {
+            focusedRef.current = true;
+            setFocused(true);
+          }}
+          onBlur={() => {
+            focusedRef.current = false;
+            setFocused(false);
+          }}
           placeholder={placeholder}
           placeholderTextColor={placeholderCol}
           style={[styles.input, { color: palette.label }]}
           autoFocus={autoFocus}
           autoCorrect={autoCorrect}
           returnKeyType={returnKeyType}
-          onSubmitEditing={onSubmitEditing}
+          onSubmitEditing={() => {
+            inputRef.current?.blur();
+            Keyboard.dismiss();
+            onSubmitEditing?.();
+          }}
           accessibilityRole="search"
           accessibilityLabel={placeholder}
         />
@@ -314,15 +336,25 @@ export function SearchBar({
           ref={inputRef}
           value={value}
           onChangeText={onChangeText}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onFocus={() => {
+            focusedRef.current = true;
+            setFocused(true);
+          }}
+          onBlur={() => {
+            focusedRef.current = false;
+            setFocused(false);
+          }}
           placeholder={placeholder}
           placeholderTextColor={placeholderCol}
           style={[styles.input, { color: palette.label }]}
           autoFocus={autoFocus}
           autoCorrect={autoCorrect}
           returnKeyType={returnKeyType}
-          onSubmitEditing={onSubmitEditing}
+          onSubmitEditing={() => {
+            inputRef.current?.blur();
+            Keyboard.dismiss();
+            onSubmitEditing?.();
+          }}
           accessibilityRole="search"
           accessibilityLabel={placeholder}
         />

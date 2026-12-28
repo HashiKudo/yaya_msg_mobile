@@ -3,13 +3,9 @@ import {
   ActivityIndicator,
   AppState,
   Image,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -32,8 +28,6 @@ import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { GlassSegmentedScroll } from '../components/GlassSegmented';
 import { GlassSurface } from '../components/GlassSurface';
 import { HeaderAction } from '../components/HeaderAction';
-import { IosLiquidSheet } from '../components/IosLiquidSheet';
-import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import { ScalePressable } from '../components/Motion';
 import { NetworkImage } from '../components/NetworkImage';
 import { PerfFlatList } from '../components/PerfFlatList';
@@ -44,12 +38,10 @@ import { VoiceMessageBar } from '../components/VoiceMessageBar';
 import { useDockInset } from '../hooks/useDockInset';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from '../components/DockPortal';
-import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useI18n } from '../i18n';
 import { setLiveImmersiveMode } from '../native/LivePlayer';
-import { isMediaTrimAvailable, trimMp4Clip, type MediaTrimResult } from '../native/MediaTrim';
+import { supportsClips } from '../services/replayClip';
 import * as VideoSnapshot from '../native/VideoSnapshot';
-import { formatClockMs, parseClockToMs, validateTrimWindow } from '../utils/mediaTrim';
 import PlayerScreen from '../player';
 import { usePlayerStore } from '../player/store/playerStore';
 import {
@@ -574,10 +566,7 @@ const DownloadTaskRow = React.memo(function DownloadTaskRow({
               androidBg={palette.tintSoft}
             />
           ) : null}
-          {task.status === 'done' &&
-          Platform.OS === 'android' &&
-          isMediaTrimAvailable &&
-          (task.localUri || task.publicUri) ? (
+          {task.status === 'done' && supportsClips && (task.localUri || task.publicUri) ? (
             <DownloadGlassActionBtn
               accessibilityLabel={t('无损切片导出')}
               onPress={() => onOpenTrim(task)}
@@ -864,11 +853,7 @@ const DownloadTaskRow = React.memo(function DownloadTaskRow({
             androidBg={palette.tintSoft}
           />
         ) : null}
-        {task.status === 'done' &&
-        Platform.OS === 'android' &&
-        isMediaTrimAvailable &&
-        isVideo &&
-        (task.localUri || task.publicUri) ? (
+        {task.status === 'done' && supportsClips && isVideo && (task.localUri || task.publicUri) ? (
           <DownloadGlassActionBtn
             accessibilityLabel={t('无损切片导出')}
             onPress={() => onOpenTrim(task)}
@@ -922,7 +907,6 @@ export default function DownloadScreen() {
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<RootStackParamList, 'DownloadScreen'>>();
   const palette = usePalette();
-  const insets = useSafeAreaInsets();
   const duo = useDuoLayout();
   const dockVisible = useBottomDockVisible();
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
@@ -1002,80 +986,13 @@ export default function DownloadScreen() {
     uri: string;
     danmaku: DanmakuItem[];
     resumeAt: number;
+    openClip?: boolean;
   } | null>(null);
   const [showDanmakuList, setShowDanmakuList] = useState(false);
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
   const [danmakuProfile, setDanmakuProfile] = useState<UserProfileTarget | null>(null);
   const playingTaskRef = useRef(playingTask);
   playingTaskRef.current = playingTask;
-
-  const [trimTask, setTrimTask] = useState<DownloadItem | null>(null);
-  const [trimStartText, setTrimStartText] = useState('00:00');
-  const [trimEndText, setTrimEndText] = useState('01:00');
-  const [trimBusy, setTrimBusy] = useState(false);
-  const [trimResult, setTrimResult] = useState<MediaTrimResult | null>(null);
-
-  const openTrimModal = useCallback(
-    (task: DownloadItem, presetStartMs?: number, presetEndMs?: number) => {
-      const durSec = Number(task.durationSec || 0);
-      const defaultEndMs = durSec > 1 ? Math.min(60_000, Math.round(durSec * 1000)) : 60_000;
-      const startMs =
-        typeof presetStartMs === 'number' && Number.isFinite(presetStartMs) && presetStartMs >= 0
-          ? Math.round(presetStartMs)
-          : 0;
-      const endMs =
-        typeof presetEndMs === 'number' &&
-        Number.isFinite(presetEndMs) &&
-        presetEndMs > startMs + 400
-          ? Math.round(presetEndMs)
-          : defaultEndMs;
-      setTrimTask(task);
-      setTrimStartText(formatClockMs(startMs));
-      setTrimEndText(formatClockMs(endMs));
-      setTrimBusy(false);
-      setTrimResult(null);
-    },
-    [],
-  );
-
-  const shiftTrimInput = useCallback(
-    (which: 'start' | 'end', deltaMs: number) => {
-      const getter = which === 'start' ? trimStartText : trimEndText;
-      const setter = which === 'start' ? setTrimStartText : setTrimEndText;
-      const cur = parseClockToMs(getter) ?? 0;
-      const next = Math.max(0, cur + deltaMs);
-      setter(formatClockMs(next));
-    },
-    [trimEndText, trimStartText],
-  );
-
-  const runTrimExport = useCallback(async () => {
-    if (!trimTask || trimBusy) return;
-    const srcUri = trimTask.localUri || trimTask.publicUri;
-    if (!srcUri) {
-      showToast(t('未找到本地视频文件'));
-      return;
-    }
-    const durMs =
-      Number(trimTask.durationSec || 0) > 0
-        ? Math.round(Number(trimTask.durationSec || 0) * 1000)
-        : undefined;
-    const v = validateTrimWindow(parseClockToMs(trimStartText), parseClockToMs(trimEndText), durMs);
-    if (!v.ok) {
-      showToast(t(v.reason));
-      return;
-    }
-    setTrimBusy(true);
-    try {
-      const res = await trimMp4Clip(srcUri, v.startMs, v.endMs, trimTask.name);
-      setTrimResult(res);
-      showToast(res.publicUri ? t('切片已导出至系统下载目录') : t('切片导出成功'));
-    } catch (e: any) {
-      showToast(t('切片失败：{msg}', { msg: String(e?.message || e || '') }));
-    } finally {
-      setTrimBusy(false);
-    }
-  }, [trimTask, trimBusy, trimStartText, trimEndText, showToast, t]);
 
   const listBottomInset = useDockInset(24, false, 'DownloadScreen');
 
@@ -1159,9 +1076,27 @@ export default function DownloadScreen() {
     const item = playingTask.item;
     const resumeId = item.liveId || item.id;
     const trackRecentWatch = item.type === 'replay' || item.type === 'video';
+    let lastKnownPos = 0;
+    let lastKnownDur = Number(item.durationSec) || 0;
+    const unsubscribe = usePlayerStore.subscribe((next, prev) => {
+      if (prev.source?.url === playingTask.uri) {
+        const pos = prev.clipPreview?.position ?? prev.position;
+        if (Number.isFinite(pos) && pos > 0) lastKnownPos = pos;
+        if (Number.isFinite(prev.duration) && prev.duration > 0) lastKnownDur = prev.duration;
+      }
+      if (next.source?.url === playingTask.uri) {
+        const pos = next.clipPreview?.position ?? next.position;
+        if (Number.isFinite(pos) && pos > 0) lastKnownPos = pos;
+        if (Number.isFinite(next.duration) && next.duration > 0) lastKnownDur = next.duration;
+      }
+    });
     const syncWatch = () => {
+      if (AppState.currentState !== 'active') return;
       const st = usePlayerStore.getState();
-      const pos = st.position;
+      if (st.state !== 'playing' || st.source?.url !== playingTask.uri) return;
+      const pos = st.clipPreview?.position ?? st.position;
+      if (Number.isFinite(pos) && pos > 0) lastKnownPos = pos;
+      if (Number.isFinite(st.duration) && st.duration > 0) lastKnownDur = st.duration;
       if (pos >= 2) void saveResumePosition(resumeId, pos);
       if (trackRecentWatch && pos >= 3) {
         void saveRecentWatch({
@@ -1173,31 +1108,40 @@ export default function DownloadScreen() {
           memberName: item.nickname,
           cover: item.cover,
           positionSec: pos,
-          durationSec: st.duration || Number(item.durationSec) || 0,
+          durationSec: st.duration || lastKnownDur || Number(item.durationSec) || 0,
         });
       }
     };
-    const id = setInterval(syncWatch, 5000);
+    const id = setInterval(syncWatch, 10000);
     return () => {
+      unsubscribe();
       clearInterval(id);
       const st = usePlayerStore.getState();
-      if (st.position >= 2) void saveResumePosition(resumeId, st.position, true);
+      const sameSource = st.source?.url === playingTask.uri;
+      const pos = sameSource ? (st.clipPreview?.position ?? st.position) : lastKnownPos;
+      const dur = (sameSource ? st.duration : 0) || lastKnownDur || Number(item.durationSec) || 0;
+      if (!sameSource && lastKnownPos <= 0) return;
+      const finished = dur > 10 && pos >= dur - 8;
+      if (finished) void clearResumePosition(resumeId);
+      else if (pos >= 2) void saveResumePosition(resumeId, pos, true);
       if (trackRecentWatch) {
-        const dur = st.duration || Number(item.durationSec) || 0;
-        if (dur > 10 && st.position >= dur - 8) {
+        if (finished) {
           void removeRecentWatch(`download:${resumeId}`);
-        } else if (st.position >= 3) {
-          void saveRecentWatch({
-            id: `download:${resumeId}`,
-            sourceType: 'download',
-            downloadId: item.id,
-            liveId: item.liveId,
-            title: stripMediaExtension(item.name),
-            memberName: item.nickname,
-            cover: item.cover,
-            positionSec: st.position,
-            durationSec: dur,
-          });
+        } else if (pos >= 3) {
+          void saveRecentWatch(
+            {
+              id: `download:${resumeId}`,
+              sourceType: 'download',
+              downloadId: item.id,
+              liveId: item.liveId,
+              title: stripMediaExtension(item.name),
+              memberName: item.nickname,
+              cover: item.cover,
+              positionSec: pos,
+              durationSec: dur,
+            },
+            true,
+          );
         }
       }
     };
@@ -1227,12 +1171,13 @@ export default function DownloadScreen() {
 
   const closePlayer = useCallback(() => {
     const cur = playingTaskRef.current;
-    if (cur) {
+    const st = usePlayerStore.getState();
+    if (cur && st.source?.url === cur.uri) {
       const key = cur.item.liveId || cur.item.id;
-      const pos = usePlayerStore.getState().position;
-      const dur = usePlayerStore.getState().duration || Number(cur.item.durationSec) || 0;
+      const pos = st.clipPreview?.position ?? st.position;
+      const dur = st.duration || Number(cur.item.durationSec) || 0;
       const trackRecentWatch = cur.item.type === 'replay' || cur.item.type === 'video';
-      if (pos >= 2 && (dur <= 0 || pos < dur - 8)) {
+      if (pos >= 2 && (dur <= 10 || pos < dur - 8)) {
         void saveResumePosition(key, pos, true);
         if (trackRecentWatch && pos >= 3) {
           void saveRecentWatch({
@@ -1247,7 +1192,7 @@ export default function DownloadScreen() {
             durationSec: dur,
           });
         }
-      } else if (dur > 0 && pos >= dur - 8) {
+      } else if (dur > 10 && pos >= dur - 8) {
         void clearResumePosition(key);
         if (trackRecentWatch) void removeRecentWatch(`download:${key}`);
       }
@@ -1274,7 +1219,7 @@ export default function DownloadScreen() {
   });
 
   const openInAppPlayer = useCallback(
-    async (task: DownloadItem) => {
+    async (task: DownloadItem, opts?: { openClip?: boolean }) => {
       const playableUri = await resolveDownloadItemUri(task);
       if (!playableUri) {
         showToast(t('本地文件不存在，请重新下载'));
@@ -1297,6 +1242,7 @@ export default function DownloadScreen() {
         uri: playableUri,
         danmaku: initialDanmaku,
         resumeAt,
+        openClip: Boolean(opts?.openClip),
       });
 
       const resolvedLiveId = task.liveId || extractLiveIdFromReplayUrl(task.url);
@@ -1813,6 +1759,13 @@ export default function DownloadScreen() {
     [handleSaveImageToGallery],
   );
 
+  const handleOpenTaskTrim = useCallback(
+    (task: DownloadItem) => {
+      void openInAppPlayer(task, { openClip: true });
+    },
+    [openInAppPlayer],
+  );
+
   const renderDownloadItem = useCallback(
     ({ item: task }: { item: DownloadItem }) => (
       <DownloadTaskRow
@@ -1829,7 +1782,7 @@ export default function DownloadScreen() {
         onRemove={remove}
         onOpenPlayer={handleOpenTaskPlayer}
         onOpenExternal={handleOpenTaskExternal}
-        onOpenTrim={openTrimModal}
+        onOpenTrim={handleOpenTaskTrim}
         onExport={handleExportTask}
         onShareImage={handleShareTaskImage}
         onExportTranscript={handleExportTaskTranscript}
@@ -1841,12 +1794,12 @@ export default function DownloadScreen() {
       handleExportTaskTranscript,
       handleOpenTaskExternal,
       handleOpenTaskPlayer,
+      handleOpenTaskTrim,
       handlePauseTask,
       handleRetryTask,
       handleSaveTaskToGallery,
       handleShareTaskImage,
       imageTileSize,
-      openTrimModal,
       palette,
       remove,
       savingGallery,
@@ -1903,16 +1856,7 @@ export default function DownloadScreen() {
             resume: true,
           }}
           resumeAt={playingTask.resumeAt}
-          onTrimAbLoop={
-            isMediaTrimAvailable &&
-            (playingTask.item.type === 'replay' || playingTask.item.type === 'video')
-              ? (startSec, endSec) => {
-                  const target = playingTask.item;
-                  closePlayer();
-                  openTrimModal(target, Math.round(startSec * 1000), Math.round(endSec * 1000));
-                }
-              : undefined
-          }
+          initialClipOpen={playingTask.openClip}
           extraActions={[
             ...(isReplay
               ? [
@@ -2199,172 +2143,6 @@ export default function DownloadScreen() {
           }}
         />
       ) : null}
-
-      {trimTask
-        ? (() => {
-            const trimContent = (
-              <>
-                <View style={styles.trimHeader}>
-                  <Text style={[styles.trimTitle, { color: palette.label }]}>
-                    {t('无损切片导出')}
-                  </Text>
-                  <LiquidGlassCloseButton
-                    onPress={() => {
-                      if (!trimBusy) setTrimTask(null);
-                    }}
-                  />
-                </View>
-                <Text style={[styles.trimSub, { color: palette.labelSecondary }]} numberOfLines={2}>
-                  {stripMediaExtension(trimTask.name)}
-                </Text>
-                <View style={styles.trimFieldRow}>
-                  <Text style={[styles.trimFieldLabel, { color: palette.labelSecondary }]}>
-                    {t('开始时间')}
-                  </Text>
-                  <View style={styles.trimInputGroup}>
-                    <ScalePressable
-                      onPress={() => shiftTrimInput('start', -10_000)}
-                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                    >
-                      <Text style={[styles.trimStepText, { color: palette.label }]}>-10s</Text>
-                    </ScalePressable>
-                    <TextInput
-                      style={[
-                        styles.trimInput,
-                        { color: palette.label, backgroundColor: palette.fill2 },
-                      ]}
-                      value={trimStartText}
-                      onChangeText={setTrimStartText}
-                      placeholder="00:00"
-                      placeholderTextColor={palette.labelTertiary}
-                    />
-                    <ScalePressable
-                      onPress={() => shiftTrimInput('start', 10_000)}
-                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                    >
-                      <Text style={[styles.trimStepText, { color: palette.label }]}>+10s</Text>
-                    </ScalePressable>
-                  </View>
-                </View>
-                <View style={styles.trimFieldRow}>
-                  <Text style={[styles.trimFieldLabel, { color: palette.labelSecondary }]}>
-                    {t('结束时间')}
-                  </Text>
-                  <View style={styles.trimInputGroup}>
-                    <ScalePressable
-                      onPress={() => shiftTrimInput('end', -10_000)}
-                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                    >
-                      <Text style={[styles.trimStepText, { color: palette.label }]}>-10s</Text>
-                    </ScalePressable>
-                    <TextInput
-                      style={[
-                        styles.trimInput,
-                        { color: palette.label, backgroundColor: palette.fill2 },
-                      ]}
-                      value={trimEndText}
-                      onChangeText={setTrimEndText}
-                      placeholder="01:00"
-                      placeholderTextColor={palette.labelTertiary}
-                    />
-                    <ScalePressable
-                      onPress={() => shiftTrimInput('end', 10_000)}
-                      style={[styles.trimStepBtn, { backgroundColor: palette.fill2 }]}
-                    >
-                      <Text style={[styles.trimStepText, { color: palette.label }]}>+10s</Text>
-                    </ScalePressable>
-                  </View>
-                </View>
-                <Text style={[styles.trimHint, { color: palette.labelTertiary }]}>
-                  {t('直接重封装原流音视频轨，不重编码；实际起点会自动对齐最近关键帧')}
-                </Text>
-                {trimResult ? (
-                  <View style={[styles.trimResultBox, { backgroundColor: palette.tintSoft }]}>
-                    <Text
-                      style={[styles.trimResultText, { color: palette.tint }]}
-                      numberOfLines={2}
-                    >
-                      {trimResult.fileName} · {formatBytes(trimResult.sizeBytes)}
-                    </Text>
-                    <TouchableOpacity
-                      style={[styles.trimShareBtn, { backgroundColor: palette.tint }]}
-                      onPress={() => {
-                        void Sharing.shareAsync(trimResult.cacheUri, {
-                          mimeType: 'video/mp4',
-                        }).catch(() => {});
-                      }}
-                    >
-                      <Text style={[styles.trimShareText, { color: palette.onTint }]}>
-                        {t('分享切片')}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-                <TouchableOpacity
-                  style={[
-                    styles.trimExportBtn,
-                    { backgroundColor: palette.tint, opacity: trimBusy ? 0.65 : 1 },
-                  ]}
-                  disabled={trimBusy}
-                  onPress={() => void runTrimExport()}
-                >
-                  {trimBusy ? (
-                    <ActivityIndicator size="small" color={palette.onTint} />
-                  ) : (
-                    <Text style={[styles.trimExportText, { color: palette.onTint }]}>
-                      {t('开始无损导出')}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </>
-            );
-            if (Platform.OS === 'ios') {
-              return (
-                <IosLiquidSheet
-                  visible
-                  onClose={() => {
-                    if (!trimBusy) setTrimTask(null);
-                  }}
-                >
-                  {trimContent}
-                </IosLiquidSheet>
-              );
-            }
-            return (
-              <Modal
-                visible
-                transparent
-                statusBarTranslucent
-                navigationBarTranslucent
-                presentationStyle="overFullScreen"
-                animationType="slide"
-                onRequestClose={() => {
-                  if (!trimBusy) setTrimTask(null);
-                }}
-              >
-                <KeyboardAvoidingView behavior="height" style={styles.trimShade}>
-                  <Pressable
-                    style={StyleSheet.absoluteFill}
-                    onPress={() => {
-                      if (!trimBusy) setTrimTask(null);
-                    }}
-                  />
-                  <View
-                    style={[
-                      styles.trimSheet,
-                      {
-                        backgroundColor: palette.surface,
-                        paddingBottom: Math.max(insets.bottom, 18),
-                      },
-                    ]}
-                  >
-                    {trimContent}
-                  </View>
-                </KeyboardAvoidingView>
-              </Modal>
-            );
-          })()
-        : null}
     </View>
   );
 }
@@ -2599,124 +2377,5 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-
-  trimShade: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.52)',
-    justifyContent: 'flex-end',
-  },
-  trimSheet: {
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
-    borderCurve: 'continuous',
-    paddingHorizontal: 16,
-    paddingTop: 14,
-  },
-  trimHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  trimTitle: {
-    fontSize: 16,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-  },
-  trimSub: {
-    fontSize: 13,
-    fontFamily: fontFamily.system,
-    marginBottom: 14,
-  },
-  trimFieldRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-    gap: 10,
-  },
-  trimFieldLabel: {
-    fontSize: 13,
-    fontFamily: fontFamily.system,
-    fontWeight: '600',
-    minWidth: 64,
-  },
-  trimInputGroup: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  trimStepBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-  },
-  trimStepText: {
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  trimInput: {
-    flex: 1,
-    height: 38,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-    paddingHorizontal: 10,
-    textAlign: 'center',
-    fontSize: 14,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  trimHint: {
-    fontSize: 11.5,
-    fontFamily: fontFamily.system,
-    lineHeight: 16,
-    marginBottom: 12,
-  },
-  trimResultBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    marginBottom: 12,
-  },
-  trimResultText: {
-    flex: 1,
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    fontWeight: '600',
-  },
-  trimShareBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-  },
-  trimShareText: {
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-  },
-  trimExportBtn: {
-    height: 44,
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  trimExportText: {
-    fontSize: 14,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
   },
 });

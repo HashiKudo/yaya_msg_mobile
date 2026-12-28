@@ -75,6 +75,14 @@ object NimQChatHub {
       }
     }
 
+    override fun onNimKicked(clientType: Int, detail: String?) {
+      val currentOwner = owner ?: return
+      if (currentOwner !== synchronized(lock) { client }) return
+      for (l in listeners) {
+        runCatching { l.onNimKicked(clientType, detail) }
+      }
+    }
+
     override fun onMessage(message: NimQChatMessage) {
       val currentOwner = owner ?: return
       if (currentOwner !== synchronized(lock) { client }) return
@@ -122,7 +130,7 @@ object NimQChatHub {
           currentAppKey == appKey &&
           currentAccount == account &&
           currentToken == token
-      if (sameCredentials && isReusableState(lastQChatState)) {
+      if (sameCredentials && (isReusableState(lastQChatState) || lastNimState == "connected")) {
         existing!!.setHeartbeatIntervalMs(HEARTBEAT_FOREGROUND_MS)
         oldClient = null
         newClient = null
@@ -156,9 +164,11 @@ object NimQChatHub {
     }
 
     if (reusedClient != null && reusedState != null && reusedNimState != null) {
-      if (reusedState.first != "connected") {
-        reusedClient.nudgeReconnect(resetBackoff = true)
-      } else {
+      val nimAliveNow = reusedClient.isNimConnected()
+      if (reusedState.first != "connected" || !nimAliveNow) {
+        reusedClient.nudgeReconnect(resetBackoff = true, forceAfterKick = true)
+      }
+      if (reusedState.first == "connected") {
         val pendingDesired = synchronized(lock) { desiredServerIds.toList() }
         if (pendingDesired.isNotEmpty()) {
           Thread({
@@ -171,9 +181,17 @@ object NimQChatHub {
           }, "nim-hub-fg-resub").also { it.isDaemon = true; it.start() }
         }
       }
+      val replayNimState =
+        if (reusedNimState.first == "connected" && !nimAliveNow) {
+          "reconnecting" to reusedNimState.second
+        } else if (reusedNimState.first != "connected" && nimAliveNow) {
+          "connected" to null
+        } else {
+          reusedNimState
+        }
       main.post {
         if (listeners.contains(listener)) {
-          runCatching { listener.onNimStatus(reusedNimState.first, reusedNimState.second) }
+          runCatching { listener.onNimStatus(replayNimState.first, replayNimState.second) }
           runCatching { listener.onStatus(reusedState.first, reusedState.second) }
         }
       }
@@ -391,6 +409,20 @@ object NimQChatHub {
     return active.getRTCChannelOnlineMembers(serverId, channelId)
   }
 
+  fun getHistoryMessages(
+    serverId: String,
+    channelId: String,
+    beginTime: Long = 0L,
+    endTime: Long = 0L,
+    excludeMsgId: String? = null,
+    limit: Int = 100,
+    reverse: Boolean = false,
+  ): List<NimQChatMessage> {
+    val active = synchronized(lock) { client }
+      ?: throw IllegalStateException("成员房间尚未连接")
+    return active.getHistoryMessages(serverId, channelId, beginTime, endTime, excludeMsgId, limit, reverse)
+  }
+
   fun isQChatConnected(): Boolean = synchronized(lock) { client?.isQChatConnected() == true }
 
   fun isNimConnected(): Boolean = synchronized(lock) { client?.isNimConnected() == true }
@@ -401,7 +433,7 @@ object NimQChatHub {
     if (client == null) "disconnected" to "disconnected" else lastQChatState to lastNimState
   }
 
-  fun nudgeReconnect(resetBackoff: Boolean = false) {
+  fun nudgeReconnect(resetBackoff: Boolean = false, forceAfterKick: Boolean = false) {
     val active: NimQChatClient?
     var created: NimQChatClient? = null
     synchronized(lock) {
@@ -435,6 +467,6 @@ object NimQChatHub {
       created!!.connect()
       return
     }
-    active?.nudgeReconnect(resetBackoff)
+    active?.nudgeReconnect(resetBackoff, forceAfterKick)
   }
 }

@@ -33,24 +33,48 @@ import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
 import com.google.android.exoplayer2.video.VideoSize;
 
 import java.lang.ref.WeakReference;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class LiveExoView extends FrameLayout {
-  private static volatile WeakReference<LiveExoView> sActiveInstance = null;
+  private static final CopyOnWriteArrayList<WeakReference<LiveExoView>> sActiveInstances =
+      new CopyOnWriteArrayList<>();
+
+  private static void pruneInstances() {
+    for (WeakReference<LiveExoView> ref : sActiveInstances) {
+      if (ref.get() == null) {
+        sActiveInstances.remove(ref);
+      }
+    }
+  }
 
   @Nullable
   public static LiveExoView getActiveInstance() {
-    WeakReference<LiveExoView> ref = sActiveInstance;
-    return ref != null ? ref.get() : null;
+    for (int i = sActiveInstances.size() - 1; i >= 0; i--) {
+      LiveExoView v = sActiveInstances.get(i).get();
+      if (v != null && !v.released) {
+        return v;
+      }
+    }
+    return null;
   }
 
   private static void markActiveInstance(@Nullable LiveExoView view) {
-    sActiveInstance = view == null ? null : new WeakReference<>(view);
+    if (view == null) return;
+    pruneInstances();
+    for (WeakReference<LiveExoView> ref : sActiveInstances) {
+      if (ref.get() == view) {
+        sActiveInstances.remove(ref);
+      }
+    }
+    sActiveInstances.add(new WeakReference<>(view));
   }
 
   private static void clearActiveInstance(LiveExoView view) {
-    WeakReference<LiveExoView> ref = sActiveInstance;
-    if (ref != null && ref.get() == view) {
-      sActiveInstance = null;
+    for (WeakReference<LiveExoView> ref : sActiveInstances) {
+      LiveExoView v = ref.get();
+      if (v == null || v == view) {
+        sActiveInstances.remove(ref);
+      }
     }
   }
 
@@ -232,6 +256,7 @@ public class LiveExoView extends FrameLayout {
   }
 
   public void setAudioOnly(boolean audioOnly) {
+    if (released) return;
     if (this.audioOnly == audioOnly) return;
     this.audioOnly = audioOnly;
     applyAudioOnlyPresentation();
@@ -430,7 +455,6 @@ public class LiveExoView extends FrameLayout {
     if (released) return;
     if (retryCount >= MAX_RETRY) {
       setStatus(reason);
-
       emitErrorToJs(reason);
       return;
     }
@@ -611,7 +635,9 @@ public class LiveExoView extends FrameLayout {
     }
     attachedDecorView = null;
     OnMicStreamHub.Companion.getShared().removeListener(hubListener);
-    clearActiveInstance(this);
+    if (released || player == null) {
+      clearActiveInstance(this);
+    }
     super.onDetachedFromWindow();
   }
 

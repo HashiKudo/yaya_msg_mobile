@@ -20,6 +20,7 @@ type RadioExoNativeModule = {
   precacheTracks?: (urlsJson: string, headersJson: string) => Promise<Record<string, unknown>>;
   removeCachedTrack?: (url: string) => Promise<Record<string, unknown>>;
   setMusicCacheLimitMb?: (mb: number) => void;
+  setR2MusicHeaders?: (userAgent: string, referer: string) => void;
   clearMusicCache?: () => Promise<Record<string, unknown>>;
   consumePendingOpenFullScreen?: () => Promise<boolean>;
 };
@@ -203,6 +204,14 @@ export function exoSetCacheLimitMb(mb: number): void {
   if (!IS_SUPPORTED_OS || !mod?.setMusicCacheLimitMb) return;
   try {
     mod.setMusicCacheLimitMb(Math.max(100, Math.min(2048, Math.round(mb))));
+  } catch {}
+}
+
+export function exoSetR2MusicHeaders(userAgent: string, referer: string): void {
+  const mod = getModule();
+  if (Platform.OS !== 'android' || !mod?.setR2MusicHeaders) return;
+  try {
+    mod.setR2MusicHeaders(String(userAgent || ''), String(referer || ''));
   } catch {}
 }
 

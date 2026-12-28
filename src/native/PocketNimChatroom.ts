@@ -231,8 +231,12 @@ export function onChatroomChannelMessage(
   });
 }
 
-export function onChatroomStatus(listener: (status: ChatroomNativeStatus) => void): () => void {
+export function onChatroomStatus(
+  listener: (status: ChatroomNativeStatus) => void,
+  roomId?: string,
+): () => void {
   return addChatroomListener('PocketNimChatroom:status', (e: any) => {
+    if (roomId && e?.roomId != null && String(e.roomId) !== roomId) return;
     listener({
       state: String(e?.state || 'idle') as ChatroomNativeState,
       detail: String(e?.detail || ''),
@@ -240,8 +244,12 @@ export function onChatroomStatus(listener: (status: ChatroomNativeStatus) => voi
   });
 }
 
-export function onChatroomMessage(listener: (message: ChatroomNativeMessage) => void): () => void {
+export function onChatroomMessage(
+  listener: (message: ChatroomNativeMessage) => void,
+  roomId?: string,
+): () => void {
   return addChatroomListener('PocketNimChatroom:message', (e: any) => {
+    if (roomId && e?.roomId != null && String(e.roomId) !== roomId) return;
     listener({
       uuid: String(e?.uuid || ''),
       msgType: Number(e?.msgType ?? -1),
@@ -267,8 +275,9 @@ export function onChatroomSendResult(
   });
 }
 
-export function onChatroomOnline(listener: (count: number) => void): () => void {
+export function onChatroomOnline(listener: (count: number) => void, roomId?: string): () => void {
   return addChatroomListener('PocketNimChatroom:online', (e: any) => {
+    if (roomId && e?.roomId != null && String(e.roomId) !== roomId) return;
     if (e?.count == null) return;
     const count = Number(e.count);
     if (Number.isInteger(count) && count >= 0) listener(count);

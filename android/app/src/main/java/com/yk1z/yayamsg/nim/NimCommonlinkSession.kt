@@ -26,6 +26,7 @@ class NimCommonlinkSession(
   private val endpoints: List<Pair<String, Int>> = listOf(host to port),
   private val loginPacketProvider: (() -> ByteArray)? = null,
   private val onLoginError: ((resultCode: Int) -> Boolean)? = null,
+  private val onSyncPacket: ((NimProtocol.Packet) -> Unit)? = null,
 ) {
 
   companion object {
@@ -45,6 +46,7 @@ class NimCommonlinkSession(
   @Volatile private var stopped = true
   @Volatile private var loggedIn = false
   @Volatile private var attemptHadSession = false
+  @Volatile private var sessionConnectedAt: Long = 0L
   @Volatile private var lastRxAt: Long = 0L
   @Volatile var heartbeatIntervalMs: Long = 15_000L
   private var serial = 1
@@ -56,7 +58,26 @@ class NimCommonlinkSession(
   @Volatile private var worker: Thread? = null
   private var reconnectAttempt = 0
   @Volatile private var resetBackoffOnWake = false
+  @Volatile private var sleepingInBackoff = false
   @Volatile private var fastRetryRequested = false
+  @Volatile private var kickBackoffMs: Long = 0L
+  @Volatile private var kickBackoffUntilMs: Long = 0L
+
+  fun applyKickBackoff(delayMs: Long) {
+    val clamped = delayMs.coerceAtLeast(1_000L)
+    fastRetryRequested = false
+    kickBackoffMs = maxOf(kickBackoffMs, clamped)
+    kickBackoffUntilMs = maxOf(kickBackoffUntilMs, System.currentTimeMillis() + clamped)
+  }
+
+  fun requestFastRetry() {
+    fastRetryRequested = true
+  }
+
+  fun forceClose() {
+    val currentSocket = synchronized(lock) { socket }
+    try { currentSocket?.close() } catch (_: Throwable) {}
+  }
 
   private fun post(block: () -> Unit) = main.post(block)
 
@@ -80,11 +101,19 @@ class NimCommonlinkSession(
     }
   }
 
-  fun nudgeReconnect(resetBackoff: Boolean = false) {
+  fun nudgeReconnect(resetBackoff: Boolean = false, forceAfterKick: Boolean = false) {
     if (destroyed.get() || stopped || loggedIn) return
+    if (forceAfterKick) {
+      kickBackoffUntilMs = 0L
+      kickBackoffMs = 0L
+    } else if (System.currentTimeMillis() < kickBackoffUntilMs) {
+      return
+    }
     if (resetBackoff) {
       resetBackoffOnWake = true
     }
+    // 仅在退避休眠期唤醒线程，避免打断正在进行的 TCP/TLS/登录握手导致 "thread interrupted"
+    if (!sleepingInBackoff) return
     val w = worker ?: return
     try {
       w.interrupt()
@@ -92,21 +121,27 @@ class NimCommonlinkSession(
   }
 
   fun destroy() {
-    destroyed.set(true)
-    stopped = true
-    loggedIn = false
-    val w = worker
-    worker = null
-    // Close the socket outside lock so a blocking out.write() unblocks immediately.
-    val currentSocket = socket
-    socket = null
-    output = null
+    val w: Thread?
+    val currentSocket: Socket?
+    synchronized(lock) {
+      destroyed.set(true)
+      stopped = true
+      loggedIn = false
+      w = worker
+      worker = null
+      // Clear references under lock; close the socket outside lock so a blocking out.write() unblocks immediately.
+      currentSocket = socket
+      socket = null
+      output = null
+      encryptor = null
+    }
     try { currentSocket?.close() } catch (_: Throwable) {}
     try { w?.interrupt() } catch (_: Throwable) {}
     rejectPending(IllegalStateException("云信连接已关闭"))
   }
 
   fun request(serviceId: Int, commandId: Int, body: ByteArray, timeoutMs: Long = 12_000): NimProtocol.Packet {
+    val sock: Socket
     val out: OutputStream
     val enc: NimProtocol.Rc4Stream
     val packetSerial: Int
@@ -114,6 +149,8 @@ class NimCommonlinkSession(
     val key: PendingKey
     synchronized(lock) {
       if (destroyed.get() || stopped || !loggedIn) throw IllegalStateException("云信尚未登录完成")
+      sock = socket ?: throw IllegalStateException("云信连接尚未就绪")
+      if (sock.isClosed) throw IllegalStateException("云信连接尚未就绪")
       out = output ?: throw IllegalStateException("云信连接尚未就绪")
       enc = encryptor ?: throw IllegalStateException("云信连接尚未就绪")
       packetSerial = nextSerial()
@@ -124,7 +161,9 @@ class NimCommonlinkSession(
     var result: NimProtocol.Packet? = null
     var failure: Throwable? = null
     synchronized(lock) {
-      if (destroyed.get() || stopped || !loggedIn) throw IllegalStateException("云信尚未登录完成")
+      if (destroyed.get() || stopped || !loggedIn || socket !== sock || sock.isClosed) {
+        throw IllegalStateException("云信尚未登录完成")
+      }
       pending[key] = Pending(
         System.currentTimeMillis() + timeoutMs,
         { p -> result = p; block.countDown() },
@@ -133,6 +172,9 @@ class NimCommonlinkSession(
     }
     try {
       synchronized(lock) {
+        if (destroyed.get() || stopped || !loggedIn || socket !== sock || sock.isClosed || output !== out || encryptor !== enc) {
+          throw IllegalStateException("$tag 连接已断开")
+        }
         out.write(enc.apply(packet))
         out.flush()
       }
@@ -149,9 +191,13 @@ class NimCommonlinkSession(
   }
 
   fun writeRaw(packet: ByteArray) {
-    val out = output ?: return
-    val enc = encryptor ?: return
     synchronized(lock) {
+      if (destroyed.get() || stopped || !loggedIn) return
+      val sock = socket ?: return
+      if (sock.isClosed) return
+      val out = output ?: return
+      val enc = encryptor ?: return
+      if (socket !== sock || output !== out || encryptor !== enc) return
       out.write(enc.apply(packet))
       out.flush()
     }
@@ -226,7 +272,7 @@ class NimCommonlinkSession(
             hadSession = true
             break
           }
-          if (fastRetryRequested) {
+          if (fastRetryRequested || kickBackoffMs > 0L) {
             break
           }
           Log.w("NimCommonlink", "[$tag] candidate ${target.first}:${target.second} failed: ${t.message}")
@@ -236,14 +282,27 @@ class NimCommonlinkSession(
       loggedIn = false
       val fastRetry = fastRetryRequested
       fastRetryRequested = false
+      val pendingKickDelay = kickBackoffMs
+      kickBackoffMs = 0L
+      val sessionDurationMs = if (sessionConnectedAt > 0L) System.currentTimeMillis() - sessionConnectedAt else 0L
+      sessionConnectedAt = 0L
       roundError?.let { t ->
         post { onStatus("error", "$tag: ${t.message ?: t.javaClass.simpleName}") }
       }
       rejectPending(IllegalStateException("$tag 连接已断开"))
       post { onStatus("reconnecting", roundError?.message) }
-      if (hadSession || fastRetry) reconnectAttempt = 0
-      val delay = if (fastRetry) 400L else min(30_000L, 1000L * (1 shl min(reconnectAttempt, 5)))
+      if (fastRetry) {
+        reconnectAttempt = 0
+      } else if (hadSession && sessionDurationMs >= 15_000L && pendingKickDelay <= 0L) {
+        reconnectAttempt = 0
+      }
+      val baseDelay = if (fastRetry) 400L else min(30_000L, 1000L * (1 shl min(reconnectAttempt, 5)))
+      val delay = if (pendingKickDelay > 0L) maxOf(baseDelay, pendingKickDelay) else baseDelay
+      if (pendingKickDelay > 0L) {
+        kickBackoffUntilMs = maxOf(kickBackoffUntilMs, System.currentTimeMillis() + delay)
+      }
       if (!fastRetry) reconnectAttempt += 1
+      sleepingInBackoff = true
       try {
         Thread.sleep(delay)
       } catch (_: InterruptedException) {
@@ -253,6 +312,11 @@ class NimCommonlinkSession(
           reconnectAttempt = 0
         }
         continue
+      } finally {
+        sleepingInBackoff = false
+        if (System.currentTimeMillis() >= kickBackoffUntilMs) {
+          kickBackoffUntilMs = 0L
+        }
       }
     }
     post { onStatus("disconnected", null) }
@@ -290,6 +354,7 @@ class NimCommonlinkSession(
       var totalRead = 0L
       val chunk = ByteArray(8192)
       var lastHeartbeat = System.currentTimeMillis()
+      var currentSoTimeout = 1_000
 
       while (!stopped && !destroyed.get()) {
         val now = System.currentTimeMillis()
@@ -303,10 +368,15 @@ class NimCommonlinkSession(
         if (loggedIn && now - lastHeartbeat >= hbInterval) {
           lastHeartbeat = now
           synchronized(lock) {
-            out.write(encryptor!!.apply(NimProtocol.makePacket(1, 2, nextSerial())))
+            val enc = encryptor
+            if (destroyed.get() || stopped || socket !== sock || sock.isClosed || enc == null) {
+              throw IOException("$tag 连接已关闭")
+            }
+            out.write(enc.apply(NimProtocol.makePacket(1, 2, nextSerial())))
             out.flush()
           }
         }
+        var earliestPendingMs = Long.MAX_VALUE
         synchronized(lock) {
           val iterator = pending.entries.iterator()
           while (iterator.hasNext()) {
@@ -314,8 +384,32 @@ class NimCommonlinkSession(
             if (entry.value.deadline < now) {
               iterator.remove()
               entry.value.reject(IllegalStateException("$tag 请求超时"))
+            } else {
+              val rem = entry.value.deadline - now
+              if (rem < earliestPendingMs) earliestPendingMs = rem
             }
           }
+        }
+
+        val desiredTimeout = if (!loggedIn) {
+          1_000
+        } else {
+          var nextWakeMs = (lastHeartbeat + hbInterval - now).coerceAtLeast(500L)
+          if (lastRxAt > 0L) {
+            val nextHbTimeoutMs = (lastRxAt + hbTimeoutMs - now).coerceAtLeast(500L)
+            if (nextHbTimeoutMs < nextWakeMs) nextWakeMs = nextHbTimeoutMs
+          }
+          if (earliestPendingMs < Long.MAX_VALUE) {
+            val pendingWake = earliestPendingMs.coerceIn(500L, 2_000L)
+            if (pendingWake < nextWakeMs) nextWakeMs = pendingWake
+          }
+          nextWakeMs.coerceIn(500L, 60_000L).toInt()
+        }
+        if (desiredTimeout != currentSoTimeout) {
+          try {
+            sock.soTimeout = desiredTimeout
+            currentSoTimeout = desiredTimeout
+          } catch (_: Throwable) {}
         }
 
         val read = try {
@@ -360,7 +454,11 @@ class NimCommonlinkSession(
               if (!loginSent) {
                 loginSent = true
                 synchronized(lock) {
-                  out.write(encryptor!!.apply(activeLoginPacket))
+                  val enc = encryptor
+                  if (destroyed.get() || stopped || socket !== sock || sock.isClosed || enc == null) {
+                    throw IOException("$tag 连接已关闭")
+                  }
+                  out.write(enc.apply(activeLoginPacket))
                   out.flush()
                 }
               }
@@ -381,7 +479,8 @@ class NimCommonlinkSession(
                 loggedIn = true
                 attemptHadSession = true
                 becameLoggedIn = true
-                reconnectAttempt = 0
+                sessionConnectedAt = System.currentTimeMillis()
+                kickBackoffUntilMs = 0L
 
                 post { onConnected() }
               }
@@ -393,6 +492,7 @@ class NimCommonlinkSession(
                 waiting.resolve(packet)
                 continue
               }
+              try { onSyncPacket?.invoke(packet) } catch (_: Throwable) {}
               post { onPacket(packet) }
             }
           }
@@ -405,6 +505,7 @@ class NimCommonlinkSession(
         if (socket === sock) {
           socket = null
           output = null
+          encryptor = null
         }
       }
     }

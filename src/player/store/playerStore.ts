@@ -67,10 +67,12 @@ interface PlayerState {
   danmakuOn: boolean;
   hideEnter: boolean;
   hideEffects: boolean;
+  showPkScores: boolean;
   tabletopFill: boolean;
   tabletopMoreNonce: number;
   abLoopStart: number | null;
   abLoopEnd: number | null;
+  clipPreview: Pick<PlayerState, 'position' | 'state' | 'abLoopStart' | 'abLoopEnd'> | null;
 
   open: (source: PlayerSource, meta?: PlayerMeta, danmaku?: DanmakuSource) => void;
   close: () => void;
@@ -105,6 +107,9 @@ interface PlayerState {
   toggleDanmaku: () => void;
   toggleEnter: () => void;
   toggleEffects: () => void;
+  togglePkScores: () => void;
+  beginClipPreview: () => void;
+  endClipPreview: (openToken: number) => void;
   toggleTabletopFill: () => void;
   openTabletopMore: () => void;
   setAbLoopStart: (t: number | null) => void;
@@ -124,6 +129,17 @@ export function kernelForSource(source: PlayerSource): 'exo' | 'native' {
   if (isRtmpUrl(u)) return 'exo';
   if (u.includes('.flv')) return 'exo';
   return 'native';
+}
+
+function pendingSeek(s: PlayerState, seekTarget: number) {
+  return {
+    ended: false,
+    seekTarget,
+    seekNonce: s.seekNonce + 1,
+    stickyFrom: s.position,
+    stickyTarget: seekTarget,
+    stickyUntil: Date.now() + 1500,
+  };
 }
 
 export const usePlayerStore = create<PlayerState>((set) => ({
@@ -164,10 +180,12 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   danmakuOn: true,
   hideEnter: false,
   hideEffects: false,
+  showPkScores: false,
   tabletopFill: false,
   tabletopMoreNonce: 0,
   abLoopStart: null,
   abLoopEnd: null,
+  clipPreview: null,
 
   open: (source, meta = { title: '' }, danmaku = { type: 'none' }) => {
     try {
@@ -204,10 +222,12 @@ export const usePlayerStore = create<PlayerState>((set) => ({
         detectedAspect: null,
         firstFrameUrl: '',
         seekTarget: 0,
+        stickyUntil: 0,
         danmakuOn: true,
         tabletopMoreNonce: 0,
         abLoopStart: null,
         abLoopEnd: null,
+        clipPreview: null,
         openToken: s.openToken + 1,
         candidateUrls: urls,
         candidateIndex: 0,
@@ -226,6 +246,8 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       danmaku: { type: 'none' },
       state: 'idle',
       ended: false,
+      seekTarget: 0,
+      stickyUntil: 0,
       position: 0,
       duration: 0,
       error: '',
@@ -239,6 +261,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
       tabletopMoreNonce: 0,
       abLoopStart: null,
       abLoopEnd: null,
+      clipPreview: null,
     });
   },
 
@@ -290,15 +313,7 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   markFirstFrame: (url) =>
     set((s) => (!url || s.firstFrameUrl === url ? s : { firstFrameUrl: url })),
 
-  setSeekTarget: (seekTarget) =>
-    set((s) => ({
-      ended: false,
-      seekTarget,
-      seekNonce: s.seekNonce + 1,
-      stickyFrom: s.position,
-      stickyTarget: seekTarget,
-      stickyUntil: Date.now() + 1500,
-    })),
+  setSeekTarget: (seekTarget) => set((s) => pendingSeek(s, seekTarget)),
 
   clearSeekTarget: () => set({ seekTarget: 0 }),
   markSeekIssued: (target) =>
@@ -320,14 +335,39 @@ export const usePlayerStore = create<PlayerState>((set) => ({
   toggleEnter: () =>
     set((s) => {
       const hideEnter = !s.hideEnter;
-      persistPrefs(hideEnter, s.hideEffects);
+      persistPrefs(hideEnter, s.hideEffects, s.showPkScores);
       return { hideEnter };
+    }),
+  togglePkScores: () =>
+    set((s) => {
+      const showPkScores = !s.showPkScores;
+      persistPrefs(s.hideEnter, s.hideEffects, showPkScores);
+      return { showPkScores };
     }),
   toggleEffects: () =>
     set((s) => {
       const hideEffects = !s.hideEffects;
-      persistPrefs(s.hideEnter, hideEffects);
+      persistPrefs(s.hideEnter, hideEffects, s.showPkScores);
       return { hideEffects };
+    }),
+  beginClipPreview: () =>
+    set((s) => {
+      if (s.clipPreview || s.source?.kind !== 'vod') return s;
+      const { position, state, abLoopStart, abLoopEnd } = s;
+      return { clipPreview: { position, state, abLoopStart, abLoopEnd } };
+    }),
+  endClipPreview: (openToken) =>
+    set((s) => {
+      const saved = s.clipPreview;
+      if (!saved || s.openToken !== openToken) return s;
+      return {
+        clipPreview: null,
+        abLoopStart: saved.abLoopStart,
+        abLoopEnd: saved.abLoopEnd,
+        state: saved.state === 'paused' && s.state === 'playing' ? 'paused' : s.state,
+        position: saved.position,
+        ...pendingSeek(s, saved.position),
+      };
     }),
   toggleTabletopFill: () => set((s) => ({ tabletopFill: !s.tabletopFill })),
   openTabletopMore: () => set((s) => ({ tabletopMoreNonce: s.tabletopMoreNonce + 1 })),
@@ -357,8 +397,10 @@ export const usePlayerStore = create<PlayerState>((set) => ({
 const PREFS_KEY = 'yaya_player_prefs_v1';
 let prefsHydrated = false;
 
-function persistPrefs(hideEnter: boolean, hideEffects: boolean) {
-  AsyncStorage.setItem(PREFS_KEY, JSON.stringify({ hideEnter, hideEffects })).catch(() => {});
+function persistPrefs(hideEnter: boolean, hideEffects: boolean, showPkScores: boolean) {
+  AsyncStorage.setItem(PREFS_KEY, JSON.stringify({ hideEnter, hideEffects, showPkScores })).catch(
+    () => {},
+  );
 }
 
 export async function loadPlayerPrefs() {
@@ -370,6 +412,7 @@ export async function loadPlayerPrefs() {
     const p = JSON.parse(raw);
     usePlayerStore.setState({
       ...(typeof p?.hideEnter === 'boolean' ? { hideEnter: p.hideEnter } : null),
+      showPkScores: p?.showPkScores === true,
       ...(typeof p?.hideEffects === 'boolean' ? { hideEffects: p.hideEffects } : null),
     });
   } catch {}

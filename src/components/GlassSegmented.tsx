@@ -253,8 +253,8 @@ export function GlassSegmented<T extends string>({
 
   const composedGesture = useMemo(() => {
     return Gesture.Pan()
-      .activeOffsetX([-3, 3])
-      .failOffsetY([-14, 14])
+      .activeOffsetX([-12, 12])
+      .failOffsetY([-10, 10])
       .onStart((e) => {
         'worklet';
         const cw = cellWSV.value;
@@ -297,14 +297,18 @@ export function GlassSegmented<T extends string>({
         draggingSV.value = false;
         dragScaleSV.value = withSpring(1, SEGMENT_SPRING);
         transitSV.value = withTiming(0, { duration: 220 });
-        runOnJS(markPanEnded)();
         if (cw <= 0 || n <= 0) return;
         const curIdx = idxSV.value;
         if (!success) {
           posSV.value = withSpring(curIdx * cw, SEGMENT_SPRING);
           return;
         }
-        let h = Math.min(n - 1, Math.max(0, Math.round(posSV.value / cw)));
+        if (Math.abs(e.translationX) >= 8) {
+          runOnJS(markPanEnded)();
+        }
+        let h = followFingerSV.value
+          ? Math.min(n - 1, Math.max(0, Math.floor((e.x - pad) / cw)))
+          : Math.min(n - 1, Math.max(0, Math.round(posSV.value / cw)));
 
         if (
           !followFingerSV.value &&
@@ -417,8 +421,9 @@ export function GlassSegmented<T extends string>({
             <Pressable
               key={o.key}
               onPress={() => handleCellPress(i)}
+              pressRetentionOffset={16}
               style={styles.cell}
-              hitSlop={{ top: 4, bottom: 4, left: 0, right: 0 }}
+              hitSlop={{ top: 6, bottom: 6, left: 0, right: 0 }}
               accessible
               accessibilityRole="button"
               accessibilityLabel={o.label}

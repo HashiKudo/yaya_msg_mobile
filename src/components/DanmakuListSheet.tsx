@@ -658,6 +658,7 @@ export function DanmakuListSheet({
               maxToRenderPerBatch={16}
               windowSize={9}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
               onScrollBeginDrag={() => follow && toggleFollow()}
               ListEmptyComponent={
                 <Text style={[styles.empty, { color: iosGlassInk, opacity: 0.68 }]}>

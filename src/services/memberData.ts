@@ -9,7 +9,7 @@ import {
 } from '../utils/members';
 import { Member } from '../types';
 import { useMemberStore } from '../store';
-import { MEMBERS_URL, MEMBERS_URL_SELF_LIST } from '../constants';
+import { MEMBERS_URL_SELF_LIST } from '../constants';
 import { fetchWithTimeout } from '../utils/network';
 import pocketApi from '../api/pocket48';
 import { logInfo, logWarn } from '../utils/runtimeLog';
@@ -154,14 +154,6 @@ function extractStarMemberVisuals(res: any): {
   return { byTeamId, byTeamName, byMemberId };
 }
 
-const UPSTREAM_DB_HEADERS = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-  Referer: 'https://gnz.hk/database',
-  Accept: 'application/json, text/plain, */*',
-  'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-};
-
 function countMapping(list: Member[]): { channel: number; yklz: number; server: number } {
   let channel = 0,
     yklz = 0,
@@ -289,8 +281,8 @@ function sampleKeys(list: any[], label: string) {
   );
 }
 
-async function fetchYk1zDb(): Promise<{ members: Member[]; updatedAt: number }> {
-  const sources = [MEMBERS_URL, ...MEMBERS_URL_SELF_LIST].filter(Boolean);
+async function fetchSelfMemberDb(): Promise<{ members: Member[]; updatedAt: number }> {
+  const sources = MEMBERS_URL_SELF_LIST.filter(Boolean);
   let previousUpdatedAt = (await getMemberDataMeta())?.sourceUpdatedAt || 0;
   if (!previousUpdatedAt) {
     try {
@@ -304,20 +296,22 @@ async function fetchYk1zDb(): Promise<{ members: Member[]; updatedAt: number }> 
     } catch {}
   }
   let lastErr: any = null;
-  for (const url of sources) {
-    const isMirror = MEMBERS_URL_SELF_LIST.includes(url);
+  for (let idx = 0; idx < sources.length; idx += 1) {
+    const url = sources[idx];
+    const isPrimary = idx === 0;
     try {
       const res = await fetchWithTimeout(
         `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`,
         {
           method: 'GET',
-          headers: isMirror ? { Accept: 'application/json' } : UPSTREAM_DB_HEADERS,
+          headers: { Accept: 'application/json' },
         },
-        isMirror ? 8000 : 3500,
+        isPrimary ? 6000 : 8000,
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = parseMaybeJson(await res.text());
-      const parsedTime = isMirror ? Date.parse(String(json?.updatedAt || '')) : NaN;
+      if (!json || typeof json !== 'object') throw new Error('成员库格式无效');
+      const parsedTime = Date.parse(String(json?.updatedAt || ''));
       const updatedAt =
         Number.isFinite(parsedTime) && parsedTime <= Date.now() + 86400000 ? parsedTime : 0;
 
@@ -341,13 +335,12 @@ async function fetchYk1zDb(): Promise<{ members: Member[]; updatedAt: number }> 
         if (raw && !raw.channelId) m.channelId = '';
       }
       logInfo(
-        `[memberData] 成员库拉取成功：${members.length} 位（源 ${MEMBERS_URL_SELF_LIST.includes(url) ? '自建镜像' : '上游 yk1z'} · ${url.split('/')[2]}）`,
+        `[memberData] 成员库拉取成功：${members.length} 位（源 ${isPrimary ? '自建主源' : '备用镜像'} · ${url.split('/')[2]}）`,
         'memberData',
       );
       return { members, updatedAt };
     } catch (e: any) {
       lastErr = e;
-
       logInfo(`[memberData] 成员库源失败（${url}）：${e?.message || String(e)}`, 'memberData');
     }
   }
@@ -355,13 +348,16 @@ async function fetchYk1zDb(): Promise<{ members: Member[]; updatedAt: number }> 
   throw lastErr || new Error('成员库拉取失败');
 }
 
-let lastDbSourceOk = true;
-let lastDbSourceUpdatedAt = 0;
+interface FetchOfficialMembersResult {
+  members: Member[];
+  dbSourceOk: boolean;
+  dbSourceUpdatedAt: number;
+}
 
-export async function fetchOfficialMembers(): Promise<Member[]> {
+async function fetchOfficialMembersInternal(): Promise<FetchOfficialMembersResult> {
   const [dbSettled, catalogSettled, mapSettled, starListSettled, accidSettled] =
     await Promise.allSettled([
-      fetchYk1zDb(),
+      fetchSelfMemberDb(),
       pocketApi.getGroupTeamStar(),
       pocketApi.getStarServerMap(),
       typeof pocketApi.getStarMemberList === 'function'
@@ -369,8 +365,8 @@ export async function fetchOfficialMembers(): Promise<Member[]> {
         : Promise.resolve(null),
       syncStarAccids(),
     ]);
-  lastDbSourceOk = dbSettled.status === 'fulfilled';
-  lastDbSourceUpdatedAt = dbSettled.status === 'fulfilled' ? dbSettled.value.updatedAt : 0;
+  const dbSourceOk = dbSettled.status === 'fulfilled';
+  const dbSourceUpdatedAt = dbSettled.status === 'fulfilled' ? dbSettled.value.updatedAt : 0;
 
   let dbMembers: Member[] = dbSettled.status === 'fulfilled' ? dbSettled.value.members : [];
   if (!dbMembers.length) {
@@ -689,12 +685,11 @@ export async function fetchOfficialMembers(): Promise<Member[]> {
     );
   }
 
-  try {
-    await hydrateRoomMap();
-    seedRoomMapFromMembers(members);
-  } catch (e: any) {
-    logWarn(`[memberData] 房间映射缓存预热失败：${e?.message || String(e)}`, 'memberData');
-  }
+  return { members, dbSourceOk, dbSourceUpdatedAt };
+}
+
+export async function fetchOfficialMembers(): Promise<Member[]> {
+  const { members } = await fetchOfficialMembersInternal();
   return members;
 }
 
@@ -710,27 +705,25 @@ async function persist(
     source,
     sourceUpdatedAt,
   };
-  await Promise.all([
-    AsyncStorage.setItem(
-      CACHE_KEY,
-      JSON.stringify({
-        members,
-        ...meta,
-      }),
-    ),
-    AsyncStorage.setItem(MEMBER_META_KEY, JSON.stringify(meta)),
-  ]);
+  await AsyncStorage.setItem(
+    CACHE_KEY,
+    JSON.stringify({
+      members,
+      ...meta,
+    }),
+  );
+  await AsyncStorage.setItem(MEMBER_META_KEY, JSON.stringify(meta));
 }
 
 async function runMemberDataUpdate(): Promise<MemberUpdateResult> {
-  const members = await fetchOfficialMembers();
+  const { members, dbSourceOk, dbSourceUpdatedAt } = await fetchOfficialMembersInternal();
 
   let prev: Member[] = [];
   try {
     prev = (await loadCachedMemberData()) ?? [];
   } catch {}
 
-  if (!lastDbSourceOk && prev.length) {
+  if (!dbSourceOk && prev.length) {
     logWarn(
       `[memberData] yk1z 成员库不可用 → 拒绝退化为「无房间映射」的官方目录（900 位），保留本地 ${prev.length} 位`,
       'memberData',
@@ -812,8 +805,8 @@ async function runMemberDataUpdate(): Promise<MemberUpdateResult> {
           (!e.yklzId || Number(m.yklzId) > Number(e.yklzId));
         const remoteIsNewerSmall =
           remoteHasLargerSmall &&
-          ((lastDbSourceUpdatedAt > 0 && e.verifiedAt < lastDbSourceUpdatedAt) ||
-            (lastDbSourceUpdatedAt === 0 && Date.now() - e.verifiedAt > 10 * 60 * 1000));
+          ((dbSourceUpdatedAt > 0 && e.verifiedAt < dbSourceUpdatedAt) ||
+            (dbSourceUpdatedAt === 0 && Date.now() - e.verifiedAt > 10 * 60 * 1000));
         m.channelId = e.channelId;
         m.serverId = e.serverId;
         if (e.yklzId && !remoteIsNewerSmall) m.yklzId = e.yklzId;
@@ -843,7 +836,7 @@ async function runMemberDataUpdate(): Promise<MemberUpdateResult> {
     );
   }
 
-  await persist(members, 'official', lastDbSourceUpdatedAt);
+  await persist(members, 'official', dbSourceUpdatedAt);
 
   try {
     await AsyncStorage.multiRemove(OLD_CACHE_KEYS);

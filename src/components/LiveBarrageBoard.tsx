@@ -4,6 +4,7 @@ import {
   Keyboard,
   Platform,
   PlatformColor,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -242,48 +243,56 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
             borderRadius={22}
             style={styles.pocketGlassInputWrap}
           >
-            <TextInput
-              style={[
-                styles.input,
-                { color: iosGlassInk, backgroundColor: 'transparent', borderColor: 'transparent' },
-                styles.pocketInput,
-                styles.pocketGlassInput,
-                draft ? styles.inputWithCounter : null,
-              ]}
-              value={draft}
-              onChangeText={setDraft}
-              placeholder={
-                ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
-              }
-              placeholderTextColor={iosGlassPlaceholder}
-              editable={!sending}
-              multiline={false}
-              numberOfLines={1}
-              onFocus={() => {
-                if (status === 'error' || status === 'closed' || status === 'idle') {
-                  try {
-                    retry();
-                  } catch {}
-                }
-              }}
-              maxLength={60}
-              returnKeyType="send"
-              enablesReturnKeyAutomatically
-              onSubmitEditing={() => {
-                if (ready && draft.trim() && !sending) {
-                  void handleSend();
-                } else if (status === 'error' || status === 'closed' || status === 'idle') {
-                  try {
-                    retry();
-                  } catch {}
-                }
-              }}
-            />
-            {draft ? (
-              <Text style={[styles.counterInline, { color: palette.labelSecondary }]}>
-                {draft.length}/60
-              </Text>
-            ) : null}
+            {!ready ? (
+              <Pressable
+                onPress={() => {
+                  Keyboard.dismiss();
+                  retry();
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={t('弹幕连接中，点此重连')}
+                style={[styles.inputPlaceholderBox, styles.pocketGlassInputPlaceholderBox]}
+              >
+                <Text
+                  style={[styles.pocketInputPlaceholderText, { color: iosGlassPlaceholder }]}
+                  numberOfLines={1}
+                >
+                  {t('弹幕连接中，点此重连')}
+                </Text>
+              </Pressable>
+            ) : (
+              <>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { color: iosGlassInk, backgroundColor: 'transparent', borderColor: 'transparent' },
+                    styles.pocketInput,
+                    styles.pocketGlassInput,
+                    draft ? styles.inputWithCounter : null,
+                  ]}
+                  value={draft}
+                  onChangeText={setDraft}
+                  placeholder={t(pocket ? '对成员说...' : '发条弹幕...')}
+                  placeholderTextColor={iosGlassPlaceholder}
+                  editable={!sending}
+                  multiline={false}
+                  numberOfLines={1}
+                  maxLength={60}
+                  returnKeyType="send"
+                  enablesReturnKeyAutomatically
+                  onSubmitEditing={() => {
+                    if (draft.trim() && !sending) {
+                      void handleSend();
+                    }
+                  }}
+                />
+                {draft ? (
+                  <Text style={[styles.counterInline, { color: palette.labelSecondary }]}>
+                    {draft.length}/60
+                  </Text>
+                ) : null}
+              </>
+            )}
           </LiquidGlassView>
           <TouchableOpacity onPress={handleSend} disabled={!canSendNow} activeOpacity={1}>
             <LiquidGlassView
@@ -308,47 +317,67 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
         </>
       ) : (
         <View style={styles.inputBoxWrap}>
-          <TextInput
-            style={[
-              styles.input,
-              { color: tone.primary, backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
-              pocket && styles.pocketInput,
-              draft || sending ? styles.inputWithAccessory : null,
-            ]}
-            value={draft}
-            onChangeText={setDraft}
-            placeholder={
-              ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
-            }
-            placeholderTextColor={tone.tertiary}
-            editable={!sending}
-            multiline={false}
-            numberOfLines={1}
-            onFocus={() => {
-              if (status === 'error' || status === 'closed' || status === 'idle') {
-                try {
-                  retry();
-                } catch {}
-              }
-            }}
-            maxLength={60}
-            returnKeyType="send"
-            enablesReturnKeyAutomatically
-            onSubmitEditing={() => {
-              if (ready && draft.trim() && !sending) {
-                void handleSend();
-              } else if (status === 'error' || status === 'closed' || status === 'idle') {
-                try {
-                  retry();
-                } catch {}
-              }
-            }}
-          />
-          {sending ? (
-            <Text style={[styles.inlineBadge, { color: tone.secondary }]}>··</Text>
-          ) : draft ? (
-            <Text style={[styles.inlineBadge, { color: tone.tertiary }]}>{draft.length}/60</Text>
-          ) : null}
+          {!ready ? (
+            <Pressable
+              onPress={() => {
+                Keyboard.dismiss();
+                retry();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('弹幕连接中，点此重连')}
+              style={[
+                styles.inputPlaceholderBox,
+                { backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
+                pocket && styles.pocketInputPlaceholderBox,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.inputPlaceholderText,
+                  pocket && styles.pocketInputPlaceholderText,
+                  { color: tone.tertiary },
+                ]}
+                numberOfLines={1}
+              >
+                {t('弹幕连接中，点此重连')}
+              </Text>
+            </Pressable>
+          ) : (
+            <>
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    color: tone.primary,
+                    backgroundColor: tone.fieldBg,
+                    borderColor: tone.fieldBorder,
+                  },
+                  pocket && styles.pocketInput,
+                  draft || sending ? styles.inputWithAccessory : null,
+                ]}
+                value={draft}
+                onChangeText={setDraft}
+                placeholder={t(pocket ? '对成员说...' : '发条弹幕...')}
+                placeholderTextColor={tone.tertiary}
+                editable={!sending}
+                multiline={false}
+                numberOfLines={1}
+                maxLength={60}
+                returnKeyType="send"
+                enablesReturnKeyAutomatically
+                onSubmitEditing={() => {
+                  if (draft.trim() && !sending) {
+                    void handleSend();
+                  }
+                }}
+              />
+              {sending ? (
+                <Text style={[styles.inlineBadge, { color: tone.secondary }]}>··</Text>
+              ) : draft ? (
+                <Text style={[styles.inlineBadge, { color: tone.tertiary }]}>{draft.length}/60</Text>
+              ) : null}
+            </>
+          )}
         </View>
       )}
     </View>
@@ -629,6 +658,40 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11, paddingHorizontal: 2, paddingTop: 4 },
   inputRow: { flexDirection: 'row', alignItems: 'center', paddingTop: 6 },
   inputBoxWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  inputPlaceholderBox: {
+    flex: 1,
+    minHeight: 34,
+    borderRadius: 17,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    justifyContent: 'center',
+  },
+  pocketInputPlaceholderBox: {
+    minHeight: 44,
+    borderRadius: 22,
+    borderWidth: 0,
+    backgroundColor: 'rgba(20,20,24,0.48)',
+    paddingHorizontal: 16,
+  },
+  pocketGlassInputPlaceholderBox: {
+    minHeight: 44,
+    borderRadius: 22,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    paddingHorizontal: 16,
+  },
+  inputPlaceholderText: {
+    fontSize: 13.5,
+    fontFamily: fontFamily.system,
+    includeFontPadding: false,
+  },
+  pocketInputPlaceholderText: {
+    fontSize: 16,
+    fontFamily: fontFamily.system,
+    includeFontPadding: false,
+  },
   input: {
     flex: 1,
     minHeight: 34,

@@ -129,6 +129,15 @@ RCT_EXTERN_METHOD(sendCustom:(NSString *)serverId
                   extJson:(NSString *)extJson
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(getHistoryMessages:(NSString *)serverId
+                  channelId:(NSString *)channelId
+                  beginTime:(double)beginTime
+                  endTime:(double)endTime
+                  excludeMsgId:(NSString * _Nullable)excludeMsgId
+                  limit:(NSInteger)limit
+                  reverse:(BOOL)reverse
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(getRTCChannelOnlineMembers:(NSString *)serverId
                   channelId:(NSString *)channelId
                   resolver:(RCTPromiseResolveBlock)resolve
@@ -262,6 +271,10 @@ RCT_EXTERN_METHOD(insertEvent:(NSString *)title
 @end
 
 @interface RCT_EXTERN_MODULE(LocalReminder, NSObject)
+RCT_EXTERN_METHOD(setForegroundContext:(BOOL)inForeground
+                  routeName:(NSString *)routeName
+                  memberId:(NSString *)memberId
+                  serverId:(NSString *)serverId)
 RCT_EXTERN_METHOD(scheduleReminder:(NSString *)id
                   triggerAtMs:(double)triggerAtMs
                   title:(NSString *)title
@@ -276,12 +289,21 @@ RCT_EXTERN_METHOD(cancelAllReminders:(RCTPromiseResolveBlock)resolve
 @end
 
 @interface RCT_EXTERN_MODULE(MediaTrim, NSObject)
+RCT_EXTERN_METHOD(prepareClip:(NSString *)sourceUri
+                  startMs:(double)startMs
+                  endMs:(double)endMs
+                  displayName:(NSString *)displayName
+                  headers:(NSDictionary * _Nullable)headers
+                  audioOnly:(BOOL)audioOnly
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(trimMp4:(NSString *)sourceUri
                   startMs:(double)startMs
                   endMs:(double)endMs
                   displayName:(NSString *)displayName
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(cancelClip)
 @end
 
 @interface RCT_EXTERN_MODULE(VideoSnapshot, NSObject)
@@ -368,6 +390,8 @@ RCT_EXTERN_METHOD(setKeepScreenAwake:(BOOL)enabled)
 RCT_EXTERN_METHOD(impact:(NSString *)style)
 RCT_EXTERN_METHOD(selection)
 RCT_EXTERN_METHOD(notification:(NSString *)kind)
+RCT_EXTERN_METHOD(getRuntimeEnv:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 @interface RCT_EXTERN_MODULE(YayaSafari, NSObject)

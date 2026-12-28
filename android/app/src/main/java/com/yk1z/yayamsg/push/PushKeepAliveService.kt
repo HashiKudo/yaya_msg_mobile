@@ -57,6 +57,12 @@ class PushKeepAliveService : Service() {
     private const val MAX_SEEN_MSG_IDS = 200
     private const val MAX_SEMANTIC_KEYS = 200
     private const val SEMANTIC_DEDUPE_WINDOW_MS = 20_000L
+    private const val QCHAT_CATCHUP_COOLDOWN_MS = 5_000L
+    private const val QCHAT_CATCHUP_LIMIT = 30
+    private const val QCHAT_CATCHUP_MAX_PAGES = 4
+    private const val QCHAT_CATCHUP_CHANNEL_BUDGET_MS = 12_000L
+    private const val QCHAT_CATCHUP_CHANNEL_SPACING_MS = 120L
+    private val POSITIVE_ID_RE = Regex("^\\d+$")
     private val GROUP_PREFIX_RE = Regex("^(?:SNH48|GNZ48|BEJ48|CKG48|CGT48|SHY48|IDFT)[-_ ]+", RegexOption.IGNORE_CASE)
 
     @Volatile var isRunning: Boolean = false
@@ -86,8 +92,18 @@ class PushKeepAliveService : Service() {
       memberName: String,
       preview: String,
       config: PushConfig,
+      memberId: String = "",
+      serverId: String = "",
+      ownerId: String = "",
+      channelId: String = "",
     ): Boolean {
       if (isInQuietHours(config)) return false
+      if (
+        (memberId.isNotBlank() || serverId.isNotBlank() || ownerId.isNotBlank() || channelId.isNotBlank()) &&
+        PushNotifyModule.isViewingRoom(memberId, serverId, ownerId, channelId)
+      ) {
+        return false
+      }
       if (!PushOemHelper.isPostNotificationsGranted(context)) return false
       PushOemHelper.ensureChannels(context)
       val notifyId = nextNotificationId(context)
@@ -184,6 +200,62 @@ class PushKeepAliveService : Service() {
       }
     }
 
+    internal fun postLiveNotification(
+      context: Context,
+      item: LiveStartPoller.LiveStartItem,
+      config: PushConfig,
+    ): Boolean {
+      if (isInQuietHours(config)) return false
+      if (PushNotifyModule.isViewingLive(item.liveId, item.memberId)) return false
+      if (!PushOemHelper.isPostNotificationsGranted(context)) return false
+      PushOemHelper.ensureChannels(context)
+      val notifyId = nextNotificationId(context)
+      val launchIntent = Intent(context, MainActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra("pushTarget", "live")
+        putExtra("pushLiveId", item.liveId)
+        putExtra("pushLiveTitle", item.title)
+        putExtra("pushLiveCover", item.coverUrl)
+        putExtra("pushMemberId", item.memberId)
+        putExtra("pushServerId", "")
+        putExtra("pushChannelId", "")
+      }
+      val contentIntent = PendingIntent.getActivity(
+        context,
+        notifyId,
+        launchIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val name = item.memberName.ifBlank { "成员" }
+      val title = when (item.liveType) {
+        2 -> "$name 开启了电台直播"
+        1 -> "$name 开播啦"
+        else -> "$name 开始直播了"
+      }
+      val body = item.title.ifBlank { "点击立即进入直播间" }
+      val notification = NotificationCompat.Builder(context, PushOemHelper.CHANNEL_LIVE)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+        .setDefaults(NotificationCompat.DEFAULT_ALL)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        .setAutoCancel(true)
+        .setContentIntent(contentIntent)
+        .build()
+      return try {
+        NotificationManagerCompat.from(context).notify(notifyId, notification)
+        true
+      } catch (_: SecurityException) {
+        false
+      } catch (t: Throwable) {
+        Log.w(TAG, "postLiveNotification failed: ${t.message}")
+        false
+      }
+    }
+
     val isGlobalFeedConnected: Boolean
       get() = NimGlobalFeedHub.isConnected()
 
@@ -231,7 +303,7 @@ class PushKeepAliveService : Service() {
 
     fun reconnectChannelsNow(context: Context) {
       val cfg = PushConfigStore.load(context)
-      if (!cfg.enabled || (!cfg.roomNotifyEnabled && !cfg.flipNotifyEnabled && !cfg.pmNotifyEnabled)) {
+      if (!cfg.enabled || !PushConfigStore.hasAnyFeatureEnabled(cfg)) {
         return
       }
       val inst = activeInstance
@@ -251,7 +323,9 @@ class PushKeepAliveService : Service() {
         NimGlobalFeedHub.nudgeReconnect(resetBackoff = true)
       }
       val needsNim = needsGlobalFeed && cfg.includeGuestIdols
-      if (needsNim && !NimQChatHub.isQChatConnected()) {
+      if (inst.isAuthExpiredFor(cfg)) {
+        inst.scheduleOneShotFlipAndPmCheck(manualTrigger = true)
+      } else if (needsNim && !NimQChatHub.isQChatConnected()) {
         NimQChatHub.nudgeReconnect(resetBackoff = true)
       }
       PushNotifyModule.emitStatusChanged()
@@ -260,6 +334,7 @@ class PushKeepAliveService : Service() {
 
   @Volatile private var currentConfig: PushConfig = PushConfig()
   @Volatile private var authExpiredToken: String = ""
+  @Volatile private var lastNimKickProbeAt: Long = 0L
   @Volatile private var currentPollIntervalSec: Int = 0
   @Volatile private var nimAttached: Boolean = false
   @Volatile private var globalFeedAttached: Boolean = false
@@ -271,6 +346,17 @@ class PushKeepAliveService : Service() {
   private var globalFeedHadConnectedOnce: Boolean = false
   private var globalFeedDisconnectedAt: Long = 0L
   private var lastGlobalFeedCatchUpAt: Long = 0L
+  private val qchatCatchUpLock = Any()
+  private var qchatCredSig: String = ""
+  private var qchatSessionStartMs: Long = 0L
+  private var qchatHadConnectedOnce: Boolean = false
+  private var qchatDisconnectedAt: Long = 0L
+  private var qchatCatchUpInFlight: Boolean = false
+  private var qchatCatchUpPendingRetry: Boolean = false
+  private var qchatCatchUpRetryFuture: ScheduledFuture<*>? = null
+  private var qchatCatchUpGeneration: Long = 0L
+  private var lastQChatCatchUpAt: Long = 0L
+  private val qchatChannelCursors = HashMap<String, Long>()
   private var networkCallbackRegistered: Boolean = false
   private var screenReceiverRegistered: Boolean = false
   private val seenMsgIds = LinkedHashSet<String>()
@@ -284,6 +370,7 @@ class PushKeepAliveService : Service() {
   private var pollExecutor: ScheduledExecutorService? = null
   private var watchdogExecutor: ScheduledExecutorService? = null
   private var spoolExecutor: ExecutorService? = null
+  private var qchatCatchUpExecutor: ExecutorService? = null
   @Volatile private var pollFuture: ScheduledFuture<*>? = null
   private var watchdogFuture: ScheduledFuture<*>? = null
 
@@ -308,11 +395,16 @@ class PushKeepAliveService : Service() {
 
   private val qchatListener = object : NimQChatClient.Listener {
     override fun onStatus(state: String, detail: String?) {
-      PushNotifyModule.emitStatusChanged()
+      handleQChatStatus(state)
     }
 
     override fun onNimStatus(state: String, detail: String?) {
       PushNotifyModule.emitStatusChanged()
+    }
+
+    override fun onNimKicked(clientType: Int, detail: String?) {
+      Log.w(TAG, "NIM kicked (clientType=$clientType): ${detail.orEmpty()}")
+      scheduleNimKickAuthProbe()
     }
 
     override fun onMessage(message: NimQChatMessage) {
@@ -323,7 +415,7 @@ class PushKeepAliveService : Service() {
   private val networkCallback = object : ConnectivityManager.NetworkCallback() {
     override fun onAvailable(network: Network) {
       NimGlobalFeedHub.nudgeReconnect(resetBackoff = true)
-      if (nimAttached) {
+      if (nimAttached && !isAuthExpiredFor(currentConfig)) {
         NimQChatHub.nudgeReconnect(resetBackoff = true)
       }
     }
@@ -339,7 +431,7 @@ class PushKeepAliveService : Service() {
       if (globalFeedAttached) {
         NimGlobalFeedHub.nudgeReconnect(resetBackoff = true)
       }
-      if (nimAttached) {
+      if (nimAttached && !isAuthExpiredFor(currentConfig)) {
         NimQChatHub.nudgeReconnect(resetBackoff = true)
       }
       scheduleOneShotFlipAndPmCheck(manualTrigger = false)
@@ -365,6 +457,9 @@ class PushKeepAliveService : Service() {
     }
     spoolExecutor = Executors.newSingleThreadExecutor { r ->
       Thread(r, "yaya-spool-io").also { it.isDaemon = true }
+    }
+    qchatCatchUpExecutor = Executors.newSingleThreadExecutor { r ->
+      Thread(r, "yaya-qchat-catchup").also { it.isDaemon = true }
     }
     watchdogFuture = watchdogExecutor?.scheduleWithFixedDelay(
       { runConnectionWatchdog() },
@@ -424,7 +519,7 @@ class PushKeepAliveService : Service() {
     isRunning = true
     foregroundPromotionFailed = false
 
-    if (!config.enabled || (!config.roomNotifyEnabled && !config.flipNotifyEnabled && !config.pmNotifyEnabled)) {
+    if (!config.enabled || !PushConfigStore.hasAnyFeatureEnabled(config)) {
       explicitStopRequested = true
       PushKeepAliveScheduler.cancelAll(this)
       stopSelfCleanly()
@@ -530,6 +625,57 @@ class PushKeepAliveService : Service() {
     }
   }
 
+  private fun isAuthExpiredFor(config: PushConfig): Boolean {
+    return authExpiredToken.isNotEmpty() &&
+      config.pocketToken.isNotBlank() &&
+      authExpiredToken == config.pocketToken
+  }
+
+  private fun detachNimQChatForAuthExpiry() {
+    if (nimAttached) {
+      nimAttached = false
+      resetQChatCatchUpState()
+      NimQChatHub.detachBackground(qchatListener)
+    }
+  }
+
+  private fun handleAuthExpired(expiredToken: String) {
+    detachNimQChatForAuthExpiry()
+    if (expiredToken.isNotBlank() && authExpiredToken != expiredToken) {
+      authExpiredToken = expiredToken
+      fireAuthExpiredWarning()
+    }
+    updateKeepAliveNotification(currentConfig)
+    PushNotifyModule.emitStatusChanged()
+  }
+
+  private fun scheduleNimKickAuthProbe() {
+    val now = System.currentTimeMillis()
+    if (now - lastNimKickProbeAt < 5_000L) return
+    lastNimKickProbeAt = now
+    val exec = pollExecutor ?: return
+    try {
+      exec.execute {
+        try {
+          val cfg = PushConfigStore.load(this)
+          currentConfig = cfg
+          if (!cfg.enabled || cfg.pocketToken.isBlank()) return@execute
+          if (isAuthExpiredFor(cfg)) {
+            detachNimQChatForAuthExpiry()
+            return@execute
+          }
+          if (FlipReplyPoller.probePocketTokenExpired(cfg)) {
+            handleAuthExpired(cfg.pocketToken)
+          }
+        } catch (t: Throwable) {
+          Log.w(TAG, "nim kick auth probe failed: ${t.message}", t)
+        }
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "nim kick auth probe dispatch failed: ${t.message}", t)
+    }
+  }
+
   private fun applyConfig(config: PushConfig) {
     if (authExpiredToken.isNotEmpty() && authExpiredToken != config.pocketToken) {
       authExpiredToken = ""
@@ -551,6 +697,7 @@ class PushKeepAliveService : Service() {
 
     val needsNim =
       config.enabled &&
+        !isAuthExpiredFor(config) &&
         config.roomNotifyEnabled &&
         config.includeGuestIdols &&
         config.watchedRooms.isNotEmpty() &&
@@ -560,7 +707,20 @@ class PushKeepAliveService : Service() {
 
     val serverIds = config.watchedRooms.map { it.serverId }.filter { it.isNotBlank() }.distinct()
     if (needsNim) {
-      if (!nimAttached) {
+      val credSig = "${config.nimAppKey}|${config.nimAccount}|${config.nimToken}"
+      val needAttach: Boolean
+      synchronized(qchatCatchUpLock) {
+        needAttach = !nimAttached || qchatCredSig != credSig
+        if (needAttach) {
+          qchatCredSig = credSig
+          qchatSessionStartMs = System.currentTimeMillis()
+          qchatHadConnectedOnce = false
+          qchatDisconnectedAt = 0L
+          qchatCatchUpGeneration += 1L
+          qchatChannelCursors.clear()
+        }
+      }
+      if (needAttach) {
         nimAttached = true
         NimQChatHub.attachBackground(
           config.nimAppKey,
@@ -570,27 +730,34 @@ class PushKeepAliveService : Service() {
           qchatListener,
         )
       } else {
-        NimQChatHub.attachBackground(
-          config.nimAppKey,
-          config.nimAccount,
-          config.nimToken,
-          serverIds,
-          qchatListener,
-        )
-        NimQChatHub.updateBackgroundServerIds(serverIds)
+        val qchatState = NimQChatHub.getStates().first
+        if (qchatState == "connected" || qchatState == "connecting" || qchatState == "reconnecting") {
+          NimQChatHub.updateBackgroundServerIds(serverIds)
+        } else {
+          NimQChatHub.attachBackground(
+            config.nimAppKey,
+            config.nimAccount,
+            config.nimToken,
+            serverIds,
+            qchatListener,
+          )
+        }
       }
     } else if (nimAttached) {
       nimAttached = false
+      resetQChatCatchUpState()
       NimQChatHub.detachBackground(qchatListener)
     }
 
     configurePolling(config)
-    if (
-      config.enabled &&
-        config.flipNotifyEnabled &&
+    val needsInitialFlipCheck =
+      config.flipNotifyEnabled &&
         config.pocketToken.isNotBlank() &&
         (!PushConfigStore.isFlipBaselineReady(this, config) || PushConfigStore.getLastFlipCheckAt(this) <= 0L)
-    ) {
+    val needsInitialLiveCheck =
+      config.liveNotifyEnabled &&
+        (!PushConfigStore.isLiveBaselineReady(this, config) || PushConfigStore.getLastLiveCheckAt(this) <= 0L)
+    if (config.enabled && (needsInitialFlipCheck || needsInitialLiveCheck)) {
       scheduleOneShotFlipAndPmCheck(manualTrigger = false)
     }
     PushKeepAliveScheduler.ensureScheduled(this)
@@ -598,7 +765,9 @@ class PushKeepAliveService : Service() {
   }
 
   private fun configurePolling(config: PushConfig) = synchronized(pollScheduleLock) {
-    val shouldPoll = (config.flipNotifyEnabled || config.pmNotifyEnabled) && config.pocketToken.isNotBlank()
+    val shouldPoll =
+      ((config.flipNotifyEnabled || config.pmNotifyEnabled) && config.pocketToken.isNotBlank()) ||
+        config.liveNotifyEnabled
     if (!shouldPoll) {
       pollFuture?.cancel(false)
       pollFuture = null
@@ -648,15 +817,17 @@ class PushKeepAliveService : Service() {
     try {
       val cfg = PushConfigStore.load(this)
       currentConfig = cfg
-      if (!cfg.enabled || (!cfg.flipNotifyEnabled && !cfg.pmNotifyEnabled) || cfg.pocketToken.isBlank()) return
-      if (!manualTrigger && authExpiredToken.isNotEmpty() && authExpiredToken == cfg.pocketToken) {
-        return
-      }
+      val canPollFlipOrPm = (cfg.flipNotifyEnabled || cfg.pmNotifyEnabled) && cfg.pocketToken.isNotBlank()
+      val canPollLive = cfg.liveNotifyEnabled
+      if (!cfg.enabled || (!canPollFlipOrPm && !canPollLive)) return
+      val flipPmBlockedByAuth =
+        !manualTrigger && authExpiredToken.isNotEmpty() && authExpiredToken == cfg.pocketToken
 
       var anyAuthExpired = false
-      var anyFreshOk = false
+      var anyFlipPmFreshOk = false
+      var liveFreshOk = false
 
-      if (cfg.flipNotifyEnabled) {
+      if (cfg.flipNotifyEnabled && cfg.pocketToken.isNotBlank() && !flipPmBlockedByAuth) {
         try {
           val flipRes = FlipReplyPoller.poll(
             context = this,
@@ -667,13 +838,13 @@ class PushKeepAliveService : Service() {
             },
           )
           if (flipRes.authExpired) anyAuthExpired = true
-          else if (flipRes.ok && !flipRes.skipped) anyFreshOk = true
+          else if (flipRes.ok && !flipRes.skipped) anyFlipPmFreshOk = true
         } catch (t: Throwable) {
           Log.w(TAG, "flip poll failed: ${t.message}", t)
         }
       }
 
-      if (cfg.pmNotifyEnabled) {
+      if (cfg.pmNotifyEnabled && cfg.pocketToken.isNotBlank() && !flipPmBlockedByAuth) {
         try {
           val pmRes = PrivateMessagePoller.poll(
             context = this,
@@ -684,19 +855,39 @@ class PushKeepAliveService : Service() {
             },
           )
           if (pmRes.authExpired) anyAuthExpired = true
-          else if (pmRes.ok && !pmRes.skipped) anyFreshOk = true
+          else if (pmRes.ok && !pmRes.skipped) anyFlipPmFreshOk = true
         } catch (t: Throwable) {
           Log.w(TAG, "pm poll failed: ${t.message}", t)
         }
       }
 
-      if (anyAuthExpired) {
-        if (authExpiredToken != cfg.pocketToken) {
-          authExpiredToken = cfg.pocketToken
-          fireAuthExpiredWarning()
+      if (cfg.liveNotifyEnabled) {
+        try {
+          val liveRes = LiveStartPoller.poll(
+            context = this,
+            config = cfg,
+            manualTrigger = manualTrigger,
+            onNewLive = { item ->
+              postLiveNotification(this, item, cfg)
+            },
+          )
+          if (liveRes.authExpired && cfg.pocketToken.isNotBlank()) anyAuthExpired = true
+          else if (liveRes.ok && !liveRes.skipped) liveFreshOk = true
+        } catch (t: Throwable) {
+          Log.w(TAG, "live poll failed: ${t.message}", t)
         }
-      } else if (anyFreshOk && authExpiredToken.isNotEmpty()) {
+      }
+
+      if (anyAuthExpired) {
+        handleAuthExpired(cfg.pocketToken)
+      } else if (
+        (anyFlipPmFreshOk || (!cfg.flipNotifyEnabled && !cfg.pmNotifyEnabled && liveFreshOk)) &&
+          authExpiredToken.isNotEmpty()
+      ) {
         authExpiredToken = ""
+        if (cfg.roomNotifyEnabled && cfg.includeGuestIdols && !nimAttached) {
+          applyConfig(cfg)
+        }
       }
 
       val refreshed = PushConfigStore.load(this)
@@ -711,12 +902,8 @@ class PushKeepAliveService : Service() {
   }
 
   private fun buildStatusSubtitle(config: PushConfig): String {
-    if (
-      authExpiredToken.isNotEmpty() &&
-        authExpiredToken == config.pocketToken &&
-        (config.flipNotifyEnabled || config.pmNotifyEnabled)
-    ) {
-      return "口袋登录已过期，请打开应用重新同步"
+    if (isAuthExpiredFor(config)) {
+      return "账号已在其他设备登录，实时推送已暂停"
     }
     val parts = mutableListOf<String>()
     if (config.flipNotifyEnabled) {
@@ -734,6 +921,10 @@ class PushKeepAliveService : Service() {
         unreadPm > 0 -> parts.add("私信($unreadPm)")
         else -> parts.add("私信")
       }
+    }
+    if (config.liveNotifyEnabled) {
+      val ongoingLive = PushConfigStore.getOngoingLiveCount(this)
+      parts.add(if (ongoingLive > 0) "直播(${ongoingLive}在播)" else "直播")
     }
     if (config.roomNotifyEnabled) {
       val count = config.watchedRooms.size
@@ -762,17 +953,6 @@ class PushKeepAliveService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val stopIntent = Intent(this, PushKeepAliveService::class.java).apply {
-      action = ACTION_STOP
-      putExtra(EXTRA_DISABLE_IN_CONFIG, true)
-    }
-    val stopPendingIntent = PendingIntent.getService(
-      this,
-      KEEPALIVE_NOTIFY_ID + 10,
-      stopIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-
     val subtitle = subtitleOverride ?: buildStatusSubtitle(config)
     val builder = NotificationCompat.Builder(this, PushOemHelper.CHANNEL_KEEPALIVE)
       .setSmallIcon(R.mipmap.ic_launcher)
@@ -786,7 +966,21 @@ class PushKeepAliveService : Service() {
       .setCategory(Notification.CATEGORY_SERVICE)
       .setVisibility(NotificationCompat.VISIBILITY_SECRET)
       .setContentIntent(contentIntent)
-      .addAction(0, "停止", stopPendingIntent)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+      val stopIntent = Intent(this, PushKeepAliveService::class.java).apply {
+        action = ACTION_STOP
+        putExtra(EXTRA_DISABLE_IN_CONFIG, true)
+      }
+      val stopPendingIntent = PendingIntent.getService(
+        this,
+        KEEPALIVE_NOTIFY_ID + 1,
+        stopIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      builder.addAction(
+        NotificationCompat.Action.Builder(0, "停止", stopPendingIntent).build(),
+      )
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
     }
@@ -861,6 +1055,8 @@ class PushKeepAliveService : Service() {
     }
   }
 
+  @Volatile private var lastWatchdogStatusSig: String = ""
+
   private fun runConnectionWatchdog() {
     if (!isRunning) return
     try {
@@ -891,7 +1087,9 @@ class PushKeepAliveService : Service() {
           cfg.nimAccount.isNotBlank() &&
           cfg.nimToken.isNotBlank()
 
-      if (needsNim && !NimQChatHub.isQChatConnected()) {
+      if (isAuthExpiredFor(cfg)) {
+        detachNimQChatForAuthExpiry()
+      } else if (needsNim && !NimQChatHub.isQChatConnected()) {
         val qState = NimQChatHub.lastQChatState
         val needReattach =
           !nimAttached ||
@@ -900,6 +1098,19 @@ class PushKeepAliveService : Service() {
             qState == "disconnected"
         if (needReattach) {
           val serverIds = cfg.watchedRooms.map { it.serverId }.filter { it.isNotBlank() }.distinct()
+          val credSig = "${cfg.nimAppKey}|${cfg.nimAccount}|${cfg.nimToken}"
+          synchronized(qchatCatchUpLock) {
+            if (!nimAttached || qchatCredSig != credSig) {
+              qchatCredSig = credSig
+              qchatSessionStartMs = System.currentTimeMillis()
+              qchatHadConnectedOnce = false
+              qchatDisconnectedAt = 0L
+              qchatCatchUpGeneration += 1L
+              qchatChannelCursors.clear()
+            } else if (qchatDisconnectedAt == 0L && qchatHadConnectedOnce) {
+              qchatDisconnectedAt = System.currentTimeMillis()
+            }
+          }
           nimAttached = true
           NimQChatHub.attachBackground(
             cfg.nimAppKey,
@@ -913,14 +1124,21 @@ class PushKeepAliveService : Service() {
         }
       }
 
-      val shouldPoll = (cfg.flipNotifyEnabled || cfg.pmNotifyEnabled) && cfg.pocketToken.isNotBlank()
+      val shouldPoll =
+        ((cfg.flipNotifyEnabled || cfg.pmNotifyEnabled) && cfg.pocketToken.isNotBlank()) ||
+          cfg.liveNotifyEnabled
       val pf = pollFuture
       if (shouldPoll && (pf == null || pf.isCancelled || pf.isDone)) {
         configurePolling(cfg)
       }
 
       updateKeepAliveNotification(cfg)
-      PushNotifyModule.emitStatusChanged()
+      val statusSig =
+        "${cfg.enabled}|${NimGlobalFeedHub.isConnected()}|${NimQChatHub.isQChatConnected()}|${NimQChatHub.lastQChatState}|$authExpiredToken"
+      if (statusSig != lastWatchdogStatusSig) {
+        lastWatchdogStatusSig = statusSig
+        PushNotifyModule.emitStatusChanged()
+      }
     } catch (t: Throwable) {
       Log.w(TAG, "watchdog failed: ${t.message}")
     }
@@ -1142,7 +1360,7 @@ class PushKeepAliveService : Service() {
     if (!recordSeenMsgId(dedupeKey)) return
     if (!recordSemanticKey(watched.serverId, snippet)) return
 
-    if (PushNotifyModule.isViewingRoom(watched.memberId, watched.serverId)) return
+    if (PushNotifyModule.isViewingRoom(watched.memberId, watched.serverId, watched.ownerId, channelId)) return
     if (isInQuietHours(config)) return
 
     val baseName = watched.memberName.trim()
@@ -1151,6 +1369,249 @@ class PushKeepAliveService : Service() {
     val title = if (isSmallRoom) "$baseName · 小房间" else baseName
 
     fireRoomNotification(watched, title, snippet, dedupeKey, channelId.ifBlank { watched.channelId })
+  }
+
+  private fun resetQChatCatchUpState() {
+    synchronized(qchatCatchUpLock) {
+      qchatCredSig = ""
+      qchatSessionStartMs = 0L
+      qchatHadConnectedOnce = false
+      qchatDisconnectedAt = 0L
+      qchatCatchUpPendingRetry = false
+      qchatCatchUpRetryFuture?.cancel(false)
+      qchatCatchUpRetryFuture = null
+      qchatCatchUpGeneration += 1L
+      lastQChatCatchUpAt = 0L
+      qchatChannelCursors.clear()
+    }
+  }
+
+  private fun scheduleQChatCatchUpRetryLocked(delayMs: Long, expectedGen: Long) {
+    val existing = qchatCatchUpRetryFuture
+    if (existing != null && !existing.isDone && !existing.isCancelled) return
+    val exec = watchdogExecutor ?: return
+    try {
+      qchatCatchUpRetryFuture = exec.schedule({
+        val shouldRun = synchronized(qchatCatchUpLock) {
+          qchatCatchUpRetryFuture = null
+          expectedGen == qchatCatchUpGeneration && nimAttached && isRunning
+        }
+        if (shouldRun && NimQChatHub.isQChatConnected()) {
+          triggerQChatCatchUp()
+        }
+      }, delayMs, TimeUnit.MILLISECONDS)
+    } catch (_: Throwable) {
+      qchatCatchUpRetryFuture = null
+    }
+  }
+
+  private fun recordQChatChannelCursor(serverId: String, channelId: String, timeMs: Long) {
+    val sid = serverId.trim()
+    val cid = channelId.trim()
+    if (sid.isEmpty() || cid.isEmpty() || timeMs <= 0L) return
+    val maxValid = System.currentTimeMillis() + 60_000L
+    val clamped = if (timeMs > maxValid) System.currentTimeMillis() else timeMs
+    val key = "$sid:$cid"
+    synchronized(qchatCatchUpLock) {
+      val prev = qchatChannelCursors[key] ?: 0L
+      if (clamped > prev) {
+        qchatChannelCursors[key] = clamped
+      }
+    }
+  }
+
+  private fun handleQChatStatus(state: String) {
+    if (state == "connected") {
+      val shouldCatchUp: Boolean
+      synchronized(qchatCatchUpLock) {
+        if (!qchatHadConnectedOnce) {
+          qchatHadConnectedOnce = true
+          if (qchatSessionStartMs <= 0L) {
+            qchatSessionStartMs = System.currentTimeMillis()
+          }
+          qchatDisconnectedAt = 0L
+          shouldCatchUp = false
+        } else {
+          shouldCatchUp = qchatDisconnectedAt > 0L || qchatChannelCursors.isNotEmpty()
+        }
+      }
+      if (shouldCatchUp) {
+        triggerQChatCatchUp()
+      }
+    } else if (state == "reconnecting" || state == "error" || state == "disconnected") {
+      synchronized(qchatCatchUpLock) {
+        if (qchatHadConnectedOnce && qchatDisconnectedAt == 0L) {
+          qchatDisconnectedAt = System.currentTimeMillis()
+        }
+      }
+    }
+    PushNotifyModule.emitStatusChanged()
+  }
+
+  private fun triggerQChatCatchUp() {
+    val cfg = currentConfig
+    if (!nimAttached || !isRunning || !cfg.enabled || !cfg.roomNotifyEnabled || cfg.watchedRooms.isEmpty()) {
+      return
+    }
+    val now = System.currentTimeMillis()
+    val gen: Long
+    val baseStartMs: Long
+    val cursorSnapshot: Map<String, Long>
+    synchronized(qchatCatchUpLock) {
+      if (!nimAttached) return
+      if (qchatCatchUpInFlight) {
+        qchatCatchUpPendingRetry = true
+        return
+      }
+      val elapsed = now - lastQChatCatchUpAt
+      if (lastQChatCatchUpAt > 0L && elapsed < QCHAT_CATCHUP_COOLDOWN_MS) {
+        qchatCatchUpPendingRetry = true
+        val waitMs = (QCHAT_CATCHUP_COOLDOWN_MS - elapsed).coerceAtLeast(500L)
+        scheduleQChatCatchUpRetryLocked(waitMs, qchatCatchUpGeneration)
+        return
+      }
+      qchatCatchUpRetryFuture?.cancel(false)
+      qchatCatchUpRetryFuture = null
+      qchatCatchUpPendingRetry = false
+      qchatCatchUpInFlight = true
+      lastQChatCatchUpAt = now
+      gen = qchatCatchUpGeneration
+      val fallbackStartMs = if (qchatSessionStartMs > 0L) qchatSessionStartMs else now
+      baseStartMs = if (qchatDisconnectedAt > 0L) qchatDisconnectedAt else fallbackStartMs
+      qchatDisconnectedAt = 0L
+      cursorSnapshot = HashMap(qchatChannelCursors)
+    }
+
+    val targets = LinkedHashSet<Pair<String, String>>()
+    for (room in cfg.watchedRooms) {
+      val sid = room.serverId.trim()
+      if (sid.isEmpty()) continue
+      if (room.notifyBigRoom && room.channelId.isNotBlank()) {
+        targets.add(sid to room.channelId.trim())
+      }
+      if (room.notifySmallRoom && room.smallChannelId.isNotBlank() && room.smallChannelId != room.channelId) {
+        targets.add(sid to room.smallChannelId.trim())
+      }
+    }
+    if (targets.isEmpty()) {
+      synchronized(qchatCatchUpLock) { qchatCatchUpInFlight = false }
+      return
+    }
+
+    val exec = qchatCatchUpExecutor
+    if (exec == null) {
+      synchronized(qchatCatchUpLock) { qchatCatchUpInFlight = false }
+      return
+    }
+
+    try {
+      exec.execute {
+        try {
+          for ((index, target) in targets.withIndex()) {
+            val isCurrentGen = synchronized(qchatCatchUpLock) { gen == qchatCatchUpGeneration }
+            if (!isCurrentGen || !nimAttached || !isRunning || !NimQChatHub.isQChatConnected()) break
+            val (sid, cid) = target
+            val lastCursorMs = cursorSnapshot["$sid:$cid"] ?: 0L
+            val beginTime = maxOf(baseStartMs, lastCursorMs)
+            var curEndTime = System.currentTimeMillis()
+            if (beginTime > curEndTime) continue
+            val channelStartMs = System.currentTimeMillis()
+            var curExcludeMsgId: String? = null
+            val visitedCursors = HashSet<String>()
+            val collected = ArrayList<NimQChatMessage>()
+            val collectedIds = HashSet<String>()
+            try {
+              for (page in 0 until QCHAT_CATCHUP_MAX_PAGES) {
+                val pageCurrent = synchronized(qchatCatchUpLock) { gen == qchatCatchUpGeneration }
+                if (!pageCurrent || !nimAttached || !isRunning || !NimQChatHub.isQChatConnected()) break
+                if (System.currentTimeMillis() - channelStartMs >= QCHAT_CATCHUP_CHANNEL_BUDGET_MS) {
+                  Log.w(TAG, "qchat catch-up budget exhausted for $sid/$cid at page ${page + 1}")
+                  break
+                }
+                if (beginTime > curEndTime) break
+                val messages = try {
+                  NimQChatHub.getHistoryMessages(
+                    serverId = sid,
+                    channelId = cid,
+                    beginTime = beginTime,
+                    endTime = curEndTime,
+                    excludeMsgId = curExcludeMsgId,
+                    limit = QCHAT_CATCHUP_LIMIT,
+                    reverse = false,
+                  )
+                } catch (t: Throwable) {
+                  if (page > 0) {
+                    Log.w(TAG, "qchat catch-up page ${page + 1} failed for $sid/$cid: ${t.message}")
+                    break
+                  }
+                  throw t
+                }
+                if (messages.isEmpty()) break
+                for (msg in messages) {
+                  val mid = msg.msgIdServer.trim().ifBlank { msg.msgIdClient.trim() }
+                  if (mid.isNotEmpty() && !collectedIds.add(mid)) continue
+                  collected.add(msg)
+                }
+                if (messages.size < QCHAT_CATCHUP_LIMIT) break
+                val oldest = messages.minWithOrNull(
+                  compareBy<NimQChatMessage>({ it.time }, { it.msgIdServer.toLongOrNull() ?: Long.MAX_VALUE }),
+                ) ?: break
+                val oldestTime = oldest.time
+                val rawOldestId = oldest.msgIdServer.trim()
+                val validExclude = if (
+                  POSITIVE_ID_RE.matches(rawOldestId) &&
+                  (rawOldestId.toLongOrNull()?.let { it > 0L } == true)
+                ) {
+                  rawOldestId
+                } else {
+                  null
+                }
+                if (oldestTime <= 0L || oldestTime < beginTime) break
+                val cursorKey = "$oldestTime:$rawOldestId"
+                if (!visitedCursors.add(cursorKey)) break
+                curEndTime = if (validExclude != null) oldestTime else (oldestTime - 1L)
+                curExcludeMsgId = validExclude
+                if (oldestTime == beginTime && validExclude == null) break
+              }
+              val stillCurrent = synchronized(qchatCatchUpLock) { gen == qchatCatchUpGeneration }
+              if (collected.isNotEmpty() && stillCurrent && nimAttached && isRunning) {
+                val sorted = collected.sortedBy { it.time }
+                for (msg in sorted) {
+                  val rowCurrent = synchronized(qchatCatchUpLock) { gen == qchatCatchUpGeneration }
+                  if (!rowCurrent || !nimAttached || !isRunning) break
+                  if (lastCursorMs > 0L && msg.time <= lastCursorMs) continue
+                  handleRoomMessage(msg)
+                }
+              }
+            } catch (t: Throwable) {
+              Log.w(TAG, "qchat catch-up failed for $sid/$cid: ${t.message}")
+            }
+            if (index + 1 < targets.size) {
+              try {
+                Thread.sleep(QCHAT_CATCHUP_CHANNEL_SPACING_MS)
+              } catch (_: InterruptedException) {
+                break
+              }
+            }
+          }
+        } finally {
+          synchronized(qchatCatchUpLock) {
+            qchatCatchUpInFlight = false
+            if (qchatCatchUpPendingRetry && nimAttached && isRunning && gen == qchatCatchUpGeneration) {
+              qchatCatchUpPendingRetry = false
+              val elapsed = System.currentTimeMillis() - lastQChatCatchUpAt
+              val retryDelayMs = (QCHAT_CATCHUP_COOLDOWN_MS - elapsed).coerceAtLeast(500L)
+              scheduleQChatCatchUpRetryLocked(retryDelayMs, gen)
+            }
+          }
+        }
+      }
+    } catch (t: Throwable) {
+      synchronized(qchatCatchUpLock) {
+        qchatCatchUpInFlight = false
+      }
+      Log.w(TAG, "qchat catch-up dispatch failed: ${t.message}", t)
+    }
   }
 
   private fun handleRoomMessage(msg: NimQChatMessage) {
@@ -1164,6 +1625,11 @@ class PushKeepAliveService : Service() {
     val roleId = userObj?.optInt("roleId", -1) ?: -1
     val msgTypeStr = resolveEffectiveMsgType(msg, att, ext)
 
+    val watched = findWatchedRoom(config.watchedRooms, msg.serverId, msg.channelId) ?: return
+    if (msg.time > 0L) {
+      recordQChatChannelCursor(msg.serverId, msg.channelId, msg.time)
+    }
+
     // Reject self messages completely.
     if (
       (config.selfAccountId.isNotBlank() && msg.fromAccount == config.selfAccountId) ||
@@ -1171,8 +1637,6 @@ class PushKeepAliveService : Service() {
     ) {
       return
     }
-
-    val watched = findWatchedRoom(config.watchedRooms, msg.serverId, msg.channelId) ?: return
 
     // Strict owner-only vs guest-idol toggle — NEVER notify fan messages.
     val isOwner =
@@ -1188,9 +1652,11 @@ class PushKeepAliveService : Service() {
       return
     }
 
-    // QChat public flip fast-path.
+    val viewingRoom = PushNotifyModule.isViewingRoom(watched.memberId, watched.serverId, watched.ownerId, msg.channelId)
+
+    // QChat public flip fast-path (check viewingRoom first to avoid popping flip alert inside the same room).
     if (config.flipNotifyEnabled && msgTypeStr.startsWith("FLIPCARD")) {
-      val handledFlip = tryHandlePublicFlipFastPath(msg, ext, watched, config)
+      val handledFlip = tryHandlePublicFlipFastPath(msg, ext, watched, config, suppressNotify = viewingRoom)
       if (handledFlip) {
         // Still allow room notification only if user enabled room notifications too.
         if (!config.roomNotifyEnabled) return
@@ -1205,7 +1671,7 @@ class PushKeepAliveService : Service() {
       return
     }
 
-    if (PushNotifyModule.isViewingRoom(watched.memberId, watched.serverId)) return
+    if (viewingRoom) return
     if (isInQuietHours(config)) return
 
     val preview = formatRoomMessagePreview(msg, att, ext, msgTypeStr)
@@ -1259,6 +1725,7 @@ class PushKeepAliveService : Service() {
     ext: JSONObject?,
     watched: WatchedRoom,
     config: PushConfig,
+    suppressNotify: Boolean = false,
   ): Boolean {
     val selfUid = config.selfUserId.trim()
     if (selfUid.isEmpty()) return false
@@ -1305,10 +1772,26 @@ class PushKeepAliveService : Service() {
       return true
     }
 
+    if (suppressNotify || PushNotifyModule.isViewingRoom(watched.memberId, watched.serverId, watched.ownerId, msg.channelId)) {
+      if (questionId.isNotEmpty()) {
+        FlipReplyPoller.markFlipNotified(this, questionId)
+      }
+      return true
+    }
+
     val snippet = formatFlipSnippet(msg, ext, infoObj)
     val memberName = watched.memberName.ifBlank { "成员" }
-    val posted = fireFlipNotification(questionId.ifBlank { msg.msgIdServer.ifBlank { msg.msgIdClient } }, memberName, snippet, config)
-    if (posted && questionId.isNotEmpty()) {
+    val posted = fireFlipNotification(
+      questionId.ifBlank { msg.msgIdServer.ifBlank { msg.msgIdClient } },
+      memberName,
+      snippet,
+      config,
+      memberId = watched.memberId,
+      serverId = watched.serverId,
+      ownerId = watched.ownerId,
+      channelId = msg.channelId,
+    )
+    if ((posted || isInQuietHours(config)) && questionId.isNotEmpty()) {
       FlipReplyPoller.markFlipNotified(this, questionId)
     }
     return true
@@ -1503,8 +1986,27 @@ class PushKeepAliveService : Service() {
     }
   }
 
-  private fun fireFlipNotification(questionId: String, memberName: String, preview: String, config: PushConfig): Boolean {
-    return postFlipNotification(this, questionId, memberName, preview, config)
+  private fun fireFlipNotification(
+    questionId: String,
+    memberName: String,
+    preview: String,
+    config: PushConfig,
+    memberId: String = "",
+    serverId: String = "",
+    ownerId: String = "",
+    channelId: String = "",
+  ): Boolean {
+    return postFlipNotification(
+      this,
+      questionId,
+      memberName,
+      preview,
+      config,
+      memberId = memberId,
+      serverId = serverId,
+      ownerId = ownerId,
+      channelId = channelId,
+    )
   }
 
   private fun fireAuthExpiredWarning() {
@@ -1520,10 +2022,10 @@ class PushKeepAliveService : Service() {
       launchIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val body = "口袋登录凭据已过期，翻牌与私信提醒已暂停检查。请打开牙牙消息刷新登录状态。"
+    val body = "口袋登录凭据已失效，实时推送与后台连接已暂停。请打开牙牙消息重新登录以恢复。"
     val notification = NotificationCompat.Builder(this, PushOemHelper.CHANNEL_FLIP_REPLY)
       .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle("翻牌与私信提醒需要重新同步登录")
+      .setContentTitle("账号已在其他设备登录")
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -1603,7 +2105,7 @@ class PushKeepAliveService : Service() {
       if (
         !explicitStopRequested &&
           cfg.enabled &&
-          (cfg.roomNotifyEnabled || cfg.flipNotifyEnabled || cfg.pmNotifyEnabled)
+          PushConfigStore.hasAnyFeatureEnabled(cfg)
       ) {
         PushKeepAliveScheduler.scheduleImmediateResurrection(this, 3_000L)
         PushKeepAliveScheduler.ensureScheduled(this)
@@ -1661,9 +2163,20 @@ class PushKeepAliveService : Service() {
     } catch (_: Throwable) {
     }
     spoolExecutor = null
+    synchronized(qchatCatchUpLock) {
+      qchatCatchUpRetryFuture?.cancel(false)
+      qchatCatchUpRetryFuture = null
+      qchatCatchUpPendingRetry = false
+    }
+    try {
+      qchatCatchUpExecutor?.shutdownNow()
+    } catch (_: Throwable) {
+    }
+    qchatCatchUpExecutor = null
     stopGlobalFeedClient()
     if (nimAttached) {
       nimAttached = false
+      resetQChatCatchUpState()
       NimQChatHub.detachBackground(qchatListener)
     }
     try {
@@ -1672,7 +2185,7 @@ class PushKeepAliveService : Service() {
         !explicitStopRequested &&
           !foregroundPromotionFailed &&
           cfg.enabled &&
-          (cfg.roomNotifyEnabled || cfg.flipNotifyEnabled || cfg.pmNotifyEnabled)
+          PushConfigStore.hasAnyFeatureEnabled(cfg)
       ) {
         PushKeepAliveScheduler.scheduleImmediateResurrection(this, 5_000L)
       }

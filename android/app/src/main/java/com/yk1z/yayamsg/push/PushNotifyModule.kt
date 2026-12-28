@@ -20,6 +20,9 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
     val channelId: String,
     val targetUserId: String = "",
     val targetName: String = "",
+    val liveId: String = "",
+    val liveTitle: String = "",
+    val liveCover: String = "",
     val timestamp: Long,
   )
 
@@ -31,26 +34,63 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
     @Volatile var activeReactContext: ReactApplicationContext? = null
     @Volatile var foregroundRoute: String = ""
     @Volatile var foregroundMemberId: String = ""
+    @Volatile var foregroundOwnerId: String = ""
     @Volatile var foregroundServerId: String = ""
+    @Volatile var foregroundChannelId: String = ""
+    @Volatile var foregroundLiveId: String = ""
+    @Volatile var foregroundLiveMemberId: String = ""
     @Volatile var appInForeground: Boolean = false
     @Volatile private var pendingNavigation: PendingNav? = null
 
-    fun isViewingRoom(memberId: String, serverId: String): Boolean {
+    private fun isRoomRouteName(routeName: String): Boolean {
+      val route = routeName.trim().lowercase()
+      return route.contains("room") || route.contains("chat")
+    }
+
+    fun isViewingRoom(
+      memberId: String,
+      serverId: String,
+      ownerId: String = "",
+      channelId: String = "",
+    ): Boolean {
       if (!appInForeground) return false
-      val route = foregroundRoute.lowercase()
-      val inRoomScreen = route.contains("room") || route.contains("chat")
-      if (!inRoomScreen) return false
-      if (memberId.isNotBlank() && foregroundMemberId.isNotBlank() && memberId == foregroundMemberId) {
+      if (!isRoomRouteName(foregroundRoute)) return false
+      val fgMember = foregroundMemberId
+      val fgOwner = foregroundOwnerId
+      val fgServer = foregroundServerId
+      val fgChannel = foregroundChannelId
+      if (memberId.isNotBlank() && ((fgMember.isNotBlank() && memberId == fgMember) || (fgOwner.isNotBlank() && memberId == fgOwner))) {
         return true
       }
-      if (serverId.isNotBlank() && foregroundServerId.isNotBlank() && serverId == foregroundServerId) {
+      if (ownerId.isNotBlank() && ((fgOwner.isNotBlank() && ownerId == fgOwner) || (fgMember.isNotBlank() && ownerId == fgMember))) {
+        return true
+      }
+      if (serverId.isNotBlank() && fgServer.isNotBlank() && serverId == fgServer) {
+        return true
+      }
+      if (channelId.isNotBlank() && fgChannel.isNotBlank() && channelId == fgChannel) {
         return true
       }
       return false
     }
 
     fun isViewingPrivateMessages(): Boolean {
-      return appInForeground && foregroundRoute == "PrivateMessagesScreen"
+      return appInForeground && foregroundRoute.trim().lowercase().contains("privatemessage")
+    }
+
+    fun isViewingLive(liveId: String, memberId: String = ""): Boolean {
+      if (!appInForeground) return false
+      val cleanLive = liveId.trim()
+      val cleanMember = memberId.trim()
+      val fgLive = foregroundLiveId
+      val fgMember = foregroundLiveMemberId
+      if (cleanLive.isNotEmpty() && fgLive.isNotEmpty() && cleanLive == fgLive) {
+        return true
+      }
+      if (cleanMember.isNotEmpty() && fgMember.isNotEmpty() && cleanMember == fgMember) {
+        return true
+      }
+      return false
     }
 
     fun notifyPushNavigation(
@@ -60,6 +100,9 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
       channelId: String,
       targetUserId: String = "",
       targetName: String = "",
+      liveId: String = "",
+      liveTitle: String = "",
+      liveCover: String = "",
     ) {
       val cleanTarget = target.trim()
       if (cleanTarget.isEmpty()) return
@@ -70,6 +113,9 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
         channelId = channelId.trim(),
         targetUserId = targetUserId.trim(),
         targetName = targetName.trim(),
+        liveId = liveId.trim(),
+        liveTitle = liveTitle.trim(),
+        liveCover = liveCover.trim(),
         timestamp = System.currentTimeMillis(),
       )
       pendingNavigation = nav
@@ -123,6 +169,9 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
       putString("channelId", nav.channelId)
       putString("targetUserId", nav.targetUserId)
       putString("targetName", nav.targetName)
+      putString("liveId", nav.liveId)
+      putString("liveTitle", nav.liveTitle)
+      putString("liveCover", nav.liveCover)
       putDouble("timestamp", nav.timestamp.toDouble())
     }
 
@@ -144,6 +193,10 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
         putInt("unreadPmCount", PushConfigStore.getUnreadPmCount(ctx))
         putDouble("lastPmCheckAt", PushConfigStore.getLastPmCheckAt(ctx).toDouble())
         putString("lastPmError", PushConfigStore.getLastPmError(ctx))
+        putInt("liveChannelImportance", PushOemHelper.getLiveChannelImportance(ctx))
+        putDouble("lastLiveCheckAt", PushConfigStore.getLastLiveCheckAt(ctx).toDouble())
+        putString("lastLiveError", PushConfigStore.getLastLiveError(ctx))
+        putInt("ongoingLiveCount", PushConfigStore.getOngoingLiveCount(ctx))
         putDouble("lastReviveAt", PushConfigStore.getLastReviveAt(ctx).toDouble())
         putBoolean("keepAliveGuarded", PushKeepAliveScheduler.isGuarded(ctx))
         putInt("pendingFlipCount", cfg.pendingFlipCount)
@@ -179,7 +232,7 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
       if (cfg.pocketToken.isBlank()) {
         PushConfigStore.clearSensitiveCredentials(reactContext)
       }
-      if (cfg.enabled && (cfg.roomNotifyEnabled || cfg.flipNotifyEnabled || cfg.pmNotifyEnabled)) {
+      if (cfg.enabled && PushConfigStore.hasAnyFeatureEnabled(cfg)) {
         PushConfigStore.setStoppedByNotification(reactContext, false)
         PushKeepAliveService.startOrReload(reactContext)
       } else {
@@ -219,17 +272,46 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
+  /**
+   * Updates app foreground state and active route name only.
+   * Room identity fields are exclusively managed by [setForegroundRoom];
+   * leaving any room/chat route clears those fields to prevent stale suppression.
+   */
   @ReactMethod
   fun setForegroundContext(
     inForeground: Boolean,
     routeName: String,
-    memberId: String,
-    serverId: String,
+    @Suppress("UNUSED_PARAMETER") memberId: String,
+    @Suppress("UNUSED_PARAMETER") serverId: String,
   ) {
+    val cleanRoute = routeName.trim()
     appInForeground = inForeground
-    foregroundRoute = routeName.trim()
+    foregroundRoute = cleanRoute
+    if (!isRoomRouteName(cleanRoute)) {
+      foregroundMemberId = ""
+      foregroundOwnerId = ""
+      foregroundServerId = ""
+      foregroundChannelId = ""
+    }
+  }
+
+  @ReactMethod
+  fun setForegroundRoom(
+    memberId: String,
+    ownerId: String,
+    serverId: String,
+    channelId: String,
+  ) {
     foregroundMemberId = memberId.trim()
+    foregroundOwnerId = ownerId.trim()
     foregroundServerId = serverId.trim()
+    foregroundChannelId = channelId.trim()
+  }
+
+  @ReactMethod
+  fun setForegroundLive(liveId: String, memberId: String) {
+    foregroundLiveId = liveId.trim()
+    foregroundLiveMemberId = memberId.trim()
   }
 
   @ReactMethod
@@ -282,6 +364,22 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
           unreadPmCount = if (pmResult.ok) pmResult.unreadTotal else PushConfigStore.getUnreadPmCount(reactContext)
           pmError = pmResult.error
         }
+        var liveChecked = false
+        var ongoingLiveCount = PushConfigStore.getOngoingLiveCount(reactContext)
+        var liveError = ""
+        if (cfg.liveNotifyEnabled) {
+          val liveResult = LiveStartPoller.poll(
+            context = reactContext,
+            config = cfg,
+            manualTrigger = true,
+            onNewLive = { item ->
+              PushKeepAliveService.postLiveNotification(reactContext, item, cfg)
+            },
+          )
+          liveChecked = !liveResult.skipped
+          ongoingLiveCount = if (liveResult.ok) liveResult.ongoingCount else PushConfigStore.getOngoingLiveCount(reactContext)
+          liveError = liveResult.error
+        }
         PushKeepAliveService.refreshSubtitleIfRunning(reactContext)
         emitStatusChanged()
         promise.resolve(Arguments.createMap().apply {
@@ -293,6 +391,9 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
           putBoolean("pmChecked", pmChecked)
           putInt("unreadPmCount", unreadPmCount)
           putString("pmError", pmError)
+          putBoolean("liveChecked", liveChecked)
+          putInt("ongoingLiveCount", ongoingLiveCount)
+          putString("liveError", liveError)
         })
       } catch (t: Throwable) {
         promise.reject("E_FLIP_CHECK", t)
@@ -324,6 +425,7 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
         putInt("flipChannelImportance", diag["flipChannelImportance"] as? Int ?: 0)
         putInt("roomChannelImportance", diag["roomChannelImportance"] as? Int ?: 0)
         putInt("pmChannelImportance", diag["pmChannelImportance"] as? Int ?: 0)
+        putInt("liveChannelImportance", diag["liveChannelImportance"] as? Int ?: 0)
         putBoolean("ignoringBatteryOptimizations", diag["ignoringBatteryOptimizations"] as? Boolean ?: false)
         putBoolean("hasOemAutostartEntry", diag["hasOemAutostartEntry"] as? Boolean ?: false)
         putBoolean("hasOemBatteryEntry", diag["hasOemBatteryEntry"] as? Boolean ?: false)
@@ -343,6 +445,9 @@ class PushNotifyModule(private val reactContext: ReactApplicationContext) :
         putInt("unreadPmCount", PushConfigStore.getUnreadPmCount(reactContext))
         putDouble("lastPmCheckAt", PushConfigStore.getLastPmCheckAt(reactContext).toDouble())
         putString("lastPmError", PushConfigStore.getLastPmError(reactContext))
+        putDouble("lastLiveCheckAt", PushConfigStore.getLastLiveCheckAt(reactContext).toDouble())
+        putString("lastLiveError", PushConfigStore.getLastLiveError(reactContext))
+        putInt("ongoingLiveCount", PushConfigStore.getOngoingLiveCount(reactContext))
         putDouble("lastReviveAt", PushConfigStore.getLastReviveAt(reactContext).toDouble())
         putBoolean("keepAliveGuarded", PushKeepAliveScheduler.isGuarded(reactContext))
         putInt("pendingFlipCount", cfg.pendingFlipCount)

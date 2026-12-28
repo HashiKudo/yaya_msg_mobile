@@ -4,6 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.math.roundToLong
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -24,6 +25,10 @@ internal object HlsPlaylist {
     val byteRange: ByteRange?,
     val key: KeySpec?,
     val durationSec: Double,
+    val discontinuityBefore: Boolean = false,
+    val mapUrl: String? = null,
+    val mapByteRange: ByteRange? = null,
+    val mapKey: KeySpec? = null,
   )
 
   data class MediaPlaylist(
@@ -31,7 +36,66 @@ internal object HlsPlaylist {
     val initByteRange: ByteRange?,
     val segments: List<SegmentSpec>,
     val totalDurationSec: Double,
+    val hasMidDiscontinuity: Boolean = false,
+    val initKey: KeySpec? = null,
   )
+
+  data class ClipWindow(val playlist: MediaPlaylist, val offsetMs: Double)
+
+  // [startMs, endMs) is relative to the original playlist. Only the local file index
+  // changes; the media sequence, byte range and init map belong to the source.
+  fun clipWindow(source: MediaPlaylist, startMs: Double, endMs: Double): ClipWindow {
+    require(startMs.isFinite() && endMs.isFinite() && startMs >= 0 && endMs > startMs) {
+      "切片起止时间无效"
+    }
+    val startUs = (startMs * 1000).roundToLong()
+    val endUs = (endMs * 1000).roundToLong()
+    var cursorUs = 0L
+    var offsetUs = 0L
+    var hasValidDuration = false
+    var pendingDisc = false
+    val selected = ArrayList<SegmentSpec>()
+    for (seg in source.segments) {
+      if (cursorUs >= endUs) break
+      require(seg.durationSec.isFinite() && seg.durationSec >= 0.0) { "分片缺少有效时长" }
+      if (seg.durationSec == 0.0) {
+        if (seg.discontinuityBefore) pendingDisc = true
+        continue
+      }
+      hasValidDuration = true
+      val nextUs = cursorUs + (seg.durationSec * 1_000_000).roundToLong()
+      if (nextUs > startUs) {
+        if (selected.isEmpty()) offsetUs = cursorUs
+        selected.add(
+          seg.copy(
+            index = selected.size,
+            discontinuityBefore = seg.discontinuityBefore || pendingDisc,
+          ),
+        )
+      }
+      pendingDisc = false
+      cursorUs = nextUs
+    }
+    require(hasValidDuration) { "分片缺少有效时长" }
+    require(selected.isNotEmpty()) { "切片起点超出录播时长" }
+    val distinctMaps = selected
+      .filter { !it.mapUrl.isNullOrBlank() }
+      .map { it.mapUrl to it.mapByteRange }
+      .distinct()
+    if (distinctMaps.size > 1) {
+      throw IllegalStateException("该切片跨越了多个不同的 fMP4 初始化分片（EXT-X-MAP），暂不支持直接裁剪")
+    }
+    val firstMapSeg = selected.firstOrNull { !it.mapUrl.isNullOrBlank() }
+    val clip = source.copy(
+      initUrl = firstMapSeg?.mapUrl ?: source.initUrl,
+      initByteRange = firstMapSeg?.mapByteRange ?: source.initByteRange,
+      initKey = firstMapSeg?.mapKey ?: source.initKey,
+      segments = selected,
+      totalDurationSec = (cursorUs - offsetUs) / 1_000_000.0,
+      hasMidDiscontinuity = selected.any { it.index > 0 && it.discontinuityBefore },
+    )
+    return ClipWindow(clip, offsetUs / 1000.0)
+  }
 
   private data class MasterVariant(
     val bandwidth: Long,
@@ -131,10 +195,17 @@ internal object HlsPlaylist {
     var mediaSequence = 0L
     var currentKey: KeySpec? = null
     var pendingDuration = 0.0
-    var pendingByteRange: ByteRange? = null
+    var pendingByteRangeRaw: String? = null
+    var pendingDiscontinuity = false
+    var hasMidDiscontinuity = false
+    var prevByteRangeUrl: String? = null
     var prevByteRangeEnd = 0L
     var initUrl: String? = null
     var initByteRange: ByteRange? = null
+    var initKey: KeySpec? = null
+    var currentMapUrl: String? = null
+    var currentMapByteRange: ByteRange? = null
+    var currentMapKey: KeySpec? = null
     var totalDuration = 0.0
     val segments = ArrayList<SegmentSpec>()
 
@@ -149,9 +220,17 @@ internal object HlsPlaylist {
           val attrs = line.substringAfter(':')
           val uri = Regex("""URI="([^"]+)"""").find(attrs)?.groupValues?.get(1)
           if (!uri.isNullOrBlank()) {
-            initUrl = resolveUri(baseUrl, uri)
+            val resolvedMapUrl = resolveUri(baseUrl, uri)
             val br = Regex("""BYTERANGE="([^"]+)"""").find(attrs)?.groupValues?.get(1)
-            initByteRange = br?.let { parseByteRangeValue(it, 0L)?.first }
+            val resolvedMapRange = br?.let { parseByteRangeValue(it, 0L)?.first }
+            currentMapUrl = resolvedMapUrl
+            currentMapByteRange = resolvedMapRange
+            currentMapKey = currentKey
+            if (initUrl == null) {
+              initUrl = resolvedMapUrl
+              initByteRange = resolvedMapRange
+              initKey = currentKey
+            }
           }
         }
         line.startsWith("#EXT-X-KEY:") -> {
@@ -181,31 +260,55 @@ internal object HlsPlaylist {
           pendingDuration = durStr.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
         }
         line.startsWith("#EXT-X-BYTERANGE:") -> {
-          val parsed = parseByteRangeValue(line.substringAfter(':').trim(), prevByteRangeEnd)
-          if (parsed != null) {
-            pendingByteRange = parsed.first
-            prevByteRangeEnd = parsed.second
-          }
+          pendingByteRangeRaw = line.substringAfter(':').trim()
+        }
+        line == "#EXT-X-DISCONTINUITY" -> {
+          pendingDiscontinuity = true
         }
         line.startsWith("#") -> {
-          // ignore other HLS tags (#EXT-X-DISCONTINUITY, #EXT-X-ENDLIST, etc.)
+          // ignore other HLS tags (#EXT-X-ENDLIST, etc.)
         }
         else -> {
           val idx = segments.size
           val seq = mediaSequence + idx.toLong()
+          val discBefore = pendingDiscontinuity
+          if (discBefore && idx > 0) {
+            hasMidDiscontinuity = true
+          }
+          val resolvedUrl = resolveUri(baseUrl, line)
+          val segByteRange = pendingByteRangeRaw?.let { raw ->
+            val defaultOffset = if (prevByteRangeUrl == resolvedUrl) prevByteRangeEnd else 0L
+            val parsed = parseByteRangeValue(raw, defaultOffset)
+            if (parsed != null) {
+              prevByteRangeUrl = resolvedUrl
+              prevByteRangeEnd = parsed.second
+              parsed.first
+            } else {
+              null
+            }
+          } ?: run {
+            prevByteRangeUrl = null
+            prevByteRangeEnd = 0L
+            null
+          }
           segments.add(
             SegmentSpec(
               index = idx,
               sequence = seq,
-              url = resolveUri(baseUrl, line),
-              byteRange = pendingByteRange,
+              url = resolvedUrl,
+              byteRange = segByteRange,
               key = currentKey,
               durationSec = pendingDuration,
+              discontinuityBefore = discBefore,
+              mapUrl = currentMapUrl,
+              mapByteRange = currentMapByteRange,
+              mapKey = currentMapKey,
             ),
           )
           totalDuration += pendingDuration
           pendingDuration = 0.0
-          pendingByteRange = null
+          pendingByteRangeRaw = null
+          pendingDiscontinuity = false
         }
       }
     }
@@ -215,7 +318,67 @@ internal object HlsPlaylist {
       initByteRange = initByteRange,
       segments = segments,
       totalDurationSec = totalDuration,
+      hasMidDiscontinuity = hasMidDiscontinuity,
+      initKey = initKey,
     )
+  }
+
+  /**
+   * Splits segments into contiguous groups separated by `#EXT-X-DISCONTINUITY` markers
+   * (a leading discontinuity before segment 0 stays attached to the first group).
+   */
+  fun splitDiscontinuityGroups(segments: List<SegmentSpec>): List<List<SegmentSpec>> {
+    if (segments.isEmpty()) return emptyList()
+    val groups = ArrayList<MutableList<SegmentSpec>>()
+    for (seg in segments) {
+      if (groups.isEmpty() || seg.discontinuityBefore) {
+        groups.add(ArrayList())
+      }
+      groups.last().add(seg)
+    }
+    return groups
+  }
+
+  /**
+   * Computes the unified timeline offset (microseconds) at which the next discontinuity segment
+   * should start. Prefers the observed media span (which advances across video-only segments
+   * lacking audio tracks) and falls back to the declared `#EXTINF` duration when no usable
+   * timestamps were extracted.
+   */
+  fun nextDiscontinuityOffsetUs(
+    currentOffsetUs: Long,
+    observedSpanUs: Long,
+    declaredDurationSec: Double,
+    frameStepUs: Long,
+  ): Long {
+    val safeCurrent = currentOffsetUs.coerceAtLeast(0L)
+    val safeStep = frameStepUs.coerceAtLeast(0L)
+    val declaredUs = if (declaredDurationSec.isFinite() && declaredDurationSec > 0.0) {
+      (declaredDurationSec * 1_000_000.0).toLong()
+    } else {
+      0L
+    }
+    val advanceUs = when {
+      observedSpanUs > 0L -> observedSpanUs + safeStep
+      declaredUs > 0L -> maxOf(declaredUs, safeStep)
+      else -> safeStep
+    }
+    return safeCurrent + advanceUs
+  }
+
+  /**
+   * Returns true when a subsequent segment's first raw PTS appears to continue on the same
+   * MPEG-TS clock as the previous segment rather than resetting or jumping across a gap.
+   */
+  fun isContinuousClockTransition(
+    firstRawPtsUs: Long,
+    prevMaxRawPtsUs: Long,
+    maxForwardGapUs: Long = 15_000_000L,
+    maxBackwardJitterUs: Long = 500_000L,
+  ): Boolean {
+    if (prevMaxRawPtsUs < 0L || firstRawPtsUs < 0L) return false
+    return firstRawPtsUs >= prevMaxRawPtsUs - maxBackwardJitterUs &&
+      firstRawPtsUs <= prevMaxRawPtsUs + maxForwardGapUs
   }
 
   fun parseByteRangeValue(raw: String, defaultOffset: Long): Pair<ByteRange, Long>? {
@@ -281,7 +444,7 @@ internal object HlsPlaylist {
         return true
       }
     }
-    return bytes[0] == 0x47.toByte()
+    return false
   }
 
   private fun normalizeUrlForFingerprint(rawUrl: String): String {
@@ -302,11 +465,12 @@ internal object HlsPlaylist {
       digest.update('\n'.code.toByte())
     }
     addLine("v1")
-    addLine("init:${playlist.initUrl?.let { normalizeUrlForFingerprint(it) } ?: ""}:${playlist.initByteRange?.length ?: 0}:${playlist.initByteRange?.offset ?: 0}")
+    val initKeyStr = playlist.initKey?.let { "${it.method}:${it.uri?.let { u -> normalizeUrlForFingerprint(u) } ?: ""}:${it.ivHex ?: ""}" } ?: ""
+    addLine("init:${playlist.initUrl?.let { normalizeUrlForFingerprint(it) } ?: ""}:${playlist.initByteRange?.length ?: 0}:${playlist.initByteRange?.offset ?: 0}:$initKeyStr")
     addLine("count:${playlist.segments.size}")
     for (seg in playlist.segments) {
       val range = seg.byteRange?.let { "${it.length}@${it.offset}" } ?: ""
-      val key = seg.key?.let { "${it.method}:${it.ivHex ?: ""}" } ?: ""
+      val key = seg.key?.let { "${it.method}:${it.uri?.let { u -> normalizeUrlForFingerprint(u) } ?: ""}:${it.ivHex ?: ""}" } ?: ""
       addLine("${seg.index}|${seg.sequence}|${normalizeUrlForFingerprint(seg.url)}|$range|$key")
     }
     return digest.digest().joinToString("") { "%02x".format(it) }

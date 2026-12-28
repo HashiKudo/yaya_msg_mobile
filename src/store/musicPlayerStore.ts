@@ -4,6 +4,46 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const POS_STORAGE_KEY = 'yaya_music_pos_v1';
 const RECENT_MAX = 80;
+export const LYRIC_OFFSETS_MAX = 200;
+export const MUSIC_SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] as const;
+
+const MIN_MUSIC_SPEED = MUSIC_SPEED_OPTIONS[0];
+const MAX_MUSIC_SPEED = MUSIC_SPEED_OPTIONS[MUSIC_SPEED_OPTIONS.length - 1];
+
+export function getNextMusicSpeed(current: number): number {
+  const num = Number(current);
+  if (!Number.isFinite(num)) return 1.0;
+  const exactIdx = MUSIC_SPEED_OPTIONS.findIndex((opt) => Math.abs(opt - num) < 0.001);
+  if (exactIdx >= 0) {
+    return MUSIC_SPEED_OPTIONS[(exactIdx + 1) % MUSIC_SPEED_OPTIONS.length];
+  }
+  const higher = MUSIC_SPEED_OPTIONS.find((opt) => opt > num);
+  return higher ?? MUSIC_SPEED_OPTIONS[0];
+}
+
+export function pruneLyricOffsets(
+  map: Record<string, number> | null | undefined,
+  cap = LYRIC_OFFSETS_MAX,
+): Record<string, number> {
+  const limit = Math.max(0, Math.floor(Number.isFinite(cap) ? cap : LYRIC_OFFSETS_MAX));
+  if (!map || typeof map !== 'object' || limit === 0) return {};
+  const cleanedEntries: Array<[string, number]> = [];
+  for (const [rawKey, rawVal] of Object.entries(map)) {
+    const key = String(rawKey || '').trim();
+    const num = Number(rawVal);
+    if (!key || !Number.isFinite(num) || Math.abs(num) < 0.05) continue;
+    cleanedEntries.push([key, num === 0 ? 0 : num]);
+  }
+  const trimmed =
+    cleanedEntries.length > limit
+      ? cleanedEntries.slice(cleanedEntries.length - limit)
+      : cleanedEntries;
+  const out: Record<string, number> = {};
+  for (const [k, v] of trimmed) {
+    out[k] = v;
+  }
+  return out;
+}
 
 type PersistedMusicState = Pick<
   MusicPlayerState,
@@ -251,6 +291,7 @@ interface MusicPlayerState {
   fullScreenInitialSheet: 'none' | 'queue';
 
   lyrics: LyricLine[];
+  lyricOffsets: Record<string, number>;
   error: string | null;
   favorites: string[];
 
@@ -292,6 +333,8 @@ interface MusicPlayerState {
   openFullScreen: (sheet?: 'none' | 'queue') => void;
   closeFullScreen: () => void;
   setLyrics: (lines: LyricLine[]) => void;
+  adjustLyricOffset: (trackKey: string, deltaSec: number) => void;
+  resetLyricOffset: (trackKey: string) => void;
   setError: (e: string | null) => void;
   setSeekTarget: (t: number) => void;
   consumeSeekTarget: () => void;
@@ -335,6 +378,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>()(
       fullScreenOpen: false,
       fullScreenInitialSheet: 'none',
       lyrics: [],
+      lyricOffsets: {},
       error: null,
       favorites: [],
       seekTarget: 0,
@@ -593,7 +637,10 @@ export const useMusicPlayerStore = create<MusicPlayerState>()(
       },
 
       setSpeed: (speed) => {
-        const clamped = Math.max(0.5, Math.min(2.0, Math.round((Number(speed) || 1) * 100) / 100));
+        const clamped = Math.max(
+          MIN_MUSIC_SPEED,
+          Math.min(MAX_MUSIC_SPEED, Math.round((Number(speed) || 1) * 100) / 100),
+        );
         set({ speed: clamped });
       },
 
@@ -624,6 +671,37 @@ export const useMusicPlayerStore = create<MusicPlayerState>()(
       closeFullScreen: () => set({ fullScreenOpen: false, fullScreenInitialSheet: 'none' }),
 
       setLyrics: (lyrics) => set({ lyrics }),
+
+      adjustLyricOffset: (trackKey, deltaSec) => {
+        const key = String(trackKey || '').trim();
+        if (!key || !Number.isFinite(deltaSec)) return;
+        set((s) => {
+          const prevMap = s.lyricOffsets || {};
+          const cur = Number(prevMap[key]) || 0;
+          const rawNext = Math.max(-30, Math.min(30, Math.round((cur + deltaSec) * 10) / 10));
+          const nextVal = rawNext === 0 ? 0 : rawNext;
+          const nextMap: Record<string, number> = { ...prevMap };
+          if (Math.abs(nextVal) < 0.05) {
+            delete nextMap[key];
+          } else {
+            delete nextMap[key];
+            nextMap[key] = nextVal;
+          }
+          return { lyricOffsets: pruneLyricOffsets(nextMap, LYRIC_OFFSETS_MAX) };
+        });
+      },
+
+      resetLyricOffset: (trackKey) => {
+        const key = String(trackKey || '').trim();
+        if (!key) return;
+        set((s) => {
+          const prevMap = s.lyricOffsets || {};
+          if (!(key in prevMap)) return s;
+          const nextMap: Record<string, number> = { ...prevMap };
+          delete nextMap[key];
+          return { lyricOffsets: pruneLyricOffsets(nextMap, LYRIC_OFFSETS_MAX) };
+        });
+      },
 
       setError: (error) =>
         set({ error, playbackState: error ? 'error' : 'idle', buffering: false }),
@@ -755,6 +833,7 @@ export const useMusicPlayerStore = create<MusicPlayerState>()(
         speed: s.speed,
         recentIds: s.recentIds,
         duration: s.duration,
+        lyricOffsets: s.lyricOffsets,
       }),
       onRehydrateStorage: () => (state) => {
         if (state && state.currentIndex >= 0 && state.queue.length > 0) {

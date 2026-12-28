@@ -18,6 +18,7 @@ import {
   releaseAudioFocus,
 } from './audioFocus';
 import { USER_AGENT } from '../constants';
+import { buildR2MusicRequestHeaders } from './musicRemoteConfig';
 import { logWarn } from '../utils/runtimeLog';
 import { normalizeUrl } from '../utils/data';
 import { parseLrc } from '../utils/lyrics';
@@ -131,10 +132,10 @@ function saveLyricDisk(cacheKey: string, text: string): void {
 }
 
 export function isPlayableHost(url: string): boolean {
+  if (isGnzMusicUrl(url)) return true;
   try {
     const host = new URL(url).hostname.toLowerCase();
-    if (host.endsWith('.48.cn') || host === 'snh48.com' || host === 'www.snh48.com') return true;
-    return host === 'music.gnz.hk';
+    return host.endsWith('.48.cn') || host === 'snh48.com' || host === 'www.snh48.com';
   } catch {
     return false;
   }
@@ -153,13 +154,33 @@ export function mediaUrl(path: string): string {
 
 type TrackUrlResolver = (track: Track) => Promise<string | null>;
 
-const PLAY_UA = USER_AGENT;
-const PLAY_REFERER = 'https://h5.48.cn/';
 export const MUSIC_HTTP_HEADERS: Record<string, string> = {
   'User-Agent': USER_AGENT,
   Referer: 'https://h5.48.cn/',
   Origin: 'https://h5.48.cn',
 };
+export function getR2MusicHeaders(): Record<string, string> {
+  return buildR2MusicRequestHeaders(USER_AGENT);
+}
+
+export function isGnzMusicUrl(url: string): boolean {
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === 'music.gnz.hk' ||
+      host === 'gnz.hk' ||
+      host.endsWith('.r2.dev') ||
+      host.endsWith('.r2.cloudflarestorage.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function getMusicHeadersForUrl(url: string): Record<string, string> {
+  return isGnzMusicUrl(url) ? getR2MusicHeaders() : MUSIC_HTTP_HEADERS;
+}
 const RESOLVED_URL_STORAGE_KEY = 'yaya_music_resolved_urls_v1';
 const RESOLVED_URL_MAX = 500;
 const persistedResolvedUrls = new Map<string, string>();
@@ -470,54 +491,7 @@ export const MusicEngine = {
     }));
     st.recordRecent(track);
     this._fetchLyrics(track);
-    this._prewarmNextTrack();
     return true;
-  },
-
-  async _warmUrl(url: string): Promise<void> {
-    try {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 6000);
-      try {
-        await fetch(url, {
-          headers: { Range: 'bytes=0-4095', 'User-Agent': PLAY_UA, Referer: PLAY_REFERER },
-          signal: ctl.signal,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch {}
-  },
-
-  _prewarmNextTrack(): void {
-    const st = useMusicPlayerStore.getState();
-    const q = st.queue || [];
-    if (q.length < 2) return;
-    let n = -1;
-    if (st.playMode === 'single') return;
-    if (st.playMode === 'random') {
-      if (q.length > 1) {
-        n = Math.floor(Math.random() * q.length);
-        if (n === st.currentIndex) n = (n + 1) % q.length;
-      }
-    } else {
-      n = (st.currentIndex + 1) % q.length;
-    }
-    if (n < 0 || n === st.currentIndex) return;
-    const nextTrack = q[n];
-    if (!nextTrack || this._warmUrls.has(trackKey(nextTrack))) return;
-    this._initDefaultResolver();
-    this._waitForResolver().then((resolver) => {
-      if (!resolver) return;
-      resolver(nextTrack)
-        .then((url) => {
-          if (!url || !/^https?:/i.test(url)) return;
-          this._cacheWarmUrl(trackKey(nextTrack), url);
-          if (useMusicCacheStore.getState().fullyCachedSet.has(url)) return;
-          this._warmUrl(url);
-        })
-        .catch(() => {});
-    });
   },
 
   _cacheWarmUrl(key: string, url: string): void {
@@ -674,8 +648,6 @@ export const MusicEngine = {
       store.setUrl(url);
       store.setPlaybackState('playing');
       this._autoSkipDepth = 0;
-
-      this._prewarmNextTrack();
     } catch (e: any) {
       if (seq !== this._playSeq || useMusicPlayerStore.getState().playbackState === 'idle') return;
 
@@ -736,7 +708,6 @@ export const MusicEngine = {
       this._cacheWarmUrl(trackKey(track), url);
       store.setUrl(url);
       store.setPlaybackState('playing');
-      this._prewarmNextTrack();
       return track;
     } catch (e: any) {
       if (seq !== this._playSeq || useMusicPlayerStore.getState().playbackState === 'idle')

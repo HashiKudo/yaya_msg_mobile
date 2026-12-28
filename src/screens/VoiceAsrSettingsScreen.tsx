@@ -1,5 +1,5 @@
 import React, { useCallback } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { StackNavigationProp } from '@react-navigation/stack';
 import ScreenHeader from '../components/ScreenHeader';
@@ -10,6 +10,7 @@ import { saveSettings } from '../services/settings';
 import { fontFamily, usePalette, getPageBackground } from '../theme';
 import { useI18n } from '../i18n';
 import { useDockInset } from '../hooks/useDockInset';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 
 type NavProp = StackNavigationProp<RootStackParamList, 'VoiceAsrSettingsScreen'>;
 
@@ -20,6 +21,7 @@ export default function VoiceAsrSettingsScreen() {
   const showToast = useUiStore((state) => state.showToast);
   const { t } = useI18n();
   const bottomInset = useDockInset(24, false, 'VoiceAsrSettingsScreen');
+  const kbHeight = useKeyboardHeight(true);
 
   const update = useCallback(
     async (
@@ -55,8 +57,16 @@ export default function VoiceAsrSettingsScreen() {
       <ScreenHeader title={t('语音转文字')} onBack={() => navigation.goBack()} topFade />
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={[styles.content, { paddingBottom: bottomInset }]}
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={[
+          styles.content,
+          {
+            paddingBottom: Platform.OS === 'ios' && kbHeight > 0 ? kbHeight + 24 : bottomInset,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       >
         <Text style={[styles.pageSub, { color: palette.labelSecondary }]}>
           {t('本地离线插件与云端 API 识别设置')}

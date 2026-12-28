@@ -215,6 +215,7 @@ export function formatAsrModelShortLabel(modelId?: string): string {
     if (tail) return tail.length > 18 ? `${tail.slice(0, 17)}…` : tail;
   }
   const lower = clean.toLowerCase();
+  if (lower.includes('apple-speech')) return 'Apple 语音';
   if (lower.includes('qwen3')) return 'Qwen3';
   if (lower.includes('firered')) return 'FireRed';
   if (lower.includes('sensevoice')) return 'SenseVoice';

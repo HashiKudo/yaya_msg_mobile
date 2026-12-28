@@ -47,6 +47,7 @@ import {
   NetfaceReserveModal,
 } from '../components/netface/NetfaceLobbyModals';
 import pocketApi from '../api/pocket48';
+import * as NetfaceRtcModule from '../native/NetfaceRtc';
 import {
   createNetfaceEngine,
   destroyNetfaceEngine,
@@ -290,6 +291,10 @@ export default function NetfaceScreen() {
   const [audioRoute, setAudioRoute] = useState<NetfaceAudioRoute>('speaker');
   const [fitMode, setFitMode] = useState<NetfaceViewMode>('fit');
   const [localLargeCorner, setLocalLargeCorner] = useState(false);
+  const [adminAudioEnabled, setAdminAudioEnabled] = useState(true);
+  const adminAudioEnabledRef = useRef(true);
+  adminAudioEnabledRef.current = adminAudioEnabled;
+  const adminAudioUserTouchedRef = useRef(false);
   const [endingBusy, setEndingBusy] = useState(false);
   const [midnightSecs, setMidnightSecs] = useState<number | null>(null);
 
@@ -323,7 +328,10 @@ export default function NetfaceScreen() {
   const signalConnectPromiseRef = useRef<Promise<boolean> | null>(null);
   const signalControllerRef = useRef<NetfaceSignalController | null>(null);
   const signalRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const signalGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const signalRetryAttemptRef = useRef(0);
+  const appBackgroundedRef = useRef(false);
+  const joinAttemptIdRef = useRef(0);
   const enteringEventIdRef = useRef('');
   const publishingRef = useRef(false);
   const publishingPromiseRef = useRef<Promise<void> | null>(null);
@@ -337,6 +345,7 @@ export default function NetfaceScreen() {
   const pendingSignalsRef = useRef<NetfacePendingSignal[]>([]);
   const signalOverflowRef = useRef(false);
   const refreshBusyRef = useRef(false);
+  const lastSignalLobbyRefreshRef = useRef(0);
   const lobbySeqRef = useRef(0);
   const historyBusyRef = useRef(false);
   const historySeqRef = useRef(0);
@@ -371,10 +380,25 @@ export default function NetfaceScreen() {
     };
   }, [navigation]);
 
+  // 通话或入场中禁用 iOS 侧滑返回
+  useEffect(() => {
+    navigation.setOptions({ gestureEnabled: !(session || entering) });
+    return () => {
+      navigation.setOptions({ gestureEnabled: true });
+    };
+  }, [entering, navigation, session]);
+
   const cancelSignalRetry = useCallback(() => {
     if (signalRetryTimerRef.current) {
       clearTimeout(signalRetryTimerRef.current);
       signalRetryTimerRef.current = null;
+    }
+  }, []);
+
+  const clearSignalGraceTimer = useCallback(() => {
+    if (signalGraceTimerRef.current) {
+      clearTimeout(signalGraceTimerRef.current);
+      signalGraceTimerRef.current = null;
     }
   }, []);
 
@@ -418,9 +442,33 @@ export default function NetfaceScreen() {
     const cur = targetSession !== undefined ? targetSession : sessionRef.current;
     if (!cur || !rtcReadyRef.current) return;
     const audible = computeAudioAudible(cur, signalHealthyRef.current, Date.now());
-    muteNetfaceMicrophone(cur.muted || !audible);
+    muteNetfaceMicrophone(cur.muted || !audible || appBackgroundedRef.current);
     muteNetfaceRemoteAudio(cur.starStreamId, !audible);
+    if (cur.adminStreamId) {
+      const adminAudible =
+        !cur.ending &&
+        !cur.finishedReason &&
+        signalHealthyRef.current &&
+        adminAudioEnabledRef.current;
+      muteNetfaceRemoteAudio(cur.adminStreamId, !adminAudible);
+    }
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem('yaya_netface_admin_audio_v1')
+      .then((val) => {
+        if (!cancelled && !adminAudioUserTouchedRef.current && val === '0') {
+          adminAudioEnabledRef.current = false;
+          setAdminAudioEnabled(false);
+          syncAudioNow();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [syncAudioNow]);
 
   /**
    * 首次入房或 RTC 重连后重新拉起本地预览 + 推流。
@@ -432,9 +480,11 @@ export default function NetfaceScreen() {
       if (!cur || cur.ending || cur.finishedReason || !rtcReadyRef.current) return;
       if (publishingRef.current || publishingPromiseRef.current) return;
       const token = ++publishingTokenRef.current;
-      const run = (async () => {
+      let run: Promise<void> | null = null;
+      run = (async () => {
         try {
           await startNetfacePreview(frontCameraRef.current);
+          if (publishingTokenRef.current !== token) return;
           await startNetfacePublishing(cur.streamId);
           if (publishingTokenRef.current !== token) return;
           publishingRef.current = true;
@@ -442,7 +492,9 @@ export default function NetfaceScreen() {
         } catch (err) {
           logWarn(`[netface] restart publish failed: ${errorMessage(err)}`, 'netface');
         } finally {
-          publishingPromiseRef.current = null;
+          if (publishingPromiseRef.current === run) {
+            publishingPromiseRef.current = null;
+          }
         }
       })();
       publishingPromiseRef.current = run;
@@ -460,11 +512,12 @@ export default function NetfaceScreen() {
   }, []);
 
   const releaseEngineNow = useCallback(
-    async (roomIdToLogout = '', streamToStop = ''): Promise<void> => {
+    async (roomIdToLogout = '', streamsToStop: string[] = []): Promise<void> => {
       clearRtcListeners();
       rtcReadyRef.current = false;
       publishingTokenRef.current += 1;
       publishingRef.current = false;
+      publishingPromiseRef.current = null;
       pendingSignalsRef.current = [];
       const hadEngine = engineCreatedRef.current;
       engineCreatedRef.current = false;
@@ -481,9 +534,10 @@ export default function NetfaceScreen() {
         try {
           await stopNetfacePreview();
         } catch {}
-        if (streamToStop) {
+        for (const streamId of streamsToStop) {
+          if (!streamId) continue;
           try {
-            await stopNetfacePlaying(streamToStop);
+            await stopNetfacePlaying(streamId);
           } catch {}
         }
         if (roomIdToLogout) {
@@ -505,14 +559,15 @@ export default function NetfaceScreen() {
   const stopRtc = useCallback(() => {
     const cur = sessionRef.current;
     const roomId = cur?.roomId || '';
-    const streamId = cur?.starStreamId || '';
+    const streams = [cur?.starStreamId || '', cur?.adminStreamId || ''].filter(Boolean);
     rtcReadyRef.current = false;
     publishingTokenRef.current += 1;
     publishingRef.current = false;
+    publishingPromiseRef.current = null;
     const prevCleanup = rtcCleanupRef.current;
     rtcCleanupRef.current = prevCleanup
       .catch(() => {})
-      .then(() => releaseEngineNow(roomId, streamId));
+      .then(() => releaseEngineNow(roomId, streams));
     setRemoteFirstFrame(false);
   }, [releaseEngineNow]);
 
@@ -569,14 +624,47 @@ export default function NetfaceScreen() {
             signalHealthyRef.current = status === 'connected';
             if (status === 'connected') {
               signalRetryAttemptRef.current = 0;
+              clearSignalGraceTimer();
+              if (sessionRef.current) {
+                syncAudioNow(sessionRef.current);
+              }
+              return;
             }
-            if (status !== 'connected' && status !== 'connecting') {
+            if (status === 'reconnecting') {
               if (sessionRef.current && !enteringRef.current) {
+                syncAudioNow(sessionRef.current);
+                if (!signalGraceTimerRef.current) {
+                  const graceGen = generationRef.current;
+                  const graceSession = sessionRef.current;
+                  signalGraceTimerRef.current = setTimeout(() => {
+                    signalGraceTimerRef.current = null;
+                    if (
+                      !mountedRef.current ||
+                      graceGen !== generationRef.current ||
+                      signalHealthyRef.current ||
+                      sessionRef.current !== graceSession
+                    ) {
+                      return;
+                    }
+                    finishInteractionRef.current(
+                      detail || t('实时通知中断，已停止音视频，请重新进入房间'),
+                      true,
+                    );
+                  }, 10_000);
+                }
+              } else if (!enteringRef.current) {
+                scheduleLobbyReconnect();
+              }
+              return;
+            }
+            if (status !== 'connecting') {
+              clearSignalGraceTimer();
+              if (sessionRef.current && !sessionRef.current.ending && !enteringRef.current) {
                 finishInteractionRef.current(
                   detail || t('实时通知中断，已停止音视频，请重新进入房间'),
-                  false,
+                  true,
                 );
-              } else if (!enteringRef.current) {
+              } else if (!sessionRef.current && !enteringRef.current) {
                 scheduleLobbyReconnect();
               }
             }
@@ -641,6 +729,9 @@ export default function NetfaceScreen() {
               return;
             }
 
+            const now = Date.now();
+            if (now - lastSignalLobbyRefreshRef.current < 3000) return;
+            lastSignalLobbyRefreshRef.current = now;
             void loadLobbyRef.current(false);
           },
         });
@@ -703,7 +794,7 @@ export default function NetfaceScreen() {
       run.then(clearInFlight, clearInFlight);
       return run;
     },
-    [cancelSignalRetry, scheduleLobbyReconnect, showToast, syncAudioNow, t],
+    [cancelSignalRetry, clearSignalGraceTimer, scheduleLobbyReconnect, showToast, syncAudioNow, t],
   );
   connectLobbySignalsRef.current = connectLobbySignals;
 
@@ -712,8 +803,10 @@ export default function NetfaceScreen() {
       const active = sessionRef.current;
       if (!active) return;
       logInfo(`[netface] finishInteraction reason=${reason} release=${releaseQuota}`, 'netface');
+      clearSignalGraceTimer();
       stopRtc();
       sessionRef.current = null;
+      endingBusyRef.current = false;
       setSession(null);
       setRemainingSeconds(0);
       setEndingBusy(false);
@@ -725,6 +818,7 @@ export default function NetfaceScreen() {
       }
 
       if (releaseQuota) {
+        busyIdRef.current = active.eventId;
         setBusyId(active.eventId);
         void pocketApi
           .quitNetface(active.eventId)
@@ -734,6 +828,9 @@ export default function NetfaceScreen() {
             }
           })
           .finally(() => {
+            if (busyIdRef.current === active.eventId) {
+              busyIdRef.current = '';
+            }
             if (mountedRef.current) {
               setBusyId('');
               void loadLobbyRef.current(true);
@@ -743,7 +840,7 @@ export default function NetfaceScreen() {
         void loadLobbyRef.current(false);
       }
     },
-    [showToast, stopRtc, t],
+    [clearSignalGraceTimer, showToast, stopRtc, t],
   );
   finishInteractionRef.current = finishInteraction;
 
@@ -873,8 +970,15 @@ export default function NetfaceScreen() {
           );
         }
         if (waitResult.status === 'fulfilled' && waitResult.value) {
+          const waitRes = waitResult.value as any;
           const waitContent =
-            (waitResult.value as any)?.content ?? (waitResult.value as any)?.data ?? {};
+            waitRes?.content?.infos ??
+            waitRes?.content?.waitTimeResps ??
+            waitRes?.infos ??
+            waitRes?.waitTimeResps ??
+            waitRes?.content ??
+            waitRes?.data ??
+            {};
           setEvents((prev) => applyNetfaceWaitTimes(prev, waitContent));
         }
       } catch (err) {
@@ -900,7 +1004,8 @@ export default function NetfaceScreen() {
 
   // Token 变化时重置状态并刷新（首次挂载保留 route.params.ticketId）
   useEffect(() => {
-    if (prevTokenRef.current === token) {
+    const prevToken = prevTokenRef.current;
+    if (prevToken === token) {
       void loadLobbyRef.current(true);
       return;
     }
@@ -908,9 +1013,11 @@ export default function NetfaceScreen() {
     const activeSession = sessionRef.current;
     // 切账号前先把服务端的占位退掉，避免旧账号的云握手资格被一直占用。
     if (activeSession) {
-      void pocketApi.quitNetface(activeSession.eventId).catch(() => {});
+      void pocketApi.quitNetface(activeSession.eventId, prevToken || undefined).catch(() => {});
     }
     generationRef.current += 1;
+    joinAttemptIdRef.current += 1;
+    clearSignalGraceTimer();
     stopRtc();
     sessionRef.current = null;
     setSession(null);
@@ -955,7 +1062,7 @@ export default function NetfaceScreen() {
     setError('');
     setLoadedOnceState(false);
     void loadLobbyRef.current(true);
-  }, [token, cancelSignalRetry, setLoadedOnceState, stopRtc]);
+  }, [token, cancelSignalRetry, clearSignalGraceTimer, setLoadedOnceState, stopRtc]);
 
   // 23:45–23:59 本地 00:00 放号倒计时（窗口外零每秒轮询）
   const hasActiveSession = Boolean(session);
@@ -1029,9 +1136,12 @@ export default function NetfaceScreen() {
     }
   }, [route.params?.ticketId]);
 
-  // 10s 大厅轮询 + 1s 倒计时与 deadline+5s 兜底结束
+  // 10s 大厅轮询 + 1s 倒计时与 deadline+5s 兜底结束（失焦/后台且无进行中会话时完全停表省电）
   useEffect(() => {
-    const refreshTimer = setInterval(() => {
+    let refreshTimer: ReturnType<typeof setInterval> | null = null;
+    let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+    const runRefresh = () => {
       if (
         !mountedRef.current ||
         !navigation.isFocused() ||
@@ -1043,9 +1153,9 @@ export default function NetfaceScreen() {
         return;
       }
       void loadLobbyRef.current(false);
-    }, 10_000);
+    };
 
-    const tickTimer = setInterval(() => {
+    const runTick = () => {
       const cur = sessionRef.current;
       if (!cur && entryCallsRef.current.size === 0) return;
       if (AppState.currentState !== 'active' && !cur) return;
@@ -1088,11 +1198,46 @@ export default function NetfaceScreen() {
           syncAudioNow(cur);
         }
       }
-    }, 1000);
+    };
+
+    const stopTimers = () => {
+      if (refreshTimer) {
+        clearInterval(refreshTimer);
+        refreshTimer = null;
+      }
+      if (tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
+      }
+    };
+
+    const syncTimers = () => {
+      const activeFg = navigation.isFocused() && AppState.currentState === 'active';
+      const needsTick = activeFg || Boolean(sessionRef.current);
+      if (activeFg) {
+        if (!refreshTimer) refreshTimer = setInterval(runRefresh, 10_000);
+      } else if (refreshTimer) {
+        clearInterval(refreshTimer);
+        refreshTimer = null;
+      }
+      if (needsTick) {
+        if (!tickTimer) tickTimer = setInterval(runTick, 1000);
+      } else if (tickTimer) {
+        clearInterval(tickTimer);
+        tickTimer = null;
+      }
+    };
+
+    syncTimers();
+    const offFocus = navigation.addListener('focus', syncTimers);
+    const offBlur = navigation.addListener('blur', syncTimers);
+    const appSub = AppState.addEventListener('change', syncTimers);
 
     return () => {
-      clearInterval(refreshTimer);
-      clearInterval(tickTimer);
+      stopTimers();
+      offFocus();
+      offBlur();
+      appSub.remove();
     };
   }, [navigation, syncAudioNow, t]);
 
@@ -1105,10 +1250,14 @@ export default function NetfaceScreen() {
     });
     const subAppState = AppState.addEventListener('change', (nextState) => {
       const cur = sessionRef.current;
-      if (!cur || !rtcReadyRef.current) return;
       if (nextState === 'background' || nextState === 'inactive') {
+        appBackgroundedRef.current = true;
+        if (!cur || !rtcReadyRef.current) return;
         enableNetfaceCamera(false);
+        muteNetfaceMicrophone(true);
       } else if (nextState === 'active') {
+        appBackgroundedRef.current = false;
+        if (!cur || !rtcReadyRef.current) return;
         enableNetfaceCamera(cur.camera);
         syncAudioNow(cur);
       }
@@ -1125,7 +1274,9 @@ export default function NetfaceScreen() {
     return () => {
       mountedRef.current = false;
       generationRef.current += 1;
+      joinAttemptIdRef.current += 1;
       cancelSignalRetry();
+      clearSignalGraceTimer();
       signalConnectingRef.current = false;
       signalRoomIdRef.current = '';
       signalConnectPromiseRef.current = null;
@@ -1133,13 +1284,14 @@ export default function NetfaceScreen() {
       signalControllerRef.current = null;
       enteringEventIdRef.current = '';
       publishingRef.current = false;
+      publishingPromiseRef.current = null;
       const active = sessionRef.current;
       if (active) {
         void pocketApi.quitNetface(active.eventId).catch(() => {});
       }
       stopRtc();
     };
-  }, [cancelSignalRetry, stopRtc]);
+  }, [cancelSignalRetry, clearSignalGraceTimer, stopRtc]);
 
   // 物理返回键拦截（通话中弹出二次确认）
   const executeQuit = useCallback(async () => {
@@ -1147,6 +1299,7 @@ export default function NetfaceScreen() {
     if (!active || endingBusyRef.current) return;
     endingBusyRef.current = true;
     setEndingBusy(true);
+    clearSignalGraceTimer();
     const endingSession: NetfaceCallSession = {
       ...active,
       ending: true,
@@ -1158,12 +1311,14 @@ export default function NetfaceScreen() {
     try {
       enableNetfaceCamera(false);
       publishingRef.current = false;
+      publishingPromiseRef.current = null;
       await stopNetfacePublishing();
       await stopNetfacePreview();
     } catch {}
 
     try {
       await pocketApi.quitNetface(active.eventId);
+      if (sessionRef.current !== endingSession) return;
       stopRtc();
       sessionRef.current = null;
       if (mountedRef.current) {
@@ -1178,6 +1333,7 @@ export default function NetfaceScreen() {
       }
     } catch (err) {
       logError(err, 'netface');
+      if (sessionRef.current !== endingSession) return;
       // quitNetface 失败也要把本地引擎和 session 释放掉，不能继续占用摄像头/麦克风。
       stopRtc();
       sessionRef.current = null;
@@ -1192,9 +1348,11 @@ export default function NetfaceScreen() {
         void loadLobby(true);
       }
     } finally {
-      endingBusyRef.current = false;
+      if (!sessionRef.current || sessionRef.current === endingSession) {
+        endingBusyRef.current = false;
+      }
     }
-  }, [loadLobby, showToast, stopRtc, syncAudioNow, t]);
+  }, [clearSignalGraceTimer, loadLobby, showToast, stopRtc, syncAudioNow, t]);
 
   const confirmAndQuit = useCallback(() => {
     if (!sessionRef.current) return;
@@ -1359,53 +1517,50 @@ export default function NetfaceScreen() {
     }
   }, [loadLobby, redeemKey, showToast, t, ticketId]);
 
-  const loadHistory = useCallback(
-    async (reset: boolean) => {
-      const reqTicketId = ticketId;
-      if (!reqTicketId || historyBusyRef.current) return;
-      if (!reset && !historyHasMoreRef.current) return;
-      const reqSeq = ++historySeqRef.current;
-      historyBusyRef.current = true;
-      setHistoryLoading(true);
-      setHistoryError('');
-      const cursor = reset ? 0 : historySessionRef.current.next;
-      try {
-        const res: any = await pocketApi.getNetfaceHistory(reqTicketId, cursor);
-        if (
-          !mountedRef.current ||
-          reqSeq !== historySeqRef.current ||
-          ticketIdRef.current !== reqTicketId
-        )
-          return;
-        const content = res?.content ?? res?.data ?? {};
-        const records = Array.isArray(content?.data) ? content.data : [];
-        historySessionRef.current.cursors.add(cursor);
-        const next = Number(content?.next || 0);
-        const hasMore =
-          records.length > 0 &&
-          Number.isFinite(next) &&
-          next > 0 &&
-          !historySessionRef.current.cursors.has(next);
-        historySessionRef.current.next = hasMore ? next : 0;
-        historyHasMoreRef.current = hasMore;
-        setHistoryItems((prev) => (reset ? records : [...prev, ...records]));
-      } catch (err) {
-        if (
-          !mountedRef.current ||
-          reqSeq !== historySeqRef.current ||
-          ticketIdRef.current !== reqTicketId
-        )
-          return;
-        setHistoryError(errorMessage(err));
-      } finally {
-        if (reqSeq === historySeqRef.current) {
-          historyBusyRef.current = false;
-          if (mountedRef.current) setHistoryLoading(false);
-        }
+  const loadHistory = useCallback(async (reset: boolean) => {
+    const reqTicketId = ticketIdRef.current;
+    if (!reqTicketId || historyBusyRef.current) return;
+    if (!reset && !historyHasMoreRef.current) return;
+    const reqSeq = ++historySeqRef.current;
+    historyBusyRef.current = true;
+    setHistoryLoading(true);
+    setHistoryError('');
+    const cursor = reset ? 0 : historySessionRef.current.next;
+    try {
+      const res: any = await pocketApi.getNetfaceHistory(reqTicketId, cursor);
+      if (
+        !mountedRef.current ||
+        reqSeq !== historySeqRef.current ||
+        ticketIdRef.current !== reqTicketId
+      )
+        return;
+      const content = res?.content ?? res?.data ?? {};
+      const records = Array.isArray(content?.data) ? content.data : [];
+      historySessionRef.current.cursors.add(cursor);
+      const next = Number(content?.next || 0);
+      const hasMore =
+        records.length > 0 &&
+        Number.isFinite(next) &&
+        next > 0 &&
+        !historySessionRef.current.cursors.has(next);
+      historySessionRef.current.next = hasMore ? next : 0;
+      historyHasMoreRef.current = hasMore;
+      setHistoryItems((prev) => (reset ? records : [...prev, ...records]));
+    } catch (err) {
+      if (
+        !mountedRef.current ||
+        reqSeq !== historySeqRef.current ||
+        ticketIdRef.current !== reqTicketId
+      )
+        return;
+      setHistoryError(errorMessage(err));
+    } finally {
+      if (reqSeq === historySeqRef.current) {
+        historyBusyRef.current = false;
+        if (mountedRef.current) setHistoryLoading(false);
       }
-    },
-    [ticketId],
-  );
+    }
+  }, []);
 
   const openHistory = useCallback(() => {
     historySessionRef.current = { next: 0, cursors: new Set<number>() };
@@ -1417,12 +1572,13 @@ export default function NetfaceScreen() {
 
   const switchActivity = useCallback(
     (nextId: string) => {
-      if (sessionRef.current || enteringRef.current || busyId) {
+      if (sessionRef.current || enteringRef.current || busyIdRef.current) {
         showToast(t('请先完成当前云握手再切换活动'));
         return;
       }
       setActivityModalOpen(false);
       generationRef.current += 1;
+      clearSignalGraceTimer();
       setTicketId(nextId);
       ticketIdRef.current = nextId;
       setGroupFilter('0');
@@ -1445,7 +1601,7 @@ export default function NetfaceScreen() {
       historyBusyRef.current = false;
       void loadLobby(true);
     },
-    [busyId, cancelSignalRetry, loadLobby, showToast, t],
+    [cancelSignalRetry, clearSignalGraceTimer, loadLobby, showToast, t],
   );
 
   const openDeviceModal = useCallback(() => {
@@ -1468,7 +1624,7 @@ export default function NetfaceScreen() {
         !isNetfaceJoinableStatus(item.status) ||
         enteringRef.current ||
         sessionRef.current ||
-        busyId
+        busyIdRef.current
       ) {
         return;
       }
@@ -1478,26 +1634,37 @@ export default function NetfaceScreen() {
         return;
       }
 
+      const attemptId = ++joinAttemptIdRef.current;
       enteringRef.current = true;
       enteringEventIdRef.current = item.eventId;
+      busyIdRef.current = item.eventId;
+      clearSignalGraceTimer();
       setEntering(true);
       setBusyId(item.eventId);
       rtcReadyRef.current = false;
       publishingTokenRef.current += 1;
       publishingRef.current = false;
+      publishingPromiseRef.current = null;
       pendingSignalsRef.current = [];
       signalOverflowRef.current = false;
       setRemoteFirstFrame(false);
       setDismissedEntryId(item.eventId);
 
       const gen = generationRef.current;
+      let ownerAttemptId = attemptId;
       let admitted = false;
       let rollbackDone = false;
       let timedOut = false;
       let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
 
+      const isStaleAttempt = () =>
+        timedOut ||
+        gen !== generationRef.current ||
+        attemptId !== joinAttemptIdRef.current ||
+        !mountedRef.current;
+
       const rollback = async () => {
-        if (!admitted || rollbackDone) return;
+        if (!admitted || rollbackDone || attemptId !== joinAttemptIdRef.current) return;
         rollbackDone = true;
         try {
           await pocketApi.quitNetface(item.eventId);
@@ -1513,29 +1680,29 @@ export default function NetfaceScreen() {
             throw new Error(t('设备检查正在使用音视频，请稍候再试'));
           }
         }
-        if (timedOut) throw new Error(t('进入云握手超时，请稍后重试'));
+        if (isStaleAttempt()) return;
 
         claimAudioFocus('netface');
         setNetfacePipSuppressed(true);
         setNetfaceKeepScreenOn(true);
 
         const perm = await requestNetfacePermissions();
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) return;
+        if (isStaleAttempt()) return;
         if (!perm.granted) {
           throw new Error(perm.message || t('请授予相机与麦克风权限后再进入云握手'));
         }
         if (!perm.bluetoothGranted) {
-          showToast(t('未授予定位/蓝牙连接权限，将使用听筒/扬声器进行通话'));
+          showToast(t('未授予蓝牙连接权限，将使用听筒/扬声器进行通话'));
         }
 
         await rtcCleanupRef.current.catch(() => {});
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) return;
+        if (isStaleAttempt()) return;
 
         const [cfgRes, checkRes]: any[] = await Promise.all([
           pocketApi.getNetfaceRtcConfig(),
           pocketApi.loginCheckToken(),
         ]);
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) return;
+        if (isStaleAttempt()) return;
 
         const cfgContent = cfgRes?.content ?? cfgRes?.data ?? {};
         const appId = Number(cfgContent?.appId);
@@ -1552,18 +1719,23 @@ export default function NetfaceScreen() {
         // 先保障信令双通道可用，绝不先调 joinNetface
         if (!signalControllerRef.current?.healthy) {
           const ok = await connectLobbySignals(lobbyChatRoomIdRef.current);
-          if (timedOut) throw new Error(t('进入云握手超时，请稍后重试'));
+          if (isStaleAttempt()) return;
           if (!ok || !signalControllerRef.current?.healthy) {
             throw new Error(t('工作人员通知未连接成功，请重试入场'));
           }
         }
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) return;
+        if (isStaleAttempt()) return;
 
         // 先初始化 ZEGO 引擎再调 joinNetface（失败不消耗资格）
-        await createNetfaceEngine(appId, appSign, 4);
+        await createNetfaceEngine(appId, appSign, 3);
+        if (attemptId !== joinAttemptIdRef.current) {
+          void destroyNetfaceEngine().catch(() => {});
+          return;
+        }
         engineCreatedRef.current = true;
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) {
-          await releaseEngineNow();
+        if (isStaleAttempt()) {
+          stopRtc();
+          await rtcCleanupRef.current.catch(() => {});
           return;
         }
         muteNetfaceMicrophone(true);
@@ -1573,8 +1745,11 @@ export default function NetfaceScreen() {
         setSpeakerOn(true);
         setNetfaceSpeakerRoute(true);
         const detectedRoute = await getNetfaceAudioRoute();
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) {
-          await releaseEngineNow();
+        if (isStaleAttempt()) {
+          if (attemptId === joinAttemptIdRef.current) {
+            stopRtc();
+            await rtcCleanupRef.current.catch(() => {});
+          }
           return;
         }
         setAudioRoute(detectedRoute);
@@ -1585,10 +1760,15 @@ export default function NetfaceScreen() {
 
         // 正式占位入房
         const joinRes: any = await pocketApi.joinNetface(item.eventId);
+        if (attemptId !== joinAttemptIdRef.current) {
+          void pocketApi.quitNetface(item.eventId).catch(() => {});
+          return;
+        }
         admitted = true;
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) {
+        if (isStaleAttempt()) {
           await rollback();
-          await releaseEngineNow();
+          stopRtc();
+          await rtcCleanupRef.current.catch(() => {});
           return;
         }
 
@@ -1599,11 +1779,18 @@ export default function NetfaceScreen() {
 
         // 热切换到成员专属 imRoomId
         await signalControllerRef.current.switchRoom(imRoomId);
-        signalRoomIdRef.current = imRoomId;
-        if (timedOut || gen !== generationRef.current || !mountedRef.current) {
-          await rollback();
-          await releaseEngineNow();
+        if (isStaleAttempt()) {
+          if (attemptId === joinAttemptIdRef.current) {
+            await rollback();
+            stopRtc();
+            await rtcCleanupRef.current.catch(() => {});
+          }
           return;
+        }
+        signalRoomIdRef.current = imRoomId;
+
+        if (signalOverflowRef.current) {
+          throw new Error(t('工作人员通知连接中断，请重新入场'));
         }
 
         entryCallsRef.current.delete(item.eventId);
@@ -1642,11 +1829,8 @@ export default function NetfaceScreen() {
             }
             if (cur.ending) return;
             if (e.state === 2) {
-              if (!signalHealthyRef.current) {
-                finishInteractionRef.current(
-                  t('实时通知中断，已停止音视频，请重新进入房间'),
-                  false,
-                );
+              if (!signalHealthyRef.current && !signalGraceTimerRef.current) {
+                finishInteractionRef.current(t('实时通知中断，已停止音视频，请重新进入房间'), true);
                 return;
               }
               // 首次进房与断线重连都要重新拉起预览/推流；ensurePublishing 内部去重。
@@ -1679,14 +1863,47 @@ export default function NetfaceScreen() {
             const cur = sessionRef.current;
             if (!cur || cur.ending || (e.roomId && e.roomId !== cur.roomId)) return;
             for (const s of e.streamList) {
-              if (s.streamId !== cur.starStreamId) continue;
-              if (e.updateType === 0) {
-                void startNetfacePlaying(s.streamId);
-                syncAudioNow(cur);
-              } else {
-                void stopNetfacePlaying(s.streamId);
-                setRemoteFirstFrame(false);
+              if (s.streamId === cur.starStreamId) {
+                if (e.updateType === 0) {
+                  void startNetfacePlaying(s.streamId)
+                    .then(() => {
+                      syncAudioNow();
+                    })
+                    .catch((err) => {
+                      logWarn(
+                        `[netface] startNetfacePlaying(star) failed (${s.streamId}): ${errorMessage(err)}`,
+                        'netface',
+                      );
+                    });
+                  syncAudioNow(cur);
+                } else {
+                  void stopNetfacePlaying(s.streamId).catch(() => {});
+                  setRemoteFirstFrame(false);
+                }
+                continue;
               }
+              if (cur.adminStreamId && s.streamId === cur.adminStreamId) {
+                if (e.updateType === 0) {
+                  void startNetfacePlaying(s.streamId)
+                    .then(() => {
+                      syncAudioNow();
+                    })
+                    .catch((err) => {
+                      logWarn(
+                        `[netface] startNetfacePlaying(admin) failed (${s.streamId}): ${errorMessage(err)}`,
+                        'netface',
+                      );
+                    });
+                  syncAudioNow(cur);
+                } else {
+                  void stopNetfacePlaying(s.streamId).catch(() => {});
+                }
+                continue;
+              }
+              logInfo(
+                `[netface] unmatched room stream updateType=${e.updateType} streamId=${s.streamId} userId=${s.userId}`,
+                'netface',
+              );
             }
           }),
           onNetfaceFirstFrame((e) => {
@@ -1713,13 +1930,32 @@ export default function NetfaceScreen() {
             showToast(t('音视频采集设备异常，请检查权限或设备占用'));
           }),
         );
+        const onDebugError = (
+          NetfaceRtcModule as {
+            onNetfaceDebugError?: (
+              listener: (e: { errorCode: number; funcName: string; info: string }) => void,
+            ) => () => void;
+          }
+        ).onNetfaceDebugError;
+        if (typeof onDebugError === 'function') {
+          rtcUnsubsRef.current.push(
+            onDebugError((e) => {
+              logWarn(
+                `[netface] zego debugError code=${e.errorCode} func=${e.funcName} info=${e.info}`,
+                'netface',
+              );
+            }),
+          );
+        }
 
         await loginNetfaceRoom(room.roomId, room.userId, room.userName);
       };
 
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutTimer = setTimeout(() => {
+          if (attemptId !== joinAttemptIdRef.current) return;
           timedOut = true;
+          ownerAttemptId = ++joinAttemptIdRef.current;
           reject(new Error(t('进入云握手超时，请稍后重试')));
         }, NETFACE_JOIN_TIMEOUT_MS);
       });
@@ -1727,19 +1963,15 @@ export default function NetfaceScreen() {
       try {
         await Promise.race([runJoin(), timeoutPromise]);
       } catch (err) {
+        if (ownerAttemptId !== joinAttemptIdRef.current) return;
         const msg = errorMessage(err);
         logWarn(`[netface] join failed: ${msg}`, 'netface');
-        const cleanupSession = sessionRef.current as NetfaceCallSession | null;
-        const cleanupRoomId = cleanupSession?.roomId || '';
-        const cleanupStreamId = cleanupSession?.starStreamId || '';
-        const prevCleanup = rtcCleanupRef.current;
-        const nextCleanup = prevCleanup
-          .catch(() => {})
-          .then(() => releaseEngineNow(cleanupRoomId, cleanupStreamId));
-        rtcCleanupRef.current = nextCleanup;
-        await nextCleanup;
-        sessionRef.current = null;
-        if (mountedRef.current) setSession(null);
+        stopRtc();
+        await rtcCleanupRef.current.catch(() => {});
+        if (ownerAttemptId === joinAttemptIdRef.current) {
+          sessionRef.current = null;
+          if (mountedRef.current) setSession(null);
+        }
         let quitFailed = false;
         if (admitted && !rollbackDone) {
           rollbackDone = true;
@@ -1749,7 +1981,7 @@ export default function NetfaceScreen() {
             quitFailed = true;
           }
         }
-        if (mountedRef.current) {
+        if (mountedRef.current && ownerAttemptId === joinAttemptIdRef.current) {
           if (lobbyChatRoomIdRef.current) {
             void connectLobbySignals(lobbyChatRoomIdRef.current);
           }
@@ -1769,24 +2001,27 @@ export default function NetfaceScreen() {
           clearTimeout(timeoutTimer);
           timeoutTimer = null;
         }
-        enteringRef.current = false;
-        enteringEventIdRef.current = '';
-        if (mountedRef.current) {
-          setEntering(false);
-          setBusyId('');
+        if (ownerAttemptId === joinAttemptIdRef.current) {
+          enteringRef.current = false;
+          enteringEventIdRef.current = '';
+          busyIdRef.current = '';
+          if (mountedRef.current) {
+            setEntering(false);
+            setBusyId('');
+          }
         }
       }
     },
     [
-      busyId,
       clearRtcListeners,
+      clearSignalGraceTimer,
       connectLobbySignals,
       ensurePublishing,
       loadLobby,
-      releaseEngineNow,
       setDeviceModalVisibleState,
       showErrorWithRealNameHint,
       showToast,
+      stopRtc,
       syncAudioNow,
       t,
       waitForDeviceIdle,
@@ -2392,7 +2627,16 @@ export default function NetfaceScreen() {
         audioRoute={audioRoute}
         fitMode={fitMode}
         localLargeCorner={localLargeCorner}
+        adminAudioEnabled={adminAudioEnabled}
         endingBusy={endingBusy}
+        onToggleAdminAudio={() => {
+          adminAudioUserTouchedRef.current = true;
+          const next = !adminAudioEnabledRef.current;
+          adminAudioEnabledRef.current = next;
+          setAdminAudioEnabled(next);
+          AsyncStorage.setItem('yaya_netface_admin_audio_v1', next ? '1' : '0').catch(() => {});
+          syncAudioNow();
+        }}
         onToggleMic={() => {
           const cur = sessionRef.current;
           if (!cur || cur.ending) return;
@@ -2417,6 +2661,15 @@ export default function NetfaceScreen() {
           setNetfaceFrontCamera(next);
         }}
         onToggleSpeaker={() => {
+          if (
+            audioRoute === 'bluetooth' ||
+            audioRoute === 'headphone' ||
+            audioRoute === 'airplay' ||
+            audioRoute === 'usb'
+          ) {
+            showToast(t('当前已连接外部音频设备'));
+            return;
+          }
           const next = !speakerOn;
           setSpeakerOn(next);
           setNetfaceSpeakerRoute(next);
@@ -2576,7 +2829,7 @@ export default function NetfaceScreen() {
       ) : null}
       <PerfFlatList
         data={visibleEvents}
-        extraData={activeEntryCall ? entrySecondsLeft : 0}
+        extraData={`${activeEntryCall?.eventId || ''}:${entrySecondsLeft}:${entryCallsRef.current.size}`}
         keyExtractor={(row) => row.eventId}
         renderItem={renderEvent}
         ListHeaderComponent={listHeader}
@@ -2659,6 +2912,14 @@ export default function NetfaceScreen() {
         visible={deviceModalVisible}
         onClose={() => setDeviceModalVisibleState(false)}
         onBusyChange={handleDeviceBusyChange}
+        adminAudioEnabled={adminAudioEnabled}
+        onToggleAdminAudio={(next) => {
+          adminAudioUserTouchedRef.current = true;
+          adminAudioEnabledRef.current = next;
+          setAdminAudioEnabled(next);
+          AsyncStorage.setItem('yaya_netface_admin_audio_v1', next ? '1' : '0').catch(() => {});
+          syncAudioNow();
+        }}
       />
 
       <NetfaceExperimentalModal

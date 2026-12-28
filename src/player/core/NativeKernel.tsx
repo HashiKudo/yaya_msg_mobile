@@ -47,6 +47,7 @@ function formatNativeVideoError(event: any): string {
 
 export interface NativeKernelHandle {
   seek: (t: number) => void;
+  resume: () => void;
   enterPictureInPicture?: () => void;
   exitPictureInPicture?: () => void;
 }
@@ -72,7 +73,7 @@ interface Props {
   onPlaybackPause?: () => void;
 }
 
-export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function NativeKernel(
+const NativeKernel = forwardRef<NativeKernelHandle, Props>(function NativeKernel(
   {
     source,
     paused,
@@ -270,6 +271,7 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
         videoRef.current?.seek?.(t);
       } catch {}
     },
+    resume: () => videoRef.current?.resume?.(),
     enterPictureInPicture: () => {
       try {
         (videoRef.current as any)?.enterPictureInPicture?.();
@@ -321,7 +323,9 @@ export const NativeKernel = forwardRef<NativeKernelHandle, Props>(function Nativ
       disableFocus={focusDisabled}
       rate={rate}
       volume={volume}
-      progressUpdateInterval={250}
+      progressUpdateInterval={rate > 1 ? Math.max(100, Math.round(250 / rate)) : 250}
+      automaticallyWaitsToMinimizeStalling={source.kind !== 'live'}
+      preferredForwardBufferDuration={source.kind === 'live' ? 1.5 : 4}
       ignoreSilentSwitch="ignore"
       playInBackground
       playWhenInactive
@@ -426,4 +430,6 @@ const styles = StyleSheet.create({
   },
 });
 
-export default NativeKernel;
+const NativeKernelMemo = React.memo(NativeKernel);
+export { NativeKernelMemo as NativeKernel };
+export default NativeKernelMemo;

@@ -33,6 +33,8 @@
 		E2174E022D0307B40044C1D9 /* MediaTrimModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2174E012D0307B40044C1D9 /* MediaTrimModule.swift */; };
 		E2174F022D0307B40044C1D9 /* VideoSnapshotModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2174F012D0307B40044C1D9 /* VideoSnapshotModule.swift */; };
 		E21750022D0307B40044C1D9 /* LocalAsrModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21750012D0307B40044C1D9 /* LocalAsrModule.swift */; };
+		E21759022D0307B40044C1D9 /* YayaSherpaOnnxRunner.m in Sources */ = {isa = PBXBuildFile; fileRef = E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */; };
+		E21759042D0307B40044C1D9 /* YayaZipExtractor.m in Sources */ = {isa = PBXBuildFile; fileRef = E21759032D0307B40044C1D9 /* YayaZipExtractor.m */; };
 		E21751022D0307B40044C1D9 /* HlsDownloaderModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21751012D0307B40044C1D9 /* HlsDownloaderModule.swift */; };
 		E21752022D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21752012D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift */; };
 		E21753022D0307B40044C1D9 /* YayaPlayerControlModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21753012D0307B40044C1D9 /* YayaPlayerControlModule.swift */; };
@@ -76,6 +78,10 @@
 		E2174E012D0307B40044C1D9 /* MediaTrimModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaTrimModule.swift; path = app/MediaTrimModule.swift; sourceTree = "<group>"; };
 		E2174F012D0307B40044C1D9 /* VideoSnapshotModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VideoSnapshotModule.swift; path = app/VideoSnapshotModule.swift; sourceTree = "<group>"; };
 		E21750012D0307B40044C1D9 /* LocalAsrModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalAsrModule.swift; path = app/LocalAsrModule.swift; sourceTree = "<group>"; };
+		E21759002D0307B40044C1D9 /* YayaSherpaOnnxRunner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YayaSherpaOnnxRunner.h; path = app/YayaSherpaOnnxRunner.h; sourceTree = "<group>"; };
+		E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = YayaSherpaOnnxRunner.m; path = app/YayaSherpaOnnxRunner.m; sourceTree = "<group>"; };
+		E21759052D0307B40044C1D9 /* YayaZipExtractor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YayaZipExtractor.h; path = app/YayaZipExtractor.h; sourceTree = "<group>"; };
+		E21759032D0307B40044C1D9 /* YayaZipExtractor.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = YayaZipExtractor.m; path = app/YayaZipExtractor.m; sourceTree = "<group>"; };
 		E21751012D0307B40044C1D9 /* HlsDownloaderModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HlsDownloaderModule.swift; path = app/HlsDownloaderModule.swift; sourceTree = "<group>"; };
 		E21752012D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YayaAirPlayPickerViewManager.swift; path = app/YayaAirPlayPickerViewManager.swift; sourceTree = "<group>"; };
 		E21753012D0307B40044C1D9 /* YayaPlayerControlModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YayaPlayerControlModule.swift; path = app/YayaPlayerControlModule.swift; sourceTree = "<group>"; };
@@ -127,6 +133,10 @@
 				E2174E012D0307B40044C1D9 /* MediaTrimModule.swift */,
 				E2174F012D0307B40044C1D9 /* VideoSnapshotModule.swift */,
 				E21750012D0307B40044C1D9 /* LocalAsrModule.swift */,
+				E21759002D0307B40044C1D9 /* YayaSherpaOnnxRunner.h */,
+				E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */,
+				E21759052D0307B40044C1D9 /* YayaZipExtractor.h */,
+				E21759032D0307B40044C1D9 /* YayaZipExtractor.m */,
 				E21751012D0307B40044C1D9 /* HlsDownloaderModule.swift */,
 				E21752012D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift */,
 				E21753012D0307B40044C1D9 /* YayaPlayerControlModule.swift */,
@@ -468,6 +478,8 @@
 				E2174E022D0307B40044C1D9 /* MediaTrimModule.swift in Sources */,
 				E2174F022D0307B40044C1D9 /* VideoSnapshotModule.swift in Sources */,
 				E21750022D0307B40044C1D9 /* LocalAsrModule.swift in Sources */,
+				E21759022D0307B40044C1D9 /* YayaSherpaOnnxRunner.m in Sources */,
+				E21759042D0307B40044C1D9 /* YayaZipExtractor.m in Sources */,
 				E21751022D0307B40044C1D9 /* HlsDownloaderModule.swift in Sources */,
 				E21752022D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift in Sources */,
 				E21753022D0307B40044C1D9 /* YayaPlayerControlModule.swift in Sources */,

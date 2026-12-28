@@ -20,6 +20,7 @@ import { getFloatingHeaderOffset } from '../components/FloatingTabHeader';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { HeaderAction } from '../components/HeaderAction';
 import { GlassSurface } from '../components/GlassSurface';
+import { PerfFlatList } from '../components/PerfFlatList';
 import { GlassSegmented } from '../components/GlassSegmented';
 import { NativeLiquidMenuTrigger, type NativeLiquidMenuItem } from '../components/NativeLiquidMenu';
 import { SearchBar } from '../components/SearchBar';
@@ -1542,7 +1543,7 @@ export default function GlobalFeedScreen() {
           </View>
         ) : null}
 
-        <FlatList
+        <PerfFlatList
           ref={listRef}
           data={feedRows}
           keyExtractor={(row) => row.key}

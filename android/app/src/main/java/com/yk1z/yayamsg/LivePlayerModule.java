@@ -32,6 +32,15 @@ public class LivePlayerModule extends ReactContextBaseJavaModule {
     return "LivePlayerModule";
   }
 
+  @Override
+  public void invalidate() {
+    ReactApplicationContext ref = contextRef == null ? null : contextRef.get();
+    if (ref == null || ref == getReactApplicationContext()) {
+      contextRef = null;
+    }
+    super.invalidate();
+  }
+
   public static void emitLiveSize(String url, int width, int height) {
     emitLiveSize(url, width, height, width, height, width > height, false);
   }

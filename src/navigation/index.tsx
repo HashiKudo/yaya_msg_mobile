@@ -116,11 +116,13 @@ import {
   type PushNavigationPayload,
 } from '../native/PushNotify';
 import {
+  normalizeLivePushScope,
   syncRealtimePushForegroundContext,
   syncRealtimePushOnResume,
   syncRealtimePushService,
   scheduleRealtimePushSync,
 } from '../services/realtimePush';
+import { subscribeFollowedIds } from '../services/pocketSharedData';
 import { onRoomGroupsMutated } from '../services/roomGroups';
 import {
   startFollowedRoomAutoCache,
@@ -847,6 +849,17 @@ export default function AppNavigator() {
           } else {
             (navRef as any).navigate('PrivateMessagesScreen', {});
           }
+        } else if (payload.target === 'live') {
+          (navRef as any).navigate('Main', {
+            screen: 'Media',
+            params: {
+              mode: 'live',
+              playLiveId: payload.liveId || undefined,
+              playTitle: payload.liveTitle || undefined,
+              playCover: payload.liveCover || undefined,
+              playNonce: Date.now(),
+            },
+          });
         } else if (payload.target === 'settings') {
           (navRef as any).navigate('RealtimeNotifyScreen');
         }
@@ -959,8 +972,21 @@ export default function AppNavigator() {
     const offGroups = onRoomGroupsMutated(() => {
       scheduleRealtimePushSync();
     });
+    const offFollowed = subscribeFollowedIds((_ids, token) => {
+      const s = useSettingsStore.getState().settings;
+      if (
+        token &&
+        token === String(s.p48Token || '').trim() &&
+        s.yaya_realtime_push_enabled &&
+        s.yaya_realtime_push_live &&
+        normalizeLivePushScope(s.yaya_realtime_push_live_scope) === 'followed'
+      ) {
+        scheduleRealtimePushSync();
+      }
+    });
     return () => {
       offGroups();
+      offFollowed();
     };
   }, []);
 

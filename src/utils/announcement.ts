@@ -49,6 +49,49 @@ export interface AnnouncementSeenState {
 }
 
 const VERSION_RE = /^\d+(\.\d+){0,3}$/;
+const NOTICE_DEVICE_ID_RE = /^[A-Za-z0-9._-]{8,64}$/;
+const NOTICE_ID_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz';
+
+export const NOTICE_DEVICE_ID_KEY = '@yaya_notice_device_id';
+
+export function isValidNoticeDeviceId(raw: unknown): raw is string {
+  return typeof raw === 'string' && NOTICE_DEVICE_ID_RE.test(raw.trim());
+}
+
+/** 生成匿名安装级随机标识（仅用于公告心跳同设备去重，不含任何硬件或账号信息）。 */
+export function generateNoticeDeviceId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => void } })
+    .crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let body = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    body += NOTICE_ID_ALPHABET[bytes[i] % NOTICE_ID_ALPHABET.length];
+  }
+  return `y_${body}`;
+}
+
+export async function readNoticeDeviceId(storage: {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}): Promise<string> {
+  try {
+    const stored = await storage.getItem(NOTICE_DEVICE_ID_KEY);
+    if (isValidNoticeDeviceId(stored)) return stored.trim();
+    const fresh = generateNoticeDeviceId();
+    await storage.setItem(NOTICE_DEVICE_ID_KEY, fresh).catch(() => {});
+    return fresh;
+  } catch {
+    // 读取失败时保留原有标识，当前公告请求可不带标识，下次再读。
+    return '';
+  }
+}
 
 function parseNumericVersion(raw: string): number[] | null {
   const cleaned = String(raw || '')
@@ -136,7 +179,9 @@ function parseTimestampMs(raw: string | undefined | null): number | null {
 }
 
 /** 解析本地持久化记录，自动将旧版 seenIds 数组迁移至 seenCounts。 */
-export function parseAnnouncementSeenStorage(raw: string | null | undefined): AnnouncementSeenState {
+export function parseAnnouncementSeenStorage(
+  raw: string | null | undefined,
+): AnnouncementSeenState {
   const empty: AnnouncementSeenState = { seenIds: [], seenCounts: {} };
   if (!raw) return empty;
   try {
@@ -162,8 +207,9 @@ export function parseAnnouncementSeenStorage(raw: string | null | undefined): An
         for (const [key, val] of Object.entries(obj.seenCounts as Record<string, unknown>)) {
           const cleanKey = String(key || '').trim();
           const n = Number(val);
-          if (!cleanKey || !Number.isFinite(n) || n <= 0) continue;
+          if (!cleanKey || !Number.isFinite(n)) continue;
           const count = Math.floor(n);
+          if (count <= 0) continue;
           seenCounts[cleanKey] = Math.max(seenCounts[cleanKey] || 0, count);
           if (!seenIds.includes(cleanKey)) seenIds.push(cleanKey);
         }
@@ -188,8 +234,11 @@ export function evaluateAnnouncement(
   const seenKey = buildAnnouncementSeenKey(notice);
   const maxShows = resolveMaxShows(notice);
   const countFromMap = seenKey ? Number(context.seenCounts?.[seenKey] || 0) : 0;
-  const normalizedMapCount = Number.isFinite(countFromMap) && countFromMap > 0 ? Math.floor(countFromMap) : 0;
-  const hasLegacyId = Boolean(seenKey && Array.isArray(context.seenIds) && context.seenIds.includes(seenKey));
+  const normalizedMapCount =
+    Number.isFinite(countFromMap) && countFromMap > 0 ? Math.floor(countFromMap) : 0;
+  const hasLegacyId = Boolean(
+    seenKey && Array.isArray(context.seenIds) && context.seenIds.includes(seenKey),
+  );
   const shownCount = Math.max(normalizedMapCount, hasLegacyId ? 1 : 0);
 
   if (!notice || typeof notice !== 'object' || notice.show !== true || !seenKey) {
@@ -220,12 +269,20 @@ export function evaluateAnnouncement(
   }
 
   const minVersion = String(notice.minVersion || '').trim();
-  if (minVersion && parseNumericVersion(minVersion) && compareVersions(context.appVersion, minVersion) < 0) {
+  if (
+    minVersion &&
+    parseNumericVersion(minVersion) &&
+    compareVersions(context.appVersion, minVersion) < 0
+  ) {
     return { shouldShow: false, seenKey, maxShows, shownCount };
   }
 
   const maxVersion = String(notice.maxVersion || '').trim();
-  if (maxVersion && parseNumericVersion(maxVersion) && compareVersions(context.appVersion, maxVersion) > 0) {
+  if (
+    maxVersion &&
+    parseNumericVersion(maxVersion) &&
+    compareVersions(context.appVersion, maxVersion) > 0
+  ) {
     return { shouldShow: false, seenKey, maxShows, shownCount };
   }
 

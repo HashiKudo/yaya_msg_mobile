@@ -109,4 +109,5 @@ export interface PlayerScreenProps {
   paneExpanded?: boolean;
   onTogglePaneFullscreen?: () => void;
   onTrimAbLoop?: (startSec: number, endSec: number) => void;
+  initialClipOpen?: boolean;
 }

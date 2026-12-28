@@ -37,6 +37,7 @@ import { ScalePressable } from './Motion';
 
 export interface VoiceMessageBarProps {
   url: string;
+  asrUrl?: string;
   duration?: number;
   onTint?: boolean;
   solid?: boolean;
@@ -52,6 +53,7 @@ export interface VoiceMessageBarProps {
 
 export const VoiceMessageBar = React.memo(function VoiceMessageBar({
   url,
+  asrUrl,
   duration = 0,
   onTint = false,
   solid = false,
@@ -67,14 +69,17 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
   const palette = usePalette();
   const { t } = useI18n();
   const cleanUrl = String(url || '').trim();
+  const cleanAsrUrl = String(asrUrl || cleanUrl).trim();
   const asrMode = useSettingsStore((s) => s.settings.yaya_asr_mode || 'off');
   const activeLocalModel = useSettingsStore((s) => s.settings.yaya_asr_local_model || '');
   const cachedTranscript = useVoiceAsrStore((s) =>
-    cleanUrl ? s.transcriptsByUrl[cleanUrl] : undefined,
+    cleanAsrUrl ? s.transcriptsByUrl[cleanAsrUrl] : undefined,
   );
-  const asrLoading = useVoiceAsrStore((s) => (cleanUrl ? !!s.loadingByUrl[cleanUrl] : false));
-  const asrProgress = useVoiceAsrStore((s) => (cleanUrl ? s.progressByUrl[cleanUrl] : undefined));
-  const asrError = useVoiceAsrStore((s) => (cleanUrl ? s.errorByUrl[cleanUrl] || '' : ''));
+  const asrLoading = useVoiceAsrStore((s) => (cleanAsrUrl ? !!s.loadingByUrl[cleanAsrUrl] : false));
+  const asrProgress = useVoiceAsrStore((s) =>
+    cleanAsrUrl ? s.progressByUrl[cleanAsrUrl] : undefined,
+  );
+  const asrError = useVoiceAsrStore((s) => (cleanAsrUrl ? s.errorByUrl[cleanAsrUrl] || '' : ''));
   const showToast = useUiStore((s) => s.showToast);
   const [transcriptExpanded, setTranscriptExpanded] = useState(true);
 
@@ -181,7 +186,7 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
     seek(cleanUrl, targetSec, effectiveDuration);
   };
 
-  const showAsrButton = !!cleanUrl && (asrMode !== 'off' || !!cachedTranscript?.text);
+  const showAsrButton = !!cleanAsrUrl && (asrMode !== 'off' || !!cachedTranscript?.text);
   const showTranscriptCard =
     transcriptExpanded && (asrLoading || Boolean(cachedTranscript?.text) || Boolean(asrError));
   const rateBtnNode =
@@ -343,19 +348,19 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
   );
 
   const handlePressAsr = () => {
-    if (!cleanUrl || asrLoading) return;
+    if (!cleanAsrUrl || asrLoading) return;
     if (cachedTranscript?.text) {
       setTranscriptExpanded((v) => !v);
       return;
     }
     setTranscriptExpanded(true);
-    void transcribeVoiceUrl({ url: cleanUrl, scene: asrScene }).catch(() => {});
+    void transcribeVoiceUrl({ url: cleanAsrUrl, scene: asrScene }).catch(() => {});
   };
 
   const handleRetranscribe = () => {
-    if (!cleanUrl || asrLoading) return;
+    if (!cleanAsrUrl || asrLoading) return;
     setTranscriptExpanded(true);
-    void transcribeVoiceUrl({ url: cleanUrl, scene: asrScene, force: true }).catch(() => {});
+    void transcribeVoiceUrl({ url: cleanAsrUrl, scene: asrScene, force: true }).catch(() => {});
   };
 
   const shortModelLabel = formatAsrModelShortLabel(cachedTranscript?.modelId);
@@ -426,6 +431,7 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
     </ScalePressable>
   ) : null;
 
+  const canShowTranscript = showAsrButton || showTranscriptCard;
   const transcriptNode = showTranscriptCard ? (
     <View
       style={[
@@ -649,7 +655,7 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
           : showTranscriptCard
             ? styles.rowWrapStretch
             : null,
-        !transcriptNode ? style : null,
+        !canShowTranscript ? style : null,
       ]}
     >
       <View style={useFullRow ? [styles.rowFlex, { minWidth: pillMinWidth }] : styles.rowShrink}>
@@ -662,12 +668,16 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
     </View>
   );
 
-  if (!transcriptNode) return mainRow;
+  if (!canShowTranscript) return mainRow;
 
   return (
     <View
       style={[
-        fullWidth ? styles.outerWrapFull : [styles.outerWrap, { minWidth: expandedMinWidth }],
+        fullWidth
+          ? styles.outerWrapFull
+          : showTranscriptCard
+            ? [styles.outerWrap, { minWidth: expandedMinWidth }]
+            : styles.outerWrap,
         style,
       ]}
     >

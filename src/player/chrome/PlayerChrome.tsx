@@ -71,6 +71,9 @@ import {
   type SnapshotResult,
 } from '../../native/VideoSnapshot';
 import { IosAirPlayButton, isIosAirPlayAvailable } from '../../native/IosAirPlayButton';
+import { ReplayClipStudio } from '../../components/ReplayClipStudio';
+import { supportsClips } from '../../services/replayClip';
+import { enterPipMode } from '../../utils/pip';
 import {
   buildDanmakuHeatmap,
   findDanmakuPeaks,
@@ -113,11 +116,21 @@ interface Props {
   getCaptureViewTag?: () => number;
 
   onTrimAbLoop?: (startSec: number, endSec: number) => void;
+  initialClipOpen?: boolean;
 
   dockedVideoBottom?: number;
+
+  topControlsSlot?: React.ReactNode;
 }
 
-const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 5];
+const MAX_PLAYBACK_RATE = 5;
+
+function clampPlaybackRate(rate: unknown): number {
+  const n = Number(rate);
+  if (!Number.isFinite(n) || n <= 0) return 1;
+  return Math.min(MAX_PLAYBACK_RATE, Math.max(0.5, n));
+}
 
 const TINT = Palettes.dark.tint;
 const ON_TINT = Palettes.dark.onTint;
@@ -501,7 +514,9 @@ export function PlayerChrome({
   tabletopMode = false,
   getCaptureViewTag,
   onTrimAbLoop,
+  initialClipOpen = false,
   dockedVideoBottom,
+  topControlsSlot,
 }: Props) {
   const { t } = useI18n();
   const palette = usePalette();
@@ -517,6 +532,7 @@ export function PlayerChrome({
   const videoFillMode = usePlayerStore((s) => s.videoFillMode);
   const detectedLandscape = usePlayerStore((s) => s.detectedLandscape);
   const source = usePlayerStore((s) => s.source);
+  const openToken = usePlayerStore((s) => s.openToken);
   const useWebKernel = usePlayerStore((s) => s.useWebKernel);
   const danmakuOn = usePlayerStore((s) => s.danmakuOn);
   const danmakuEnabled = useDanmakuSettings((s) => s.enabled);
@@ -525,6 +541,7 @@ export function PlayerChrome({
   const danmakuHideGift = useDanmakuSettings((s) => s.hideGift);
   const danmakuFeedHeight = useDanmakuSettings((s) => s.feedHeight);
   const hideEnter = usePlayerStore((s) => s.hideEnter);
+  const showPkScores = usePlayerStore((s) => s.showPkScores);
   const duo = useDuoLayout();
   const duoTopBar = duo.topBarInsets;
   const dockVisible = useBottomDockVisible();
@@ -540,6 +557,11 @@ export function PlayerChrome({
   const [speedBoostRate, setSpeedBoostRate] = useState<number | null>(null);
   const speedBoostPrevRateRef = useRef<number | null>(null);
   const longPressHandledRef = useRef(false);
+  const [clipOpen, setClipOpen] = useState(initialClipOpen);
+  const [clipPreset, setClipPreset] = useState<[number, number] | null>(null);
+  useEffect(() => {
+    if (initialClipOpen) setClipOpen(true);
+  }, [initialClipOpen, source?.url]);
   const [moreVisible, setMoreVisible] = useState(false);
   const [rateSheetVisible, setRateSheetVisible] = useState(false);
   const [danmakuSearchVisible, setDanmakuSearchVisible] = useState(false);
@@ -899,12 +921,21 @@ export function PlayerChrome({
   const dlDone = dlRecord?.status === 'done';
   const dlPercent = dlActive ? Math.round((dlRecord?.progress || 0) * 100) : 0;
 
+  const _uHint = String((source && source.url) || '').toLowerCase();
+  const isLiveSource = Boolean(
+    source &&
+      (source.kind === 'live' ||
+        (source.kind !== 'vod' && (isRtmpUrl(_uHint) || _uHint.includes('.flv')))),
+  );
+
   const moreActions = useMemo(() => {
     const actions = pocket
       ? extraActions.filter(
           (action) => action.key !== 'gift' && !(action.key === 'rank' && pocket.onRankPress),
         )
-      : extraActions;
+      : isLiveSource
+        ? extraActions.filter((action) => action.key !== 'gift')
+        : extraActions;
     if (!downloadAvailable) return actions;
     return [
       {
@@ -916,7 +947,17 @@ export function PlayerChrome({
       } as any,
       ...actions,
     ];
-  }, [dlActive, dlDone, dlPercent, downloadAvailable, extraActions, runDownload, t, pocket]);
+  }, [
+    dlActive,
+    dlDone,
+    dlPercent,
+    downloadAvailable,
+    extraActions,
+    isLiveSource,
+    runDownload,
+    t,
+    pocket,
+  ]);
 
   const progRaf = useRef(0);
   const pendingRatio = useRef(0);
@@ -1075,6 +1116,21 @@ export function PlayerChrome({
   const canCleanSnapshot = Boolean(
     source && isVideoSnapshotAvailable && source.kind !== 'audio' && !source.audioOnly && !useWebKernel,
   );
+  const canSystemPip = Boolean(
+    source &&
+      (Platform.OS === 'android' || (Platform.OS === 'ios' && !useWebKernel)) &&
+      source.kind !== 'audio' &&
+      !source.audioOnly,
+  );
+  const canClip = Boolean(source && source.kind === 'vod' && !source.audioOnly && supportsClips);
+  const trimLoop =
+    onTrimAbLoop ??
+    (canClip
+      ? (startSec: number, endSec: number) => {
+          setClipPreset([startSec, endSec]);
+          setClipOpen(true);
+        }
+      : undefined);
   const runCleanSnapshot = useCallback(() => {
     if (!canCleanSnapshot || snapshotBusyRef.current) return;
     snapshotBusyRef.current = true;
@@ -1340,12 +1396,13 @@ export function PlayerChrome({
   };
 
   const pickRate = (r: number) => {
-    const nextRate = clampVodPlaybackRate(r);
+    const nextRate = clampPlaybackRate(r);
     const st = usePlayerStore.getState();
     st.setRate(nextRate);
     if (st.source?.kind === 'vod') {
-      useSettingsStore.getState().setSettings({ yaya_vod_playback_rate: nextRate });
-      void saveSettings({ yaya_vod_playback_rate: nextRate }).catch(() => {});
+      const persisted = clampVodPlaybackRate(nextRate);
+      useSettingsStore.getState().setSettings({ yaya_vod_playback_rate: persisted });
+      void saveSettings({ yaya_vod_playback_rate: persisted }).catch(() => {});
     }
     setRateSheetVisible(false);
     showControls();
@@ -2136,7 +2193,7 @@ export function PlayerChrome({
           const st = usePlayerStore.getState();
           if (st.state !== 'playing') return;
           const prevRate = st.rate || 1;
-          const nextBoost = prevRate >= 2 ? 3 : 2;
+          const nextBoost = prevRate >= 3 ? 5 : prevRate >= 2 ? 3 : 2;
           speedBoostPrevRateRef.current = prevRate;
           longPressHandledRef.current = true;
           st.setRate(nextBoost);
@@ -2185,6 +2242,14 @@ export function PlayerChrome({
           onVideoTap(x < screenW / 2 ? 'l' : 'r');
         }}
       />
+      {topControlsSlot && !cardMode && !clipOpen ? (
+        <Animated.View
+          style={[StyleSheet.absoluteFill, { opacity: controlsOpacity, zIndex: 14 }]}
+          pointerEvents={controlsVisible ? 'box-none' : 'none'}
+        >
+          {topControlsSlot}
+        </Animated.View>
+      ) : null}
       {dockedVideoBottom != null &&
       !tabletopMode &&
       !fullscreen &&
@@ -2241,7 +2306,13 @@ export function PlayerChrome({
           );
         })()
       ) : null}
-      {!tabletopMode && pocket && danmakuOn && danmakuEnabled && !cardMode && pocketComments.length
+      {!tabletopMode &&
+      !clipOpen &&
+      pocket &&
+      danmakuOn &&
+      danmakuEnabled &&
+      !cardMode &&
+      pocketComments.length
         ? (() => {
             const pocketCommentBottom =
               (Platform.OS === 'ios'
@@ -2281,7 +2352,7 @@ export function PlayerChrome({
             );
           })()
         : null}
-      {!cardMode && !tabletopMode && (Platform.OS !== 'ios' || controlsVisible) ? (
+      {!cardMode && !tabletopMode && !clipOpen && (Platform.OS !== 'ios' || controlsVisible) ? (
         (() => {
           const DockHost = Platform.OS === 'ios' ? View : Animated.View;
           const ShadeHost = Platform.OS === 'ios' ? View : Animated.View;
@@ -2595,10 +2666,10 @@ export function PlayerChrome({
                           : `A-B ${formatPlayTime(abLoopStart)} ~ ${formatPlayTime(abLoopEnd)}`}
                       </Text>
                     </TouchableOpacity>
-                    {abLoopEnd != null && onTrimAbLoop ? (
+                    {abLoopEnd != null && trimLoop ? (
                       <TouchableOpacity
                         style={styles.abTrimBtn}
-                        onPress={() => onTrimAbLoop(abLoopStart, abLoopEnd)}
+                        onPress={() => trimLoop(abLoopStart, abLoopEnd)}
                         activeOpacity={0.8}
                       >
                         <MaterialCommunityIcons name="content-cut" size={12} color={ON_TINT} />
@@ -3060,9 +3131,13 @@ export function PlayerChrome({
                 </Text>
                 <View style={{ flex: 1 }} />
                 {(() => {
+                  const openLiveGiftAction = isLive
+                    ? extraActions.find((a) => a.key === 'gift')
+                    : undefined;
                   const pipAction = extraActions.find((a) => a.key === 'pip');
                   const showRate = Boolean(features.rate && !isLive && !useWebKernel);
                   const showDanmaku = Boolean(features.danmaku && !useWebKernel);
+                  const showGift = Boolean(openLiveGiftAction);
                   const showPip = Boolean(pipAction);
                   const showDownload = Boolean(!isLive && showInlineDownload);
                   const showSnapshot = Boolean(canCleanSnapshot);
@@ -3071,6 +3146,7 @@ export function PlayerChrome({
                   if (
                     !showRate &&
                     !showDanmaku &&
+                    !showGift &&
                     !showPip &&
                     !showDownload &&
                     !showSnapshot &&
@@ -3116,6 +3192,20 @@ export function PlayerChrome({
                                   : 'rgba(255,255,255,0.92)'
                             }
                           />
+                        </TouchableOpacity>
+                      ) : null}
+                      {openLiveGiftAction ? (
+                        <TouchableOpacity
+                          style={[styles.ctrlBtn, compactCtrlBtn]}
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            openLiveGiftAction.onPress();
+                            showControls();
+                          }}
+                          activeOpacity={0.75}
+                          accessibilityLabel={openLiveGiftAction.label}
+                        >
+                          <MaterialCommunityIcons name="gift-outline" size={20} color={TINT} />
                         </TouchableOpacity>
                       ) : null}
                       {pipAction ? (
@@ -3360,6 +3450,17 @@ export function PlayerChrome({
                 setMoreVisible(false);
               },
             });
+            menuItems.push({
+              key: 'pk-scores',
+              icon: 'trophy-outline',
+              label: t('PK贡献值'),
+              active: showPkScores,
+              onPress: () => {
+                usePlayerStore.getState().togglePkScores();
+                setMoreVisible(false);
+                if (!showPkScores) showToast(t('已开启，收到连麦或 PK 分数后显示'));
+              },
+            });
           }
           if (pocket && Platform.OS === 'android') {
             menuItems.push({
@@ -3498,6 +3599,32 @@ export function PlayerChrome({
               onPress: () => {
                 setMoreVisible(false);
                 handleToggleAbLoop();
+              },
+            });
+          }
+          if (canClip) {
+            menuItems.push({
+              key: 'replay-clip',
+              icon: 'content-cut',
+              label: t('裁剪片段'),
+              onPress: () => {
+                setMoreVisible(false);
+                setClipPreset(null);
+                setClipOpen(true);
+              },
+            });
+          }
+          if (canSystemPip) {
+            menuItems.push({
+              key: 'system-pip',
+              icon: 'picture-in-picture-top-right-outline',
+              label: t('系统画中画'),
+              onPress: () => {
+                setMoreVisible(false);
+                const ok = enterPipMode();
+                if (!ok) {
+                  showToast(t('当前系统或容器不支持跨应用小窗，可使用分屏或应用内小窗'));
+                }
               },
             });
           }
@@ -3768,6 +3895,19 @@ export function PlayerChrome({
             </TouchableOpacity>
           </View>
         )
+      ) : null}
+      {canClip ? (
+        <ReplayClipStudio
+          key={`clip:${openToken}`}
+          visible={clipOpen}
+          onClose={() => {
+            setClipOpen(false);
+            setClipPreset(null);
+          }}
+          source={source}
+          name={meta?.title || 'clip'}
+          presetRange={clipPreset}
+        />
       ) : null}
       {danmakuSearchVisible ? (
         Platform.OS === 'ios' ? (

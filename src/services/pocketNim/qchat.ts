@@ -4,6 +4,7 @@ import {
   isPocketNimQChatAvailable,
   qchatConnect,
   qchatDisconnect,
+  qchatGetHistoryMessages,
   qchatGetRTCChannelOnlineMembers,
   qchatSend,
   qchatSendCustom,
@@ -11,6 +12,7 @@ import {
   qchatSubscribe,
   qchatSubscribeBatch,
   onQChatMessage,
+  onQChatNimStatus,
   onQChatStatus,
   type QChatNativeMessage,
   type QChatRtcOnlineMember,
@@ -80,8 +82,17 @@ function maskAccid(accid: string): string {
 let qchatGeneration = 0;
 
 let qchatLoginCooldownUntil = 0;
+let lastConnectError = '';
 const QCHAT_LOGIN_COOLDOWN_MS = 10_000;
-const QCHAT_LOGIN_TIMEOUT_MS = 12_000;
+const QCHAT_LOGIN_TIMEOUT_MS = 22_000;
+
+export interface EnsureQChatConnectionOptions {
+  requireNim?: boolean;
+}
+
+export function getLastQChatConnectError(): string {
+  return lastConnectError;
+}
 
 const qchatConnectListeners = new Set<() => void>();
 
@@ -131,6 +142,7 @@ export function resetQChatSession(reason = ''): void {
   qchatNativeLogins = new Map();
 
   qchatLoginCooldownUntil = 0;
+  lastConnectError = '';
 
   observeRefCount = 0;
   observeRefGeneration = qchatGeneration;
@@ -159,27 +171,63 @@ export function releaseQChatKeepAlive(owner: string): void {
   if (key) qchatKeepAliveOwners.delete(key);
 }
 
-export async function ensureQChatNimConnected(): Promise<boolean> {
+export async function ensureQChatNimConnected(
+  options?: EnsureQChatConnectionOptions,
+): Promise<boolean> {
   if (!isPocketNimQChatAvailable()) return false;
+  const requireNim = options?.requireNim !== false;
   try {
     const st0 = await qchatStatus();
     if (st0.nimConnected) return true;
   } catch {}
-  const ok = await ensureGlobalQChatConnection(true);
-  if (!ok) {
-    try {
-      const st = await qchatStatus();
-      return !!st.nimConnected;
-    } catch {
-      return false;
-    }
-  }
+  const ok = await ensureGlobalQChatConnection(true, { requireNim });
   try {
     const st = await qchatStatus();
-    return !!st.nimConnected || !!st.connected;
+    return requireNim ? !!st.nimConnected : !!st.nimConnected || !!st.connected;
   } catch {
     return ok;
   }
+}
+
+async function waitForNativeNimReady(timeoutMs = 5_000, abortOnTerminal = false): Promise<boolean> {
+  if (!isPocketNimQChatAvailable()) return false;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let off: (() => void) | null = null;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (pollTimer) clearInterval(pollTimer);
+      if (off) off();
+      resolve(ok);
+    };
+    const checkStatus = () => {
+      void qchatStatus()
+        .then((st) => {
+          if (st.nimConnected) finish(true);
+          else if (abortOnTerminal && (st.nimState === 'disconnected' || st.nimState === 'error')) {
+            finish(false);
+          }
+        })
+        .catch(() => {});
+    };
+    try {
+      if (typeof onQChatNimStatus === 'function') {
+        off = onQChatNimStatus((st) => {
+          if (st.state === 'connected') finish(true);
+          else if (abortOnTerminal && (st.state === 'disconnected' || st.state === 'error')) {
+            finish(false);
+          }
+        });
+      }
+    } catch {}
+    timer = setTimeout(() => finish(false), timeoutMs);
+    pollTimer = setInterval(checkStatus, 250);
+    checkStatus();
+  });
 }
 
 async function waitForNativeQChatReady(timeoutMs = 5_000): Promise<boolean> {
@@ -211,10 +259,17 @@ async function waitForNativeQChatReady(timeoutMs = 5_000): Promise<boolean> {
   });
 }
 
-async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Promise<void> {
+async function ensureQChatNativeLogin(
+  force = false,
+  bypassCooldown = false,
+  requireNim = false,
+): Promise<void> {
   watchQChatStatus();
   const creds = await loadNimCredentials();
-  if (!creds) throw new Error('未取到云信登录凭证，请重新登录口袋48账号');
+  if (!creds) {
+    lastConnectError = '未取到云信登录凭证，请重新登录口袋48账号';
+    throw new Error(lastConnectError);
+  }
 
   if (qchatLastRequestedAccid && qchatLastRequestedAccid !== creds.accid) {
     logInfo(
@@ -225,6 +280,7 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
     qchatNativeLogins = new Map();
     qchatLiveState = 'idle';
     qchatLoginCooldownUntil = 0;
+    lastConnectError = '';
     subscribedInSession.clear();
     try {
       qchatDisconnect();
@@ -233,23 +289,75 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
 
   if (!force) {
     const existing = qchatNativeLogins.get(creds.accid);
-    if (existing) return existing;
+    if (existing) {
+      if (!requireNim) return existing;
+      try {
+        await existing;
+      } catch (existingErr) {
+        const afterErrSt = await qchatStatus().catch(() => null);
+        if (afterErrSt?.nimConnected) {
+          lastConnectError = '';
+          return;
+        }
+        throw existingErr;
+      }
+      const afterExistingSt = await qchatStatus().catch(() => null);
+      if (afterExistingSt?.nimConnected) {
+        lastConnectError = '';
+        return;
+      }
+      if (
+        afterExistingSt &&
+        (afterExistingSt.nimState === 'connecting' || afterExistingSt.nimState === 'reconnecting')
+      ) {
+        const waited = await waitForNativeNimReady(4_000, true);
+        if (waited) {
+          const confirmSt = await qchatStatus().catch(() => null);
+          if (confirmSt?.nimConnected) {
+            lastConnectError = '';
+            return;
+          }
+        }
+      }
+    }
 
     // 每次复用前以原生实际会话为准，避免 JS qchatLiveState 滞后或遗留「连接已断开」误判。
     const nativeSt = await qchatStatus().catch(() => null);
     if (nativeSt && qchatLastRequestedAccid === creds.accid) {
-      if (nativeSt.connected) {
-        qchatLiveState = 'connected';
+      const isReady = requireNim ? !!nativeSt.nimConnected : !!nativeSt.connected;
+      if (isReady) {
+        if (nativeSt.connected) qchatLiveState = 'connected';
         qchatLoginCooldownUntil = 0;
+        lastConnectError = '';
         return;
       }
-      if (nativeSt.state === 'connecting' || nativeSt.state === 'reconnecting') {
+      if (requireNim) {
+        if (nativeSt.nimState === 'connecting' || nativeSt.nimState === 'reconnecting') {
+          const waited = await waitForNativeNimReady(3_000, true);
+          if (waited) {
+            const confirmSt = await qchatStatus().catch(() => null);
+            if (confirmSt?.nimConnected) {
+              if (confirmSt.connected) qchatLiveState = 'connected';
+              qchatLoginCooldownUntil = 0;
+              lastConnectError = '';
+              return;
+            }
+          }
+        }
+        if (nativeSt.connected && !nativeSt.nimConnected) {
+          logWarn(
+            `[nim] QChat 已连接但 NIM 自定义通知连接未就绪 (nimState=${nativeSt.nimState})，尝试唤醒/重连`,
+            'nim',
+          );
+        }
+      } else if (nativeSt.state === 'connecting' || nativeSt.state === 'reconnecting') {
         const waited = await waitForNativeQChatReady(5_000);
         if (waited) {
           const confirmSt = await qchatStatus().catch(() => null);
           if (confirmSt?.connected) {
             qchatLiveState = 'connected';
             qchatLoginCooldownUntil = 0;
+            lastConnectError = '';
             return;
           }
         }
@@ -271,7 +379,7 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
     } catch {}
   } else {
     const existing = qchatNativeLogins.get(creds.accid);
-    if (existing) return existing;
+    if (existing && !requireNim) return existing;
   }
 
   const generation = qchatGeneration;
@@ -289,9 +397,21 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
       ]);
     } catch (err) {
       if (!isQChatCancellation(err) && generation === qchatGeneration) {
-        try {
-          qchatDisconnect();
-        } catch {}
+        const postErrSt = await qchatStatus().catch(() => null);
+        if (requireNim && postErrSt?.nimConnected) {
+          logWarn(
+            `[nim] QChat 建连异常但 NIM 主链已就绪，保留连接：${String((err as any)?.message || err)}`,
+            'nim',
+          );
+          if (postErrSt.connected) qchatLiveState = 'connected';
+          lastConnectError = '';
+          return;
+        }
+        if (!requireNim || (!postErrSt?.connected && !postErrSt?.nimConnected)) {
+          try {
+            qchatDisconnect();
+          } catch {}
+        }
       }
       throw err;
     } finally {
@@ -311,7 +431,28 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
       }
       return;
     }
+
+    if (requireNim) {
+      let postOkSt = await qchatStatus().catch(() => null);
+      if (!postOkSt?.nimConnected) {
+        await waitForNativeNimReady(8_000);
+        postOkSt = await qchatStatus().catch(() => null);
+      }
+      if (!postOkSt?.nimConnected) {
+        if (postOkSt?.connected) qchatLiveState = 'connected';
+        const stateDetail = postOkSt?.nimState
+          ? `nimState=${postOkSt.nimState}, qchatState=${postOkSt.state}`
+          : '未取到原生状态';
+        throw new Error(`NIM 自定义通知连接未就绪（${stateDetail}）`);
+      }
+      if (postOkSt.connected) qchatLiveState = 'connected';
+      lastConnectError = '';
+      logInfo('[nim] native NIM custom notification CONNECTED', 'nim');
+      return;
+    }
+
     qchatLiveState = 'connected';
+    lastConnectError = '';
     logInfo('[nim] native qchat CONNECTED', 'nim');
   })();
   qchatNativeLogins.set(creds.accid, task);
@@ -320,6 +461,10 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
     qchatLoginCooldownUntil = 0;
   } catch (e) {
     if (!isQChatCancellation(e)) {
+      const msg = String((e as any)?.message || e || '').trim();
+      if (msg && !(msg === 'QChat 登录冷却中' && lastConnectError)) {
+        lastConnectError = msg;
+      }
       qchatLoginCooldownUntil = Date.now() + QCHAT_LOGIN_COOLDOWN_MS;
     }
     throw e;
@@ -331,17 +476,28 @@ async function ensureQChatNativeLogin(force = false, bypassCooldown = false): Pr
   return task;
 }
 
-export async function ensureGlobalQChatConnection(bypassCooldown = false): Promise<boolean> {
+export async function ensureGlobalQChatConnection(
+  bypassCooldownOrOptions: boolean | EnsureQChatConnectionOptions = false,
+  maybeOptions?: EnsureQChatConnectionOptions,
+): Promise<boolean> {
   if (!isPocketNimQChatAvailable()) return false;
+  const optsFirst = typeof bypassCooldownOrOptions === 'object' && bypassCooldownOrOptions !== null;
+  const options = optsFirst ? bypassCooldownOrOptions : maybeOptions;
+  const bypassCooldown = optsFirst ? true : Boolean(bypassCooldownOrOptions);
+  const requireNim = options?.requireNim === true;
   try {
-    await ensureQChatNativeLogin(false, bypassCooldown);
-    if (pendingSubscribeServerIds.size > 0) {
+    await ensureQChatNativeLogin(false, bypassCooldown, requireNim);
+    if (pendingSubscribeServerIds.size > 0 && (!requireNim || qchatLiveState === 'connected')) {
       await flushPendingSubscriptions();
     }
     return true;
   } catch (e) {
     if (!isQChatCancellation(e)) {
-      logInfo(`[qchat] 全局常驻连接待重试：${String((e as any)?.message || e)}`, 'nim');
+      const msg = String((e as any)?.message || e || '').trim();
+      if (msg && !(msg === 'QChat 登录冷却中' && lastConnectError)) {
+        lastConnectError = msg;
+      }
+      logWarn(`[qchat] 全局常驻连接待重试：${msg || lastConnectError}`, 'nim');
     }
     return false;
   }
@@ -427,6 +583,9 @@ async function runQChatSendWithRetry<T>(
     return await performSend();
   } catch (error: any) {
     const detail = String(error?.message || error || '');
+    if (/[（(](?:403|404|414|416)(?:[）)：:]|\b)/.test(detail)) {
+      throw error;
+    }
     logWarn(`[nim] qchat ${actionLabel}失败，重连后重试：${detail}`, 'nim');
     await ensureQChatNativeLogin(true, true);
     try {
@@ -561,17 +720,32 @@ export async function sendRoomTextMessage(
   return runQChatSendWithRetry('房间消息发送', () => qchatSend(serverId, channelId, body, ext));
 }
 
+export function getQChatSelfAccount(): string {
+  return String(qchatLastRequestedAccid || peekNimCredentials()?.accid || '').trim();
+}
+
 export async function deleteRoomMessage(params: {
   channelId: number | string;
   msgIdClient: string;
   msgTime: number;
+  fromAccount?: string;
 }): Promise<void> {
-  const creds = await loadNimCredentials();
-  if (!creds) throw new Error('未取到云信登录凭证，请重新登录口袋48账号');
+  const providedAccId = String(params.fromAccount || '').trim();
+  const knownSelfAccId = String(
+    peekNimCredentials()?.accid || qchatLastRequestedAccid || '',
+  ).trim();
+  let accId = '';
+  if (providedAccId && knownSelfAccId && providedAccId === knownSelfAccId) {
+    accId = providedAccId;
+  } else {
+    const creds = await loadNimCredentials();
+    accId = String(creds?.accid || '').trim();
+  }
+  if (!accId) throw new Error('未取到云信登录凭证，请重新登录口袋48账号');
   if (!params.msgIdClient) throw new Error('缺少消息 ID');
   if (!params.msgTime || params.msgTime <= 0) throw new Error('缺少消息时间');
   await pocketApi.deleteTeamMsg({
-    accId: creds.accid,
+    accId,
     msgIdClient: String(params.msgIdClient),
     channelId: String(params.channelId || ''),
     msgTime: Number(params.msgTime),
@@ -589,6 +763,8 @@ export interface RoomLiveMessage {
   time: number;
   text: string;
   messageType: string;
+  msgType?: string;
+  bodys?: string;
   attachment?: Record<string, any>;
 
   ext: Record<string, any>;
@@ -659,6 +835,133 @@ export function resolveQChatMessageType(
   return 'TEXT';
 }
 
+const QCHAT_POSITIVE_ID_RE = /^[1-9]\d{0,18}$/;
+
+function normalizeQChatMessage(message: QChatNativeMessage, fallbackTime: number): RoomLiveMessage {
+  let ext: Record<string, any> = {};
+  try {
+    ext = message.ext ? JSON.parse(message.ext) : {};
+  } catch {
+    ext = {};
+  }
+  const user = (ext.user && typeof ext.user === 'object' ? ext.user : {}) as Record<string, any>;
+  let attachment: Record<string, any> = {};
+  try {
+    attachment = message.attachment ? JSON.parse(message.attachment) : {};
+  } catch {}
+  const rawBody = String(message.body || '').trim();
+  let parsedReplyBody: Record<string, any> | null = null;
+  if (rawBody.startsWith('{') && rawBody.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        (parsed.replyInfo || String(parsed.messageType || '').toUpperCase() === 'REPLY')
+      ) {
+        parsedReplyBody = parsed;
+        attachment = { ...parsed, ...attachment };
+      }
+    } catch {}
+  }
+  const cleanText = parsedReplyBody
+    ? String(attachment?.replyInfo?.text || attachment?.text || ext.text || '')
+    : message.body || String(attachment?.replyInfo?.text || ext.text || '');
+  const resolvedType = resolveQChatMessageType(message, attachment, ext);
+  return {
+    uuid: message.msgIdClient || message.msgIdServer || `${message.time}`,
+    msgIdClient: message.msgIdClient || '',
+    msgIdServer: message.msgIdServer || '',
+    serverId: Number(message.serverId) || 0,
+    channelId: Number(message.channelId) || 0,
+    fromAccount: message.fromAccount || '',
+    fromNick: message.fromNick || String(user.nickName || ''),
+    time: message.time || fallbackTime,
+    text: cleanText,
+    messageType: resolvedType,
+    msgType: message.msgType || resolvedType,
+    bodys: message.body || '',
+    attachment,
+    ext,
+  };
+}
+
+function compareQChatMsgId(a?: string, b?: string): number {
+  const idA = String(a || '').trim();
+  const idB = String(b || '').trim();
+  if (idA === idB) return 0;
+  const isDigitsA = /^\d+$/.test(idA);
+  const isDigitsB = /^\d+$/.test(idB);
+  if (isDigitsA && isDigitsB) {
+    const normA = idA.replace(/^0+/, '') || '0';
+    const normB = idB.replace(/^0+/, '') || '0';
+    if (normA.length !== normB.length) return normA.length - normB.length;
+    return normA === normB ? 0 : normA < normB ? -1 : 1;
+  }
+  if (isDigitsA) return 1;
+  if (isDigitsB) return -1;
+  return idA < idB ? -1 : 1;
+}
+
+export async function fetchQChatRoomHistory(params: {
+  serverId: string | number;
+  channelId: string | number;
+  beginTime?: number;
+  endTime?: number;
+  excludeMsgId?: string;
+  limit?: number;
+  reverse?: boolean;
+}): Promise<RoomLiveMessage[]> {
+  const serverId = String(params.serverId ?? '').trim();
+  const channelId = String(params.channelId ?? '').trim();
+  if (!QCHAT_POSITIVE_ID_RE.test(serverId) || !QCHAT_POSITIVE_ID_RE.test(channelId)) {
+    throw new Error('缺少有效的房间 serverId / channelId');
+  }
+  const beginTime = params.beginTime ?? 0;
+  const endTime = params.endTime ?? 0;
+  if (
+    !Number.isSafeInteger(beginTime) ||
+    beginTime < 0 ||
+    !Number.isSafeInteger(endTime) ||
+    endTime < 0 ||
+    (endTime !== 0 && beginTime > endTime)
+  ) {
+    throw new Error('历史消息时间范围无效');
+  }
+  const rawExclude =
+    params.excludeMsgId !== undefined && params.excludeMsgId !== null
+      ? String(params.excludeMsgId).trim()
+      : '';
+  const excludeMsgId = rawExclude && rawExclude !== '0' ? rawExclude : undefined;
+  if (excludeMsgId && !QCHAT_POSITIVE_ID_RE.test(excludeMsgId)) {
+    throw new Error('excludeMsgId 参数无效');
+  }
+  const limit = Math.min(100, Math.max(1, Math.trunc(Number(params.limit ?? 100) || 100)));
+  const reverse = params.reverse === true;
+
+  if (!isPocketNimQChatAvailable()) {
+    throw new Error('当前平台不支持读取成员房间历史消息');
+  }
+  await ensureQChatNativeLogin(false, true);
+  const raw = await qchatGetHistoryMessages({
+    serverId,
+    channelId,
+    beginTime,
+    endTime,
+    excludeMsgId,
+    limit,
+    reverse,
+  });
+  const normalized = raw.map((msg) => normalizeQChatMessage(msg, 0));
+  normalized.sort((a, b) => {
+    const diff = a.time - b.time;
+    if (diff !== 0) return reverse ? diff : -diff;
+    const idDiff = compareQChatMsgId(a.msgIdServer, b.msgIdServer);
+    return reverse ? idDiff : -idDiff;
+  });
+  return normalized;
+}
+
 export async function observeRoomMessages(
   handler: (messages: RoomLiveMessage[]) => void,
 ): Promise<() => void> {
@@ -683,49 +986,7 @@ export async function observeRoomMessages(
   // 先挂载消息监听，即使首轮登录受挫走轮询，后续发消息或切房间重连恢复后仍可实时收消息。
   const rawOff = onQChatMessage((message) => {
     if (disposed) return;
-    let ext: Record<string, any> = {};
-    try {
-      ext = message.ext ? JSON.parse(message.ext) : {};
-    } catch {
-      ext = {};
-    }
-    const user = (ext.user && typeof ext.user === 'object' ? ext.user : {}) as Record<string, any>;
-    let attachment: Record<string, any> = {};
-    try {
-      attachment = message.attachment ? JSON.parse(message.attachment) : {};
-    } catch {}
-    const rawBody = String(message.body || '').trim();
-    let parsedReplyBody: Record<string, any> | null = null;
-    if (rawBody.startsWith('{') && rawBody.endsWith('}')) {
-      try {
-        const parsed = JSON.parse(rawBody);
-        if (
-          parsed &&
-          typeof parsed === 'object' &&
-          (parsed.replyInfo || String(parsed.messageType || '').toUpperCase() === 'REPLY')
-        ) {
-          parsedReplyBody = parsed;
-          attachment = { ...parsed, ...attachment };
-        }
-      } catch {}
-    }
-    const cleanText = parsedReplyBody
-      ? String(attachment?.replyInfo?.text || attachment?.text || ext.text || '')
-      : message.body || String(attachment?.replyInfo?.text || ext.text || '');
-    pendingBatch.push({
-      uuid: message.msgIdClient || message.msgIdServer || `${message.time}`,
-      msgIdClient: message.msgIdClient || '',
-      msgIdServer: message.msgIdServer || '',
-      serverId: Number(message.serverId) || 0,
-      channelId: Number(message.channelId) || 0,
-      fromAccount: message.fromAccount,
-      fromNick: message.fromNick || String(user.nickName || ''),
-      time: message.time || Date.now(),
-      text: cleanText,
-      messageType: resolveQChatMessageType(message, attachment, ext),
-      attachment,
-      ext,
-    });
+    pendingBatch.push(normalizeQChatMessage(message, Date.now()));
     if (!batchTimer) {
       batchTimer = setTimeout(flushBatch, 48);
     }

@@ -147,7 +147,12 @@ export function VoiceAudioHost() {
         const st = useVoicePlayerStore.getState();
         const initialSeek = st.seekSeq > handledSeekRef.current ? st.seekTarget : st.position;
         handledSeekRef.current = st.seekSeq;
-        nativeVoicePlay(url, VOICE_HEADERS, initialSeek > 0.1 ? initialSeek : 0, rate);
+        nativeVoicePlay(
+          url,
+          /^https?:/i.test(url) ? VOICE_HEADERS : {},
+          initialSeek > 0.1 ? initialSeek : 0,
+          rate,
+        );
       } else {
         nativeVoiceResume();
       }
@@ -179,10 +184,12 @@ export function VoiceAudioHost() {
   const source = useMemo(
     () =>
       url
-        ? {
-            uri: url,
-            headers: VOICE_HEADERS,
-          }
+        ? /^https?:/i.test(url)
+          ? {
+              uri: url,
+              headers: VOICE_HEADERS,
+            }
+          : { uri: url }
         : undefined,
     [url],
   );

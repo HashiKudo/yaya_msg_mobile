@@ -33,7 +33,9 @@ interface Props {
   audioRoute: NetfaceAudioRoute;
   fitMode: NetfaceViewMode;
   localLargeCorner: boolean;
+  adminAudioEnabled: boolean;
   endingBusy: boolean;
+  onToggleAdminAudio: () => void;
   onToggleMic: () => void;
   onToggleCamera: () => void;
   onFlipCamera: () => void;
@@ -53,7 +55,9 @@ export default function NetfaceCallView({
   audioRoute,
   fitMode,
   localLargeCorner,
+  adminAudioEnabled,
   endingBusy,
+  onToggleAdminAudio,
   onToggleMic,
   onToggleCamera,
   onFlipCamera,
@@ -75,9 +79,26 @@ export default function NetfaceCallView({
       ? 'bluetooth-audio'
       : audioRoute === 'headphone'
         ? 'headphones'
-        : speakerOn
-          ? 'volume-high'
-          : 'ear-hearing';
+        : audioRoute === 'airplay'
+          ? 'cast-audio-variant'
+          : audioRoute === 'usb'
+            ? 'usb'
+            : speakerOn
+              ? 'volume-high'
+              : 'ear-hearing';
+
+  const audioLabel =
+    audioRoute === 'bluetooth'
+      ? t('蓝牙')
+      : audioRoute === 'headphone'
+        ? t('耳机')
+        : audioRoute === 'airplay'
+          ? t('AirPlay')
+          : audioRoute === 'usb'
+            ? t('USB 音频')
+            : speakerOn
+              ? t('外放')
+              : t('听筒');
 
   const statusText = session.started
     ? session.paused
@@ -131,43 +152,89 @@ export default function NetfaceCallView({
 
       {/* 顶部 HUD */}
       <View style={[styles.topHud, { paddingTop: insets.top + 10 }]}>
-        {Platform.OS === 'ios' ? (
-          <LiquidGlassView
-            variant="regular"
-            interactive={false}
-            borderRadius={18}
-            tintColor={signalHealthy ? 'rgba(52,199,89,0.22)' : 'rgba(255,159,10,0.22)'}
-            style={[styles.hudPill, { backgroundColor: 'transparent', overflow: 'visible' }]}
-          >
-            <View
-              style={[
-                styles.signalDot,
-                { backgroundColor: signalHealthy ? palette.success : palette.warning },
-              ]}
-            />
-            <Text style={styles.hudName} numberOfLines={1}>
-              {session.starName}
-            </Text>
-            <Text style={styles.hudStatus} numberOfLines={1}>
-              {statusText}
-            </Text>
-          </LiquidGlassView>
-        ) : (
-          <View style={styles.hudPill}>
-            <View
-              style={[
-                styles.signalDot,
-                { backgroundColor: signalHealthy ? palette.success : palette.warning },
-              ]}
-            />
-            <Text style={styles.hudName} numberOfLines={1}>
-              {session.starName}
-            </Text>
-            <Text style={styles.hudStatus} numberOfLines={1}>
-              {statusText}
-            </Text>
-          </View>
-        )}
+        <View style={styles.hudRow}>
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive={false}
+              borderRadius={18}
+              tintColor={signalHealthy ? 'rgba(52,199,89,0.22)' : 'rgba(255,159,10,0.22)'}
+              style={[styles.hudPill, { backgroundColor: 'transparent', overflow: 'visible' }]}
+            >
+              <View
+                style={[
+                  styles.signalDot,
+                  { backgroundColor: signalHealthy ? palette.success : palette.warning },
+                ]}
+              />
+              <Text style={styles.hudName} numberOfLines={1}>
+                {session.starName}
+              </Text>
+              <Text style={styles.hudStatus} numberOfLines={1}>
+                {statusText}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.hudPill}>
+              <View
+                style={[
+                  styles.signalDot,
+                  { backgroundColor: signalHealthy ? palette.success : palette.warning },
+                ]}
+              />
+              <Text style={styles.hudName} numberOfLines={1}>
+                {session.starName}
+              </Text>
+              <Text style={styles.hudStatus} numberOfLines={1}>
+                {statusText}
+              </Text>
+            </View>
+          )}
+          {session.adminStreamId ? (
+            <TouchableOpacity
+              activeOpacity={Platform.OS === 'ios' ? 1 : 0.8}
+              onPress={onToggleAdminAudio}
+              disabled={endingBusy}
+              accessibilityRole="switch"
+              accessibilityLabel={t('工作人员声音')}
+              accessibilityState={{ checked: adminAudioEnabled }}
+            >
+              {Platform.OS === 'ios' ? (
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={18}
+                  tintColor={
+                    adminAudioEnabled ? 'rgba(14,15,22,0.52)' : 'rgba(255,59,48,0.68)'
+                  }
+                  style={[styles.adminAudioPill, { backgroundColor: 'transparent' }]}
+                >
+                  <MaterialCommunityIcons
+                    name={adminAudioEnabled ? 'volume-high' : 'volume-off'}
+                    size={15}
+                    color={adminAudioEnabled ? '#FFFFFF' : 'rgba(255,255,255,0.78)'}
+                  />
+                  <Text style={styles.adminAudioText} numberOfLines={1}>
+                    {adminAudioEnabled ? t('工作人员声') : t('工作已静音')}
+                  </Text>
+                </LiquidGlassView>
+              ) : (
+                <View
+                  style={[styles.adminAudioPill, !adminAudioEnabled && styles.adminAudioPillMuted]}
+                >
+                  <MaterialCommunityIcons
+                    name={adminAudioEnabled ? 'volume-high' : 'volume-off'}
+                    size={15}
+                    color={adminAudioEnabled ? '#FFFFFF' : 'rgba(255,255,255,0.68)'}
+                  />
+                  <Text style={styles.adminAudioText} numberOfLines={1}>
+                    {adminAudioEnabled ? t('工作人员声') : t('工作已静音')}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          ) : null}
+        </View>
 
         {session.staffMessage ? (
           <View
@@ -299,15 +366,7 @@ export default function NetfaceCallView({
             onPress={onToggleSpeaker}
             disabled={endingBusy}
             accessibilityRole="button"
-            accessibilityLabel={
-              audioRoute === 'bluetooth'
-                ? t('蓝牙')
-                : audioRoute === 'headphone'
-                  ? t('耳机')
-                  : speakerOn
-                    ? t('外放')
-                    : t('听筒')
-            }
+            accessibilityLabel={audioLabel}
           >
             <MaterialCommunityIcons name={audioIcon} size={22} color="#FFFFFF" />
             <Text
@@ -316,13 +375,7 @@ export default function NetfaceCallView({
               ellipsizeMode="tail"
               maxFontSizeMultiplier={1.15}
             >
-              {audioRoute === 'bluetooth'
-                ? t('蓝牙')
-                : audioRoute === 'headphone'
-                  ? t('耳机')
-                  : speakerOn
-                    ? t('外放')
-                    : t('听筒')}
+              {audioLabel}
             </Text>
           </TouchableOpacity>
 
@@ -382,7 +435,10 @@ const styles = StyleSheet.create({
   waitingSpinnerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 },
   waitingHint: { color: 'rgba(255,255,255,0.82)', fontSize: 13 },
   topHud: { position: 'absolute', left: 14, right: 14, zIndex: 10, gap: 8 },
+  hudRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   hudPill: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -392,6 +448,20 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     backgroundColor: 'rgba(14, 15, 22, 0.72)',
   },
+  adminAudioPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(14, 15, 22, 0.72)',
+  },
+  adminAudioPillMuted: {
+    backgroundColor: 'rgba(255, 59, 48, 0.72)',
+  },
+  adminAudioText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   signalDot: { width: 8, height: 8, borderRadius: 4, borderCurve: 'continuous' },
   hudName: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', flexShrink: 1 },
   hudStatus: {

@@ -55,6 +55,8 @@ target 'app' do
 
   # 云握手 1v1 音视频通话：与 Android 对齐 ZEGO Express Engine 3.25.0
   pod 'ZegoExpressEngine', '3.25.0'
+  # 离线语音转文字：sherpa-onnx（需先运行 bash scripts/download-ios-sherpa.sh）
+  pod 'YayaSherpaOnnx', :path => './Frameworks'
 
   post_install do |installer|
     react_native_post_install(

@@ -66,6 +66,7 @@ class NimChatroomClient(
   private val serial = AtomicInteger(1)
   private var reconnectAttempt = 0
   @Volatile private var resetBackoffOnWake = false
+  @Volatile private var sleepingInBackoff = false
   private var reconnectAt = 0L
   @Volatile private var socket: Socket? = null
   private var output: OutputStream? = null
@@ -153,6 +154,7 @@ class NimChatroomClient(
       if (resetBackoff) {
         resetBackoffOnWake = true
       }
+      if (!sleepingInBackoff) return
       synchronized(lock) { worker }?.interrupt()
     }
   }
@@ -272,6 +274,7 @@ class NimChatroomClient(
       post { listener.onStatus("reconnecting", null) }
       val delay = min(30_000L, 1000L * (1 shl min(reconnectAttempt, 5)))
       reconnectAttempt += 1
+      sleepingInBackoff = true
       try {
         Thread.sleep(delay)
       } catch (_: InterruptedException) {
@@ -281,6 +284,8 @@ class NimChatroomClient(
           reconnectAttempt = 0
         }
         continue
+      } finally {
+        sleepingInBackoff = false
       }
     }
     if (generation == workerGeneration) post { listener.onStatus("disconnected", null) }
@@ -335,6 +340,7 @@ class NimChatroomClient(
       var lastHeartbeat = System.currentTimeMillis()
 
       var lastOnlineRequest = 0L
+      var currentSoTimeout = 1_000
 
       while (!stopped && !destroyed.get() && generation == workerGeneration) {
 
@@ -361,6 +367,7 @@ class NimChatroomClient(
           }
         }
 
+        var earliestPendingMs = Long.MAX_VALUE
         synchronized(lock) {
           val iterator = pending.entries.iterator()
           while (iterator.hasNext()) {
@@ -369,6 +376,9 @@ class NimChatroomClient(
               val idClient = entry.value.idClient
               iterator.remove()
               post { listener.onSendResult(idClient, false, "发送弹幕超时") }
+            } else {
+              val rem = entry.value.deadline - now
+              if (rem < earliestPendingMs) earliestPendingMs = rem
             }
           }
           val historyIter = pendingHistory.entries.iterator()
@@ -378,8 +388,36 @@ class NimChatroomClient(
               val cb = entry.value.callback
               historyIter.remove()
               post { cb(false, emptyList(), "拉取聊天室历史超时") }
+            } else {
+              val rem = entry.value.deadline - now
+              if (rem < earliestPendingMs) earliestPendingMs = rem
             }
           }
+        }
+
+        val desiredTimeout = if (!connected) {
+          1_000
+        } else {
+          var nextWakeMs = (lastHeartbeat + hbInterval - now).coerceAtLeast(500L)
+          if (pollOnlineCount) {
+            val nextOnlineMs = (lastOnlineRequest + ONLINE_REFRESH_MS - now).coerceAtLeast(500L)
+            if (nextOnlineMs < nextWakeMs) nextWakeMs = nextOnlineMs
+          }
+          if (lastRxAt > 0L) {
+            val nextHbTimeoutMs = (lastRxAt + hbTimeoutMs - now).coerceAtLeast(500L)
+            if (nextHbTimeoutMs < nextWakeMs) nextWakeMs = nextHbTimeoutMs
+          }
+          if (earliestPendingMs < Long.MAX_VALUE) {
+            val pendingWake = earliestPendingMs.coerceIn(500L, 2_000L)
+            if (pendingWake < nextWakeMs) nextWakeMs = pendingWake
+          }
+          nextWakeMs.coerceIn(500L, 60_000L).toInt()
+        }
+        if (desiredTimeout != currentSoTimeout) {
+          try {
+            sock.soTimeout = desiredTimeout
+            currentSoTimeout = desiredTimeout
+          } catch (_: Throwable) {}
         }
 
         val read = try {

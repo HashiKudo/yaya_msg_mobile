@@ -87,6 +87,11 @@ const realtimePushMod = runModule(compileTs('src/services/realtimePush.ts'), {
   },
   '../utils/pocketToken': { normalizePocketToken: (raw) => String(raw || '').trim() },
   './flipCache': { readFlipCache: async () => null },
+  './pocketSharedData': {
+    peekFollowedIdsShared: () => new Set(),
+    hydrateFollowedIdsShared: async () => ({ ids: [], cached: false }),
+    fetchFollowedIdsShared: async () => [],
+  },
   './pocketNim/credentials': {
     loadNimCredentials: async () => null,
     peekNimCredentials: () => null,
@@ -100,12 +105,22 @@ const realtimePushMod = runModule(compileTs('src/services/realtimePush.ts'), {
 
 const {
   normalizeFlipPollIntervalSec,
+  normalizeLivePushScope,
   countPendingFlips,
   resolveWatchedPushRooms,
   resolveMemberRoomPushScope,
   buildRealtimePushConfigPayload,
   getMemberPushWatchState,
 } = realtimePushMod;
+
+// 0. normalizeLivePushScope
+assert.equal(normalizeLivePushScope('followed'), 'followed');
+assert.equal(normalizeLivePushScope('watched'), 'watched');
+assert.equal(normalizeLivePushScope('all'), 'all');
+assert.equal(normalizeLivePushScope(undefined), 'followed');
+assert.equal(normalizeLivePushScope(''), 'followed');
+assert.equal(normalizeLivePushScope('ALL'), 'followed');
+assert.equal(normalizeLivePushScope('invalid'), 'followed');
 
 // 1. normalizeFlipPollIntervalSec clamping & defaults
 assert.equal(normalizeFlipPollIntervalSec(60), 60);
@@ -294,6 +309,9 @@ const defaultPayload = buildRealtimePushConfigPayload({
 assert.equal(defaultPayload.enabled, true);
 assert.equal(defaultPayload.flipNotifyEnabled, true);
 assert.equal(defaultPayload.pmNotifyEnabled, true);
+assert.equal(defaultPayload.liveNotifyEnabled, false);
+assert.equal(defaultPayload.liveNotifyScope, 'followed');
+assert.deepEqual(defaultPayload.followedUserIds, []);
 assert.equal(defaultPayload.flipPollOnlyWhenPending, true);
 assert.equal(defaultPayload.flipPollIntervalSec, 120);
 assert.equal(defaultPayload.roomNotifyEnabled, false);
@@ -376,6 +394,7 @@ const allOffPayload = buildRealtimePushConfigPayload({
     yaya_realtime_push_flip: false,
     yaya_realtime_push_pm: false,
     yaya_realtime_push_room: false,
+    yaya_realtime_push_live: false,
   },
   watchedRooms: [],
   pendingFlipCount: 0,
@@ -387,15 +406,46 @@ const allOffPayload = buildRealtimePushConfigPayload({
 });
 assert.equal(allOffPayload.enabled, false, 'all sub-features off should disable payload');
 assert.equal(allOffPayload.pmNotifyEnabled, false);
+assert.equal(allOffPayload.liveNotifyEnabled, false);
 
-// 4b. syncRealtimePushService starts on PM-only and stops when all features are off
+const liveOnlyPayload = buildRealtimePushConfigPayload({
+  settings: {
+    yaya_realtime_push_enabled: true,
+    yaya_realtime_push_flip: false,
+    yaya_realtime_push_pm: false,
+    yaya_realtime_push_room: false,
+    yaya_realtime_push_live: true,
+    yaya_realtime_push_live_scope: 'watched',
+  },
+  watchedRooms: rooms,
+  followedUserIds: [' u1 ', '', 'u2', 'u1'],
+  pendingFlipCount: 0,
+  nimAppKey: 'k',
+  nimAccount: 'a',
+  nimToken: 't',
+  pocketToken: 'p',
+  pocketDeviceId: 'd',
+});
+assert.equal(liveOnlyPayload.enabled, true, 'live-only should keep enabled=true');
+assert.equal(liveOnlyPayload.liveNotifyEnabled, true);
+assert.equal(liveOnlyPayload.liveNotifyScope, 'watched');
+assert.equal(liveOnlyPayload.roomNotifyEnabled, false);
+assert.deepEqual(Array.from(liveOnlyPayload.followedUserIds), ['u1', 'u2']);
+
+// 4b. syncRealtimePushService starts on PM-only, live-only, and stops when all features are off
 let mockSettings = {
   p48Token: 'tok-pm',
   yaya_realtime_push_enabled: true,
   yaya_realtime_push_flip: false,
   yaya_realtime_push_pm: true,
   yaya_realtime_push_room: false,
+  yaya_realtime_push_live: false,
+  yaya_realtime_push_live_scope: 'followed',
+  yaya_realtime_push_room_ids: ['m1'],
 };
+let mockPeekFollowed = new Set();
+let mockHydrateFollowed = async () => ({ ids: ['u1', 'u2', 'u1', ''], cached: true });
+let mockFetchFollowed = async () => ['u3'];
 const configureCalls = [];
 let stopCalls = 0;
 const syncPushMod = runModule(compileTs('src/services/realtimePush.ts'), {
@@ -428,7 +478,7 @@ const syncPushMod = runModule(compileTs('src/services/realtimePush.ts'), {
     },
   },
   '../store': {
-    useMemberStore: { getState: () => ({ members: [] }) },
+    useMemberStore: { getState: () => ({ members }) },
     useSettingsStore: { getState: () => ({ settings: mockSettings, setSettings: () => {} }) },
   },
   '../utils/notifications': {
@@ -436,6 +486,11 @@ const syncPushMod = runModule(compileTs('src/services/realtimePush.ts'), {
   },
   '../utils/pocketToken': { normalizePocketToken: (raw) => String(raw || '').trim() },
   './flipCache': { readFlipCache: async () => null },
+  './pocketSharedData': {
+    peekFollowedIdsShared: () => mockPeekFollowed,
+    hydrateFollowedIdsShared: () => mockHydrateFollowed(),
+    fetchFollowedIdsShared: () => mockFetchFollowed(),
+  },
   './pocketNim/credentials': {
     loadNimCredentials: async () => null,
     peekNimCredentials: () => null,
@@ -454,13 +509,61 @@ assert.equal(configureCalls[0].enabled, true);
 assert.equal(configureCalls[0].pmNotifyEnabled, true);
 assert.equal(configureCalls[0].flipNotifyEnabled, false);
 assert.equal(configureCalls[0].roomNotifyEnabled, false);
+assert.equal(configureCalls[0].liveNotifyEnabled, false);
 
 mockSettings = {
   ...mockSettings,
   yaya_realtime_push_pm: false,
+  yaya_realtime_push_live: true,
+  yaya_realtime_push_live_scope: 'followed',
 };
 await syncPushMod.syncRealtimePushService();
-assert.equal(configureCalls.length, 1, 'all features off should not configure/start service');
+assert.equal(configureCalls.length, 2, 'live-only (followed) should start push service');
+assert.equal(stopCalls, 0);
+assert.equal(configureCalls[1].enabled, true);
+assert.equal(configureCalls[1].liveNotifyEnabled, true);
+assert.equal(configureCalls[1].liveNotifyScope, 'followed');
+assert.deepEqual(Array.from(configureCalls[1].followedUserIds), ['u1', 'u2']);
+assert.equal(
+  configureCalls[1].watchedRooms.length,
+  1,
+  'watchedRooms should still sync when roomNotifyEnabled is false',
+);
+
+mockHydrateFollowed = async () => ({ ids: [], cached: false });
+await syncPushMod.syncRealtimePushService();
+assert.equal(configureCalls.length, 3);
+assert.deepEqual(
+  Array.from(configureCalls[2].followedUserIds),
+  ['u3'],
+  'should fallback to fetchFollowedIdsShared when peek and hydrate are empty',
+);
+
+mockPeekFollowed = new Set(['u9', ' u10 ']);
+await syncPushMod.syncRealtimePushService();
+assert.equal(configureCalls.length, 4);
+assert.deepEqual(
+  Array.from(configureCalls[3].followedUserIds),
+  ['u9', 'u10'],
+  'should prefer peekFollowedIdsShared when available',
+);
+
+mockSettings = {
+  ...mockSettings,
+  yaya_realtime_push_live_scope: 'watched',
+};
+await syncPushMod.syncRealtimePushService();
+assert.equal(configureCalls.length, 5);
+assert.equal(configureCalls[4].liveNotifyScope, 'watched');
+assert.deepEqual(Array.from(configureCalls[4].followedUserIds), []);
+assert.equal(configureCalls[4].watchedRooms.length, 1);
+
+mockSettings = {
+  ...mockSettings,
+  yaya_realtime_push_live: false,
+};
+await syncPushMod.syncRealtimePushService();
+assert.equal(configureCalls.length, 5, 'all features off should not configure/start service');
 assert.equal(stopCalls, 1, 'all features off should stop push service');
 
 // 4c. Mid-await master switch off / token change guard + scheduleRealtimePushSync + resume stop reconciliation
@@ -498,6 +601,7 @@ assert.equal(stopCalls, 1, 'all features off should stop push service');
       },
       getPushStatus: async () => nativeStatus,
       setPushForegroundContext: () => {},
+      setPushForegroundRoom: () => {},
       setPushPendingFlipsState: (has, cnt) => pendingStates.push({ has, cnt }),
       stopPushService: async () => {
         stops += 1;
@@ -522,6 +626,11 @@ assert.equal(stopCalls, 1, 'all features off should stop push service');
     '../utils/notifications': { ensureNotificationPermission: async () => true },
     '../utils/pocketToken': { normalizePocketToken: (raw) => String(raw || '').trim() },
     './flipCache': { readFlipCache: async () => null },
+    './pocketSharedData': {
+      peekFollowedIdsShared: () => new Set(),
+      hydrateFollowedIdsShared: async () => ({ ids: [], cached: false }),
+      fetchFollowedIdsShared: async () => [],
+    },
     './pocketNim/credentials': {
       loadNimCredentials: async () => {
         if (onCredLoad) onCredLoad();
@@ -666,7 +775,11 @@ const ingested1 = globalFeedMod.ingestExternalGlobalFeedItems(
 assert.equal(ingested1.length, 2);
 const smallItem = ingested1.find((it) => it.id === 'spool-small-1');
 assert.ok(smallItem);
-assert.equal(smallItem.channelId, '7001', 'must preserve small room yklzId instead of member.channelId');
+assert.equal(
+  smallItem.channelId,
+  '7001',
+  'must preserve small room yklzId instead of member.channelId',
+);
 assert.equal(smallItem.memberName, '测试甲', 'should strip group prefix for real member name');
 assert.equal(smallItem.memberId, '101');
 assert.equal(smallItem.avatar, 'https://example.com/a.jpg');
@@ -695,20 +808,33 @@ offRt();
 // 6. Verify PushNotify TS bridge & Android Kotlin contract (if sibling edit landed)
 const pushNotifySrc = fs.readFileSync(path.resolve('src/native/PushNotify.ts'), 'utf8');
 assert.match(pushNotifySrc, /export const PUSH_CHANNEL_PM = 'yaya_push_pm';/);
+assert.match(pushNotifySrc, /export const PUSH_CHANNEL_LIVE = 'yaya_push_live';/);
 assert.match(pushNotifySrc, /stopServiceAndClear\?\(\): Promise<boolean>;/);
 assert.match(pushNotifySrc, /export async function stopPushServiceAndClear\b/);
 assert.match(pushNotifySrc, /pmNotifyEnabled: boolean;/);
-assert.match(pushNotifySrc, /target: 'flip' \| 'room' \| 'pm' \| 'settings';/);
+assert.match(pushNotifySrc, /liveNotifyEnabled: boolean;/);
+assert.match(pushNotifySrc, /liveNotifyScope: 'followed' \| 'watched' \| 'all';/);
+assert.match(pushNotifySrc, /followedUserIds: string\[\];/);
+assert.match(pushNotifySrc, /target: 'flip' \| 'room' \| 'pm' \| 'live' \| 'settings';/);
 assert.match(pushNotifySrc, /targetUserId\?: string;/);
 assert.match(pushNotifySrc, /targetName\?: string;/);
+assert.match(pushNotifySrc, /liveId\?: string;/);
+assert.match(pushNotifySrc, /liveTitle\?: string;/);
+assert.match(pushNotifySrc, /liveCover\?: string;/);
 assert.match(pushNotifySrc, /pmChannelImportance\?: number;/);
+assert.match(pushNotifySrc, /liveChannelImportance\?: number;/);
 assert.match(pushNotifySrc, /keepAliveGuarded\?: boolean;/);
 assert.match(pushNotifySrc, /lastPmCheckAt\?: number;/);
 assert.match(pushNotifySrc, /lastPmError\?: string;/);
 assert.match(pushNotifySrc, /unreadPmCount\?: number;/);
+assert.match(pushNotifySrc, /lastLiveCheckAt\?: number;/);
+assert.match(pushNotifySrc, /lastLiveError\?: string;/);
+assert.match(pushNotifySrc, /ongoingLiveCount\?: number;/);
 assert.match(pushNotifySrc, /lastReviveAt\?: number;/);
 assert.match(pushNotifySrc, /pmChecked\?: boolean;/);
 assert.match(pushNotifySrc, /pmError\?: string;/);
+assert.match(pushNotifySrc, /liveChecked\?: boolean;/);
+assert.match(pushNotifySrc, /liveError\?: string;/);
 assert.match(pushNotifySrc, /export interface NativeGlobalFeedSpoolItem\b/);
 assert.match(pushNotifySrc, /export async function drainGlobalFeedSpool\b/);
 assert.match(pushNotifySrc, /export function onPushGlobalFeedItem\b/);
@@ -862,5 +988,250 @@ assert.equal(
 );
 assert.match(pollerKt, /IDLE_DISCOVERY_INTERVAL_MS/);
 assert.match(pollerKt, /status == 1 \|\| status == 5/);
+
+// 11. Active room foreground suppression must survive AppState resume and route refreshes
+{
+  /** @type {Array<{inForeground: boolean; routeName: string; memberId: string; serverId: string}>} */
+  const fgCalls = [];
+  /** @type {Array<{memberId: string; ownerId: string; serverId: string; channelId: string}>} */
+  const roomCalls = [];
+  const fgMod = runModule(compileTs('src/services/realtimePush.ts'), {
+    '../api/pocketHeaders': { resolveBoundPocketDeviceId: async () => '' },
+    '../native/PushNotify': {
+      isPushNotifyAvailable: true,
+      configureAndSyncPush: async () => null,
+      getPushStatus: async () => null,
+      setPushForegroundContext: (inForeground, routeName, memberId, serverId) => {
+        fgCalls.push({ inForeground, routeName, memberId, serverId });
+      },
+      setPushForegroundRoom: (memberId, ownerId, serverId, channelId) => {
+        roomCalls.push({ memberId, ownerId, serverId, channelId });
+      },
+      setPushPendingFlipsState: () => {},
+      stopPushService: async () => true,
+      stopPushServiceAndClear: async () => true,
+    },
+    '../store': {
+      useMemberStore: { getState: () => ({ members: [] }) },
+      useSettingsStore: { getState: () => ({ settings: {}, setSettings: () => {} }) },
+    },
+    '../utils/notifications': { ensureNotificationPermission: async () => true },
+    '../utils/pocketToken': { normalizePocketToken: (raw) => String(raw || '').trim() },
+    './flipCache': { readFlipCache: async () => null },
+    './pocketSharedData': {
+      peekFollowedIdsShared: () => new Set(),
+      hydrateFollowedIdsShared: async () => ({ ids: [], cached: false }),
+      fetchFollowedIdsShared: async () => [],
+    },
+    './pocketNim/credentials': {
+      loadNimCredentials: async () => null,
+      peekNimCredentials: () => null,
+    },
+    './pocketNim/types': { NIM_APP_KEY: 'k' },
+    './roomGroups': roomGroupsMod,
+    './settings': { saveSettings: async () => {} },
+  });
+
+  fgMod.setRealtimePushActiveRoom(
+    { memberId: 'm100', ownerId: 'u100', serverId: 's100', channelId: 'c100' },
+    true,
+  );
+  assert.deepEqual(roomCalls.at(-1), {
+    memberId: 'm100',
+    ownerId: 'u100',
+    serverId: 's100',
+    channelId: 'c100',
+  });
+  // Background -> Foreground AppState sync on Rooms tab MUST NOT wipe active room
+  fgMod.syncRealtimePushForegroundContext(false, 'Rooms');
+  fgMod.syncRealtimePushForegroundContext(true, 'Rooms');
+  assert.deepEqual(fgCalls.at(-1), {
+    inForeground: true,
+    routeName: 'Rooms',
+    memberId: 'm100',
+    serverId: 's100',
+  });
+  // Switching to a non-room tab clears active room suppression
+  fgMod.syncRealtimePushForegroundContext(true, 'Home');
+  assert.deepEqual(fgCalls.at(-1), {
+    inForeground: true,
+    routeName: 'Home',
+    memberId: '',
+    serverId: '',
+  });
+  assert.deepEqual(roomCalls.at(-1), {
+    memberId: '',
+    ownerId: '',
+    serverId: '',
+    channelId: '',
+  });
+  assert.match(pushModuleKt, /fun setForegroundRoom\(/);
+  assert.match(pushModuleKt, /foregroundChannelId/);
+}
+
+// 12. Foreground room route restoration, live DND, flip order, multi-page QChat catch-up, and NIM/PiP safety contracts
+{
+  const fgCalls = [];
+  const roomCalls = [];
+  const liveCalls = [];
+  const mod = runModule(compileTs('src/services/realtimePush.ts'), {
+    '../api/pocketHeaders': { resolveBoundPocketDeviceId: async () => '' },
+    '../native/PushNotify': {
+      isPushNotifyAvailable: true,
+      configureAndSyncPush: async () => null,
+      getPushStatus: async () => null,
+      setPushForegroundContext: (inForeground, routeName, memberId, serverId) => {
+        fgCalls.push({ inForeground, routeName, memberId, serverId });
+      },
+      setPushForegroundRoom: (memberId, ownerId, serverId, channelId) => {
+        roomCalls.push({ memberId, ownerId, serverId, channelId });
+      },
+      setPushForegroundLive: (liveId, memberId) => {
+        liveCalls.push({ liveId, memberId });
+      },
+      setPushPendingFlipsState: () => {},
+      stopPushService: async () => true,
+      stopPushServiceAndClear: async () => true,
+    },
+    '../store': {
+      useMemberStore: { getState: () => ({ members: [] }) },
+      useSettingsStore: { getState: () => ({ settings: {}, setSettings: () => {} }) },
+    },
+    '../utils/notifications': { ensureNotificationPermission: async () => true },
+    '../utils/pocketToken': { normalizePocketToken: (raw) => String(raw || '').trim() },
+    './flipCache': { readFlipCache: async () => null },
+    './pocketSharedData': {
+      peekFollowedIdsShared: () => new Set(),
+      hydrateFollowedIdsShared: async () => ({ ids: [], cached: false }),
+      fetchFollowedIdsShared: async () => [],
+    },
+    './pocketNim/credentials': {
+      loadNimCredentials: async () => null,
+      peekNimCredentials: () => null,
+    },
+    './pocketNim/types': { NIM_APP_KEY: 'k' },
+    './roomGroups': roomGroupsMod,
+    './settings': { saveSettings: async () => {} },
+  });
+
+  // Clearing room must restore the previous non-room route rather than pinning 'Rooms' forever
+  mod.syncRealtimePushForegroundContext(true, 'Home');
+  mod.setRealtimePushActiveRoom(
+    { memberId: 'm200', ownerId: 'u200', serverId: 's200', channelId: 'c200' },
+    true,
+  );
+  assert.equal(fgCalls.at(-1).routeName, 'Rooms');
+  mod.setRealtimePushActiveRoom(null);
+  assert.deepEqual(roomCalls.at(-1), {
+    memberId: '',
+    ownerId: '',
+    serverId: '',
+    channelId: '',
+  });
+  assert.deepEqual(fgCalls.at(-1), {
+    inForeground: true,
+    routeName: 'Home',
+    memberId: '',
+    serverId: '',
+  });
+
+  // Empty room identity must not pin 'Rooms'
+  mod.setRealtimePushActiveRoom({ memberId: '', ownerId: '', serverId: '', channelId: '' }, true);
+  assert.equal(fgCalls.at(-1).routeName, 'Home');
+
+  // Foreground live tracking supports multiple sources without prematurely clearing the active live
+  mod.setRealtimePushActiveLive({ liveId: 'live-1', memberId: 'mem-1' }, 'followed-rooms');
+  assert.deepEqual(liveCalls.at(-1), { liveId: 'live-1', memberId: 'mem-1' });
+  mod.setRealtimePushActiveLive({ liveId: 'live-1', memberId: 'mem-1' }, 'player-screen');
+  mod.setRealtimePushActiveLive(null, 'player-screen');
+  assert.deepEqual(liveCalls.at(-1), { liveId: 'live-1', memberId: 'mem-1' });
+  mod.setRealtimePushActiveLive(null, 'followed-rooms');
+  assert.deepEqual(liveCalls.at(-1), { liveId: '', memberId: '' });
+
+  assert.match(pushNotifySrc, /setForegroundLive\?\(liveId: string, memberId: string\): void;/);
+  assert.match(pushNotifySrc, /export function setPushForegroundLive\b/);
+  assert.match(pushModuleKt, /fun setForegroundLive\(/);
+  assert.match(pushModuleKt, /fun isViewingLive\(/);
+  assert.match(pushModuleKt, /contains\("privatemessage"\)/);
+  assert.doesNotMatch(
+    pushModuleKt,
+    /else if \(cleanMember\.isNotEmpty\(\) \|\| cleanServer\.isNotEmpty\(\)\)/,
+    'setForegroundContext must be decoupled from setForegroundRoom',
+  );
+
+  const livePollerKt = fs.readFileSync(new URL('LiveStartPoller.kt', pushKtDir), 'utf8');
+  assert.match(livePollerKt, /PushNotifyModule\.isViewingLive\(/);
+
+  const pushSvcKt = fs.readFileSync(new URL('PushKeepAliveService.kt', pushKtDir), 'utf8');
+  assert.match(pushSvcKt, /PushNotifyModule\.isViewingLive\(item\.liveId, item\.memberId\)/);
+  assert.doesNotMatch(pushSvcKt, /\.addAction\(0, "停止"/);
+  const settingsScreen = fs.readFileSync('src/screens/RealtimeNotifyScreen.tsx', 'utf8');
+  assert.match(settingsScreen, /openPushNotificationSettings\(PUSH_CHANNEL_KEEPALIVE\)/);
+  assert.match(pushSvcKt, /QCHAT_CATCHUP_MAX_PAGES = 4/);
+  assert.match(pushSvcKt, /excludeMsgId = curExcludeMsgId/);
+  assert.match(pushSvcKt, /scheduleQChatCatchUpRetryLocked/);
+  assert.match(pushSvcKt, /suppressNotify = viewingRoom/);
+
+  const sessionKt = fs.readFileSync(new URL('NimCommonlinkSession.kt', nimKtDir), 'utf8');
+  assert.match(
+    sessionKt,
+    /if \(socket !== sock \|\| output !== out \|\| encryptor !== enc\) return/,
+  );
+
+  const pipJava = fs.readFileSync(
+    new URL('../android/app/src/main/java/com/yk1z/yayamsg/PipModule.java', import.meta.url),
+    'utf8',
+  );
+  assert.match(pipJava, /Math\.max\(0\.42f, Math\.min\(2\.38f, rawRatio\)\)/);
+  assert.match(pipJava, /supportsPipFeature/);
+
+  const mainActivityKt = fs.readFileSync(
+    new URL('../android/app/src/main/java/com/yk1z/yayamsg/MainActivity.kt', import.meta.url),
+    'utf8',
+  );
+  assert.match(mainActivityKt, /PipModule\.videoPlaying && isInPipOrTransitionWindow\(\)/);
+  assert.match(mainActivityKt, /enterPipSafely failed:/);
+}
+
+// 13. Anti-kick-loop, HTTP 401 background disconnect, and explicit account logout contracts
+{
+  const qchatClientKt2 = fs.readFileSync(new URL('NimQChatClient.kt', nimKtDir), 'utf8');
+  assert.match(qchatClientKt2, /fun onNimKicked\(/);
+  assert.match(qchatClientKt2, /session\?\.applyKickBackoff\(backoffMs\)/);
+  const handleSyncMatch = qchatClientKt2.match(
+    /private fun handleSyncNimPacket[\s\S]*?fun nudgeReconnect/,
+  );
+  assert.ok(handleSyncMatch, 'handleSyncNimPacket must exist in NimQChatClient.kt');
+  assert.doesNotMatch(
+    handleSyncMatch[0],
+    /session\?\.requestFastRetry\(\)/,
+    'NimQChatClient.kt must never call session?.requestFastRetry() on 2/5 kick',
+  );
+
+  const sessionKt2 = fs.readFileSync(new URL('NimCommonlinkSession.kt', nimKtDir), 'utf8');
+  assert.match(sessionKt2, /kickBackoffUntilMs/);
+  assert.match(sessionKt2, /forceAfterKick/);
+
+  const qchatHubKt2 = fs.readFileSync(new URL('NimQChatHub.kt', nimKtDir), 'utf8');
+  assert.match(qchatHubKt2, /override fun onNimKicked\(/);
+
+  assert.match(pollerKt, /401000\.\.401999/);
+  assert.match(pollerKt, /internal fun probePocketTokenExpired\(/);
+
+  const pushSvcKt2 = fs.readFileSync(new URL('PushKeepAliveService.kt', pushKtDir), 'utf8');
+  assert.match(pushSvcKt2, /private fun detachNimQChatForAuthExpiry\(/);
+  assert.match(pushSvcKt2, /private fun scheduleNimKickAuthProbe\(/);
+  assert.match(pushSvcKt2, /override fun onNimKicked\(/);
+  assert.match(pushSvcKt2, /private fun isAuthExpiredFor\(/);
+
+  const sessionResetSrc = fs.readFileSync('src/services/sessionReset.ts', 'utf8');
+  const loginScreenSrc = fs.readFileSync('src/screens/LoginScreen.tsx', 'utf8');
+  const settingsScreenSrc = fs.readFileSync('src/screens/SettingsScreen.tsx', 'utf8');
+  assert.match(sessionResetSrc, /export async function logoutPocketAccount\b/);
+  assert.match(loginScreenSrc, /logoutPocketAccount/);
+  assert.match(loginScreenSrc, /退出登录/);
+  assert.match(settingsScreenSrc, /logoutPocketAccount/);
+  assert.match(settingsScreenSrc, /退出当前账号/);
+}
 
 console.log('✅ realtime-push.test.mjs passed');

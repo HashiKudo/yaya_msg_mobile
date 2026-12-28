@@ -24,6 +24,8 @@ import { useDockInset } from '../hooks/useDockInset';
 import { useI18n } from '../i18n';
 import {
   PUSH_CHANNEL_FLIP,
+  PUSH_CHANNEL_KEEPALIVE,
+  PUSH_CHANNEL_LIVE,
   PUSH_CHANNEL_PM,
   PUSH_CHANNEL_ROOM,
   getPushDiagnostics,
@@ -47,9 +49,11 @@ import {
 } from '../services/pocketSharedData';
 import {
   normalizeFlipPollIntervalSec,
+  normalizeLivePushScope,
   resolveMemberRoomPushScope,
   resolveWatchedPushRooms,
   syncRealtimePushService,
+  type LivePushScope,
   type MemberRoomPushScope,
 } from '../services/realtimePush';
 import {
@@ -180,6 +184,12 @@ const POLL_OPTIONS: Array<{ key: string; sec: 60 | 120 | 300; label: string }> =
   { key: '300', sec: 300, label: '5分钟' },
 ];
 
+const LIVE_SCOPE_OPTIONS: Array<{ key: LivePushScope; label: string }> = [
+  { key: 'followed', label: '全部关注' },
+  { key: 'watched', label: '已选成员' },
+  { key: 'all', label: '全团直播' },
+];
+
 export default function RealtimeNotifyScreen() {
   const navigation = useNavigation<NavProp>();
   const palette = usePalette();
@@ -210,12 +220,14 @@ export default function RealtimeNotifyScreen() {
   const autoRevivedRef = useRef(false);
   const flipEnabled = settings.yaya_realtime_push_flip !== false;
   const pmEnabled = settings.yaya_realtime_push_pm !== false;
+  const liveEnabled = Boolean(settings.yaya_realtime_push_live);
+  const liveScope = normalizeLivePushScope(settings.yaya_realtime_push_live_scope);
   const flipIntervalSec = normalizeFlipPollIntervalSec(
     settings.yaya_realtime_push_flip_interval_sec,
   );
   const flipPendingOnly = settings.yaya_realtime_push_flip_pending_only !== false;
   const roomEnabled = Boolean(settings.yaya_realtime_push_room);
-  const hasAnyFeature = flipEnabled || pmEnabled || roomEnabled;
+  const hasAnyFeature = flipEnabled || pmEnabled || roomEnabled || liveEnabled;
   const includeGuestIdols = Boolean(settings.yaya_realtime_push_include_guest_idols);
   const roomScopes = useMemo(
     () =>
@@ -277,7 +289,8 @@ export default function RealtimeNotifyScreen() {
         const hasAnyFeatureNow =
           curSettings.yaya_realtime_push_flip !== false ||
           curSettings.yaya_realtime_push_pm !== false ||
-          roomEnabledNow;
+          roomEnabledNow ||
+          Boolean(curSettings.yaya_realtime_push_live);
         if (enabledNow && next.stoppedByNotification === true && !next.running) {
           const patch = { yaya_realtime_push_enabled: false };
           useSettingsStore.getState().setSettings(patch);
@@ -435,7 +448,7 @@ export default function RealtimeNotifyScreen() {
         next && !hasAnyFeature ? { silent: true } : undefined,
       );
       if (ok && next && !hasAnyFeature) {
-        showToast('总开关已开启，请勾选私信、翻牌或房间提醒');
+        showToast('总开关已开启，请勾选私信、翻牌、直播开播或房间提醒');
       }
     },
     [commitPatch, hasAnyFeature, isNativeReady, settings.p48Token, showToast],
@@ -570,13 +583,28 @@ export default function RealtimeNotifyScreen() {
     setCheckingFlip(true);
     try {
       const res = await triggerFlipCheckNow();
-      if (res.skipped) {
+      if (res.skipped && !res.liveChecked && !res.pmChecked) {
         showToast(res.error || '正在检查中，请稍候');
-      } else if (res.ok) {
-        const pmSummary = res.pmError
-          ? `私信异常：${res.pmError}`
-          : `未读私信 ${res.unreadPmCount ?? 0}`;
-        showToast(`检查完成 · 待回复翻牌 ${res.pendingCount} · ${pmSummary}`);
+      } else if (res.ok || res.liveChecked || res.pmChecked) {
+        const parts: string[] = [];
+        if (flipEnabled && !res.skipped) {
+          parts.push(
+            !res.ok && res.error ? `翻牌异常：${res.error}` : `待回复翻牌 ${res.pendingCount}`,
+          );
+        } else if (res.ok && !res.skipped && !res.liveChecked && !res.pmChecked) {
+          parts.push(`待回复翻牌 ${res.pendingCount}`);
+        }
+        if (res.pmChecked || res.pmError || (pmEnabled && res.pmChecked !== false && res.ok)) {
+          parts.push(
+            res.pmError ? `私信异常：${res.pmError}` : `未读私信 ${res.unreadPmCount ?? 0}`,
+          );
+        }
+        if (res.liveChecked) {
+          parts.push(
+            res.liveError ? `直播异常：${res.liveError}` : `在播 ${res.ongoingLiveCount ?? 0}`,
+          );
+        }
+        showToast(parts.length > 0 ? `检查完成 · ${parts.join(' · ')}` : '检查完成');
       } else {
         showToast(`检查失败：${res.error || '未知错误'}`);
       }
@@ -584,7 +612,7 @@ export default function RealtimeNotifyScreen() {
     } finally {
       setCheckingFlip(false);
     }
-  }, [checkingFlip, isNativeReady, refreshDiagnostics, showToast]);
+  }, [checkingFlip, flipEnabled, isNativeReady, pmEnabled, refreshDiagnostics, showToast]);
 
   const handleSendTest = useCallback(async () => {
     if (sendingTest || !isNativeReady) return;
@@ -758,13 +786,17 @@ export default function RealtimeNotifyScreen() {
   const lastPmCheckAt = Number(runtime?.lastPmCheckAt) || 0;
   const lastPmError = String(runtime?.lastPmError || '').trim();
   const unreadPmCount = runtime?.unreadPmCount;
+  const lastLiveCheckAt = Number(runtime?.lastLiveCheckAt) || 0;
+  const lastLiveError = String(runtime?.lastLiveError || '').trim();
+  const ongoingLiveCount = runtime?.ongoingLiveCount;
   const lastReviveAt = Number(runtime?.lastReviveAt) || 0;
   const keepAliveGuarded = Boolean(runtime?.keepAliveGuarded);
-  const latestCheckAt = Math.max(lastFlipCheckAt, lastPmCheckAt);
+  const latestCheckAt = Math.max(lastFlipCheckAt, lastPmCheckAt, lastLiveCheckAt);
   const notifReady = Boolean(diag && diag.notificationsEnabled && diag.postNotificationsGranted);
   const flipChannelReady = Boolean(diag && diag.flipChannelImportance >= 4);
   const roomChannelReady = Boolean(diag && diag.roomChannelImportance >= 4);
   const pmChannelReady = Boolean(diag && (diag.pmChannelImportance ?? 0) >= 4);
+  const liveChannelReady = Boolean(diag && (diag.liveChannelImportance ?? 0) >= 4);
   const batteryReady = Boolean(diag && diag.ignoringBatteryOptimizations);
   const brandLabel = diag?.brandLabel || '本机';
 
@@ -831,6 +863,10 @@ export default function RealtimeNotifyScreen() {
                   ：只推所选成员本人发言（大/小房间默认全开，可单独关），耗电较低。
                 </Text>
                 <Text style={[styles.disclaimerText, { color: palette.labelSecondary }]}>
+                  • <Text style={[styles.boldText, { color: palette.label }]}>直播开播提醒</Text>
+                  ：按上方定时检查频率检测成员开播（视频或电台直播），点击通知直达直播间。
+                </Text>
+                <Text style={[styles.disclaimerText, { color: palette.labelSecondary }]}>
                   •{' '}
                   <Text style={[styles.boldText, { color: palette.label }]}>
                     翻牌与私信提醒（较耗电）
@@ -872,7 +908,7 @@ export default function RealtimeNotifyScreen() {
             <Section title="总开关与运行状态" icon="bell-ring-outline">
               <ToggleRow
                 title="开启实时消息提醒（实验性）"
-                note="开启后将在后台持续接收私信、翻牌回复与成员发言提醒"
+                note="开启后将在后台持续接收私信、翻牌回复、直播开播与成员发言提醒"
                 value={masterEnabled}
                 disabled={syncing}
                 onValueChange={(v) => void handleToggleMaster(v)}
@@ -970,6 +1006,9 @@ export default function RealtimeNotifyScreen() {
                     ? ` · 待回复翻牌 ${runtime.pendingFlipCount}`
                     : ''}
                   {unreadPmCount != null ? ` · 未读私信 ${unreadPmCount}` : ''}
+                  {liveEnabled && ongoingLiveCount != null
+                    ? ` · 在播 ${ongoingLiveCount}`
+                    : ''}
                   {lastReviveAt > 0 ? ` · 上次唤醒 ${formatCheckTime(lastReviveAt)}` : ''}
                 </Text>
 
@@ -1029,6 +1068,19 @@ export default function RealtimeNotifyScreen() {
                     />
                     <Text style={[styles.errorText, { color: palette.danger }]}>
                       私信检查异常：{lastPmError}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {lastLiveError ? (
+                  <View style={[styles.errorBox, { backgroundColor: palette.dangerSoft }]}>
+                    <MaterialCommunityIcons
+                      name="alert-circle-outline"
+                      size={14}
+                      color={palette.danger}
+                    />
+                    <Text style={[styles.errorText, { color: palette.danger }]}>
+                      直播检查异常：{lastLiveError}
                     </Text>
                   </View>
                 ) : null}
@@ -1097,9 +1149,39 @@ export default function RealtimeNotifyScreen() {
                       <MaterialCommunityIcons name="refresh" size={15} color={palette.tint} />
                     )}
                     <Text style={[styles.actionBtnText, { color: palette.tint }]}>
-                      {checkingFlip ? '检查中…' : '立即检查私信与翻牌'}
+                      {checkingFlip ? '检查中…' : '立即检查私信、翻牌与直播'}
                     </Text>
                   </ScalePressable>
+                </View>
+              </Section>
+
+              <Section title="直播开播提醒" icon="video-outline">
+                <ToggleRow
+                  title="成员开播提醒"
+                  note="成员开启视频或电台直播时弹窗提醒，点击通知直达直播间"
+                  value={liveEnabled}
+                  onValueChange={(v) => void commitPatch({ yaya_realtime_push_live: v })}
+                />
+                <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+                <View style={styles.innerPad}>
+                  <Text style={[styles.rowLabel, { color: palette.labelSecondary }]}>提醒范围</Text>
+                  <GlassSegmented
+                    options={LIVE_SCOPE_OPTIONS}
+                    value={liveScope}
+                    onChange={(k) => {
+                      const scope = normalizeLivePushScope(k);
+                      void commitPatch({ yaya_realtime_push_live_scope: scope });
+                    }}
+                    height={34}
+                    frostedOnly
+                  />
+                  <Text style={[styles.inlineNote, { color: palette.labelTertiary }]}>
+                    {liveScope === 'followed'
+                      ? `将提醒当前已关注的 ${followedIds.size} 位成员开播；检查频率与上方定时检查保持一致。`
+                      : liveScope === 'watched'
+                        ? `复用下方「成员房间发言提醒」已勾选的 ${resolvedWatchedRooms.length} 位成员（含自定义分组）；无需开启房间发言提醒也可单独生效。`
+                        : '全团任意成员开启直播均会弹窗提醒，晚间高峰时段通知可能较频繁。'}
+                  </Text>
                 </View>
               </Section>
 
@@ -1434,6 +1516,15 @@ export default function RealtimeNotifyScreen() {
                 />
                 <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
                 <CheckRow
+                  title="成员开播横幅弹窗"
+                  subtitle="点击打开渠道设置，请开启悬浮通知/横幅与提示音"
+                  ready={liveChannelReady}
+                  readyLabel="已就绪"
+                  pendingLabel="待开启"
+                  onPress={() => void openPushNotificationSettings(PUSH_CHANNEL_LIVE)}
+                />
+                <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+                <CheckRow
                   title="房间发言横幅弹窗"
                   subtitle="点击打开渠道设置，请开启悬浮通知/横幅与提示音"
                   ready={roomChannelReady}
@@ -1523,6 +1614,32 @@ export default function RealtimeNotifyScreen() {
                   value={bootAutostart}
                   onValueChange={(v) => void commitPatch({ yaya_realtime_push_boot_autostart: v })}
                 />
+                <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+                <ScalePressable
+                  style={[styles.checkRow, { opacity: !isNativeReady ? 0.55 : 1 }]}
+                  disabled={!isNativeReady}
+                  onPress={async () => {
+                    if (!(await openPushNotificationSettings(PUSH_CHANNEL_KEEPALIVE))) {
+                      showToast(t('请在系统通知设置中找到「实时提醒保活服务」'));
+                    }
+                  }}
+                >
+                  <View style={styles.checkInfo}>
+                    <Text style={[styles.checkTitle, { color: palette.label }]}>
+                      {t('管理常驻通知')}
+                    </Text>
+                    <Text style={[styles.checkSubtitle, { color: palette.labelTertiary }]}>
+                      {Platform.OS === 'android' && Number(Platform.Version) < 26
+                        ? t('当前系统仅支持管理应用总通知，也可在通知栏点击「停止」关闭保活服务')
+                        : t('只关闭「实时提醒保活服务」通知类别，保留其他消息提醒')}
+                    </Text>
+                  </View>
+                  <MaterialCommunityIcons
+                    name="chevron-right"
+                    size={18}
+                    color={palette.labelTertiary}
+                  />
+                </ScalePressable>
                 <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
                 <ToggleRow
                   title="隐藏后台卡片"
