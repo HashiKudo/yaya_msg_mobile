@@ -48,20 +48,20 @@ const CARD_MATERIAL: { light: Material; dark: Material } = {
     intensity: 0,
     reduction: BLUR_REDUCTION,
     blurTint: 'light',
-    overlay: 'rgba(255,255,255,0.72)',
-    frostedOverlay: 'rgba(255,255,255,0.72)',
-    opaqueOverlay: 'rgba(244,245,249,0.95)',
-    stroke: 'rgba(255,255,255,0.68)',
+    overlay: '#F4F5F9',
+    frostedOverlay: '#F4F5F9',
+    opaqueOverlay: '#F4F5F9',
+    stroke: 'rgba(0,0,0,0.06)',
     highlight: 0.2,
   },
   dark: {
     intensity: 0,
     reduction: BLUR_REDUCTION,
     blurTint: 'dark',
-    overlay: 'rgba(28,28,36,0.76)',
-    frostedOverlay: 'rgba(28,28,36,0.76)',
-    opaqueOverlay: 'rgba(28,28,36,0.95)',
-    stroke: 'rgba(255,255,255,0.12)',
+    overlay: '#1C1C1F',
+    frostedOverlay: '#1C1C1F',
+    opaqueOverlay: '#1C1C1F',
+    stroke: 'rgba(255,255,255,0.10)',
     highlight: 0.1,
   },
 };
@@ -293,6 +293,7 @@ export function GlassSurface({
     const iosGlassStyle: StyleProp<ViewStyle> = incoming
       ? (() => {
           const {
+            backgroundColor: _bg,
             borderWidth: _bw,
             borderColor: _bc,
             borderRadius: _br,
@@ -300,9 +301,9 @@ export function GlassSurface({
             overflow: _ov,
             ...restStyles
           } = incoming;
-          return { ...restStyles, overflow: 'visible' } as ViewStyle;
+          return { ...restStyles, backgroundColor: 'transparent', overflow: 'visible' } as ViewStyle;
         })()
-      : { overflow: 'visible' };
+      : { backgroundColor: 'transparent', overflow: 'visible' };
     const isGlassInteractive =
       interactive !== undefined
         ? interactive
@@ -334,7 +335,7 @@ export function GlassSurface({
   const isFlatContentCard = role === 'card' || role === 'hero';
   const fillColor =
     tintColor ??
-    (isFlatContentCard && Platform.OS === 'ios'
+    (isFlatContentCard
       ? palette.surface
       : reduceTransparency
         ? m.opaqueOverlay
@@ -342,16 +343,16 @@ export function GlassSurface({
           ? m.frostedOverlay
           : m.overlay);
   const resolvedStrokeColor =
-    isFlatContentCard && Platform.OS === 'ios' && !incoming?.borderColor
+    isFlatContentCard && (!incoming?.borderColor || incoming.borderColor === palette.innerStroke)
       ? palette.hairline
       : strokeColor;
   const resolvedStrokeWidth =
-    isFlatContentCard && Platform.OS === 'ios' && incoming?.borderWidth === undefined
+    isFlatContentCard && incoming?.borderWidth === undefined
       ? StyleSheet.hairlineWidth
       : strokeWidth;
   const showSpecularHighlight =
     !reduceTransparency &&
-    !(isFlatContentCard && Platform.OS === 'ios') &&
+    !isFlatContentCard &&
     (isLiveGlassRole || !(Platform.OS === 'android' && effectiveFrostedOnly));
   const backdropLayers = (
     <>

@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassToggle } from './GlassToggle';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useDanmakuSettings, DanmakuArea, DanmakuFeedHeight } from '../store/danmakuSettings';
 import { useI18n } from '../i18n';
@@ -116,16 +117,7 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
       <IosLiquidSheet visible={visible} onClose={onClose}>
         <View style={styles.iosHeader}>
           <Text style={[styles.iosTitle, { color: iosInk }]}>{t('弹幕设置')}</Text>
-          <TouchableOpacity
-            onPress={onClose}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={t('关闭')}
-            style={[styles.iosCloseBtn, { backgroundColor: subtleFill }]}
-          >
-            <MaterialCommunityIcons name="close" size={18} color={iosInk} />
-          </TouchableOpacity>
+          <LiquidGlassCloseButton onPress={onClose} iconColor={iosInk} />
         </View>
 
         <View style={styles.row}>
@@ -406,14 +398,6 @@ const styles = StyleSheet.create({
     fontSize: 21,
     fontFamily: fontFamily.system,
     fontWeight: '800',
-  },
-  iosCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   iosSection: {
     fontSize: 13,

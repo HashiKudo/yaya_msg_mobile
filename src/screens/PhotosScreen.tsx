@@ -754,27 +754,18 @@ export default function PhotosScreen() {
         title={t('个人相册')}
         separateRightActions
         right={
-          <>
-            {visiblePhotos.length > 0 ? (
-              <HeaderAction
-                icon={selectMode ? 'close' : 'checkbox-multiple-marked-outline'}
-                label={selectMode ? t('取消') : t('多选')}
-                active={selectMode}
-                onPress={() => {
-                  if (selectMode) exitSelectMode();
-                  else setSelectMode(true);
-                }}
-                disabled={batchSaving}
-              />
-            ) : null}
+          visiblePhotos.length > 0 ? (
             <HeaderAction
-              icon="refresh"
-              label={t('刷新')}
-              onPress={handleRefresh}
-              disabled={!selectedMember || loading || batchSaving}
-              loading={loading}
+              icon={selectMode ? 'close' : 'checkbox-multiple-marked-outline'}
+              label={selectMode ? t('取消') : t('多选')}
+              active={selectMode}
+              onPress={() => {
+                if (selectMode) exitSelectMode();
+                else setSelectMode(true);
+              }}
+              disabled={batchSaving}
             />
-          </>
+          ) : undefined
         }
       />
       <View style={styles.body}>

@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   Animated,
   AppState,
-  Easing,
   Platform,
   RefreshControl,
   StyleSheet,
@@ -21,9 +20,9 @@ import PlayerScreen from '../player';
 import { usePlayerStore } from '../player/store/playerStore';
 import { ScalePressable } from '../components/Motion';
 import ScreenHeader from '../components/ScreenHeader';
-import { HeaderAction } from '../components/HeaderAction';
 import { SearchBar } from '../components/SearchBar';
 import { GlassSegmented } from '../components/GlassSegmented';
+import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import { Skeleton } from '../components/Skeleton';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { BilibiliLiveRoom } from '../types';
@@ -84,71 +83,15 @@ function StatusDot({
   palette: Palette;
   label: string;
 }) {
-  const pulse = React.useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    if (!live || !active) {
-      pulse.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 0.35,
-          duration: 900,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 900,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [live, active, pulse]);
-
-  const content = (
-    <>
-      <Animated.View
-        style={[
-          styles.statusHalo,
-          {
-            backgroundColor: live ? 'rgba(52,199,89,0.22)' : 'transparent',
-            opacity: live ? pulse : 1,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.statusDot,
-            { backgroundColor: live ? palette.success : palette.labelTertiary },
-          ]}
-        />
-      </Animated.View>
-      <Text
-        style={[styles.statusLabel, { color: live ? palette.success : palette.labelSecondary }]}
-        numberOfLines={1}
-      >
-        {label}
-      </Text>
-    </>
-  );
-
   return (
-    <View
-      style={[
-        styles.statusWrap,
-        {
-          backgroundColor: live ? 'rgba(52,199,89,0.12)' : palette.fill2,
-          borderColor: live ? 'rgba(52,199,89,0.24)' : palette.innerStroke,
-        },
-      ]}
-    >
-      {content}
-    </View>
+    <LiquidGlassBadge
+      label={label}
+      live
+      dotColor={live ? palette.success : palette.labelTertiary}
+      size="xs"
+      tone={live ? 'success' : 'muted'}
+      animated={live && active}
+    />
   );
 }
 
@@ -1150,13 +1093,6 @@ export default function BilibiliLiveScreen() {
     >
       <ScreenHeader
         title={t('B站直播')}
-        right={
-          <HeaderAction
-            label={t('刷新状态')}
-            loading={listRefreshing}
-            onPress={() => checkStatuses(false)}
-          />
-        }
       />
       <View style={styles.filterControls}>
         <SearchBar value={searchQuery} onChangeText={setSearchQuery} placeholder={t('搜索')} />
@@ -1398,32 +1334,5 @@ const styles = StyleSheet.create({
   roomInfo: { flex: 1, minWidth: 0 },
   roomName: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '700', lineHeight: 20 },
   roomId: { fontSize: 11.5, marginTop: 4 },
-  statusWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 5,
-    height: 26,
-    paddingHorizontal: 10,
-    marginLeft: 10,
-    borderRadius: 13,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  statusHalo: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusDot: { width: 8, height: 8, borderRadius: 4, borderCurve: 'continuous' },
-  statusLabel: {
-    fontSize: 11.5,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    includeFontPadding: false,
-  },
   list: { paddingHorizontal: 16, paddingTop: 2 },
 });

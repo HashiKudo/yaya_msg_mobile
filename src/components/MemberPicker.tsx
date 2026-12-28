@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { PerfFlatList } from './PerfFlatList';
 import { CenterSpinner } from './Loaders';
@@ -15,7 +17,12 @@ import { ScalePressable } from './Motion';
 import { FilterChips } from './FilterChips';
 import { useMemberStore } from '../store';
 import { Member } from '../types';
-import { normalizeMember, memberSearchText, isRoomMember } from '../utils/members';
+import {
+  normalizeMember,
+  memberSearchText,
+  isRoomMember,
+  resolveTeamBadgeColors,
+} from '../utils/members';
 import { normalizeUrl } from '../utils/data';
 import { useI18n } from '../i18n';
 import { usePalette, radii, spacing } from '../theme';
@@ -61,6 +68,14 @@ function memberShortName(member: Member): string {
   return member.ownerName.split('-').pop() || member.ownerName;
 }
 
+function memberTeamBadgeLabel(member: Member): string {
+  const rawTeam = String(member.team || '').trim();
+  if (rawTeam) {
+    return rawTeam.replace(/^TEAM\s+/i, '').trim() || rawTeam;
+  }
+  return String(member.groupName || '').trim();
+}
+
 export default function MemberPicker({
   selectedMember,
   onSelect,
@@ -75,6 +90,8 @@ export default function MemberPicker({
   bleedInsets,
 }: MemberPickerProps) {
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const isIos = Platform.OS === 'ios';
   const { t } = useI18n();
   const members = useMemberStore((state) => state.members);
   const membersLoaded = useMemberStore((state) => state.membersLoaded);
@@ -155,7 +172,7 @@ export default function MemberPicker({
     : [styles.horizontalScroll, sidePad === 0 && styles.flushHorizontalScroll];
   const horizScrollContent = hasBleed
     ? [styles.chipList, { paddingLeft: bleedLeft + 2, paddingRight: bleedRight + 2 }]
-    : [styles.chipList, { paddingHorizontal: sidePad === 0 ? 4 : sidePad }];
+    : [styles.chipList, { paddingHorizontal: sidePad === 0 ? 16 : sidePad }];
 
   const renderMemberCardChip = (
     member: Member,
@@ -393,17 +410,98 @@ export default function MemberPicker({
             showsHorizontalScrollIndicator={false}
             style={horizScrollStyle}
             contentContainerStyle={horizScrollContent}
-            renderItem={({ item }) => (
-              <Pill
-                label={memberShortName(item)}
-                selected={selectedMember?.id === item.id}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  onSelect(normalizeMember(item));
-                  if (collapsible) setExpanded(false);
-                }}
-              />
-            )}
+            renderItem={({ item }) => {
+              const active = selectedMember?.id === item.id;
+              const teamLabel = memberTeamBadgeLabel(item);
+              const teamColors = resolveTeamBadgeColors(item.teamColor || item.groupColor, isDark);
+              const badgeNode = teamLabel ? (
+                <View
+                  style={[
+                    styles.compactTeamBadge,
+                    teamColors
+                      ? {
+                          backgroundColor: teamColors.bg,
+                          borderColor: teamColors.border,
+                        }
+                      : {
+                          backgroundColor: palette.tintSoft,
+                          borderColor: palette.hairline,
+                        },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.compactTeamBadgeText,
+                      { color: teamColors ? teamColors.text : palette.tint },
+                    ]}
+                  >
+                    {teamLabel}
+                  </Text>
+                </View>
+              ) : null;
+              const onPick = () => {
+                Keyboard.dismiss();
+                onSelect(normalizeMember(item));
+                if (collapsible) setExpanded(false);
+              };
+              if (isIos) {
+                return (
+                  <ScalePressable
+                    pressedScale={0.94}
+                    onPress={onPick}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.ownerName}
+                    style={styles.compactGlassShadow}
+                  >
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={18}
+                      tintColor={active ? palette.tintSoft : undefined}
+                      style={styles.compactGlassPill}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.compactNameText,
+                          { color: active ? palette.tint : palette.label },
+                        ]}
+                      >
+                        {memberShortName(item)}
+                      </Text>
+                      {badgeNode}
+                    </LiquidGlassView>
+                  </ScalePressable>
+                );
+              }
+              return (
+                <ScalePressable
+                  pressedScale={0.95}
+                  onPress={onPick}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.ownerName}
+                  style={[
+                    styles.compactAndroidPill,
+                    {
+                      backgroundColor: active ? palette.tintSoft : palette.fill2,
+                      borderColor: active ? palette.tint : palette.hairline,
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.compactNameText,
+                      { color: active ? palette.tint : palette.label },
+                    ]}
+                  >
+                    {memberShortName(item)}
+                  </Text>
+                  {badgeNode}
+                </ScalePressable>
+              );
+            }}
           />
         )
       ) : membersLoaded && isFiltering ? (
@@ -479,9 +577,51 @@ const styles = StyleSheet.create({
   },
   quickLoadingText: { fontSize: 12, paddingVertical: 6 },
   loading: { paddingVertical: 8 },
-  horizontalScroll: { marginVertical: -6, overflow: 'visible' },
-  flushHorizontalScroll: { marginHorizontal: -4 },
-  chipList: { paddingVertical: 10, gap: 8, alignItems: 'center' },
+  horizontalScroll: { marginVertical: -8, overflow: 'visible' },
+  flushHorizontalScroll: { marginHorizontal: -16 },
+  chipList: { paddingVertical: 14, gap: 8, alignItems: 'center' },
+  compactGlassShadow: {
+    borderRadius: 18,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+  },
+  compactGlassPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 13,
+    overflow: 'visible',
+  },
+  compactAndroidPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 13,
+    borderRadius: radii.pill,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  compactNameText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  compactTeamBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  compactTeamBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
   memberCardChip: {
     flexDirection: 'row',
     alignItems: 'center',

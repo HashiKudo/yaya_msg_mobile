@@ -17,6 +17,7 @@ import { LiquidGlassContainer } from 'react-native-liquid-glassmorphism';
 import { ScalePressable } from './Motion';
 import { GlassSurface } from './GlassSurface';
 import { FLOATING_BAR_HEIGHT } from './FloatingTabHeader';
+import { type NativeLiquidMenuTriggerProps } from './NativeLiquidMenu';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 
 interface Props {
@@ -57,6 +58,11 @@ interface Props {
    * beneath the title instead of clashing text-on-text.
    */
   topFade?: boolean;
+}
+
+function isNativeMenuTriggerElement(el: React.ReactElement): boolean {
+  const t = el.type as { isNativeLiquidMenuTrigger?: boolean; displayName?: string } | undefined;
+  return Boolean(t?.isNativeLiquidMenuTrigger || t?.displayName === 'NativeLiquidMenuTrigger');
 }
 
 function flattenRightActions(node: React.ReactNode): React.ReactElement[] {
@@ -288,28 +294,69 @@ export default function ScreenHeader({
         </View>
 
         {right && !portalRightToVerticalBar ? (
-          separatedActions && separatedActions.length > 0 ? (
-            <LiquidGlassContainer spacing={10} style={styles.iosSeparateRightRow}>
-              {separatedActions.map((action, idx) => (
+          (() => {
+            const renderSeparateAction = (action: React.ReactElement, idx: number) => {
+              const key = action.key ?? idx;
+              if (isNativeMenuTriggerElement(action)) {
+                const trigger = action as React.ReactElement<NativeLiquidMenuTriggerProps>;
+                return React.cloneElement(trigger, {
+                  key,
+                  nativeGlass: true,
+                  style: [styles.iosRightCircle, trigger.props.style],
+                  children: (
+                    <View pointerEvents="none" style={styles.iosRightCircle}>
+                      {trigger.props.children}
+                    </View>
+                  ),
+                });
+              }
+              return (
                 <GlassSurface
-                  key={action.key ?? idx}
+                  key={key}
                   role="bar"
                   radius={FLOATING_BAR_HEIGHT / 2}
                   style={[styles.iosRightCircle, styles.islandShadow]}
                 >
                   {action}
                 </GlassSurface>
-              ))}
-            </LiquidGlassContainer>
-          ) : (
-            <GlassSurface
-              role="bar"
-              radius={FLOATING_BAR_HEIGHT / 2}
-              style={[styles.rightGlass, styles.islandShadow]}
-            >
-              {right}
-            </GlassSurface>
-          )
+              );
+            };
+            if (separatedActions && separatedActions.length > 0) {
+              return (
+                <LiquidGlassContainer spacing={10} style={styles.iosSeparateRightRow}>
+                  {separatedActions.map(renderSeparateAction)}
+                </LiquidGlassContainer>
+              );
+            }
+            const flatRight = flattenRightActions(right);
+            if (flatRight.length > 0 && flatRight.some(isNativeMenuTriggerElement)) {
+              const regularActions = flatRight.filter((el) => !isNativeMenuTriggerElement(el));
+              const menuActions = flatRight.filter(isNativeMenuTriggerElement);
+              return (
+                <LiquidGlassContainer spacing={10} style={styles.iosSeparateRightRow}>
+                  {regularActions.length > 0 ? (
+                    <GlassSurface
+                      role="bar"
+                      radius={FLOATING_BAR_HEIGHT / 2}
+                      style={[styles.rightGlass, styles.islandShadow]}
+                    >
+                      {regularActions}
+                    </GlassSurface>
+                  ) : null}
+                  {menuActions.map(renderSeparateAction)}
+                </LiquidGlassContainer>
+              );
+            }
+            return (
+              <GlassSurface
+                role="bar"
+                radius={FLOATING_BAR_HEIGHT / 2}
+                style={[styles.rightGlass, styles.islandShadow]}
+              >
+                {right}
+              </GlassSurface>
+            );
+          })()
         ) : null}
       </View>
     );

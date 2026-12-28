@@ -227,61 +227,93 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
   const canSendNow = ready && Boolean(draft.trim()) && !sending;
 
   const inputRow = (
-    <View style={[styles.inputRow, pocket && styles.pocketInputRow]}>
+    <View
+      style={[
+        styles.inputRow,
+        pocket && styles.pocketInputRow,
+        useIosPocketGlass && styles.pocketGlassInputRow,
+      ]}
+    >
       {useIosPocketGlass ? (
-        <LiquidGlassView
-          variant="regular"
-          interactive
-          borderRadius={22}
-          style={[{ flex: 1 }, styles.pocketGlassInputWrap]}
-        >
-          <TextInput
-            style={[
-              styles.input,
-              { color: iosGlassInk, backgroundColor: 'transparent', borderColor: 'transparent' },
-              styles.pocketInput,
-              styles.pocketGlassInput,
-              draft ? styles.inputWithCounter : null,
-            ]}
-            value={draft}
-            onChangeText={setDraft}
-            placeholder={
-              ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
-            }
-            placeholderTextColor={iosGlassPlaceholder}
-            editable={!sending}
-            onFocus={() => {
-              if (!ready) {
-                try {
-                  retry();
-                } catch {}
+        <>
+          <LiquidGlassView
+            variant="regular"
+            interactive
+            borderRadius={22}
+            style={styles.pocketGlassInputWrap}
+          >
+            <TextInput
+              style={[
+                styles.input,
+                { color: iosGlassInk, backgroundColor: 'transparent', borderColor: 'transparent' },
+                styles.pocketInput,
+                styles.pocketGlassInput,
+                draft ? styles.inputWithCounter : null,
+              ]}
+              value={draft}
+              onChangeText={setDraft}
+              placeholder={
+                ready ? t(pocket ? '对成员说...' : '发条弹幕...') : t('弹幕连接中，点此重连')
               }
-            }}
-            maxLength={60}
-            returnKeyType="send"
-            onSubmitEditing={handleSend}
-          />
-          {draft ? (
-            <Text style={[styles.counterInline, { color: palette.labelSecondary }]}>
-              {draft.length}/60
-            </Text>
-          ) : null}
-        </LiquidGlassView>
+              placeholderTextColor={iosGlassPlaceholder}
+              editable={!sending}
+              multiline={false}
+              numberOfLines={1}
+              onFocus={() => {
+                if (status === 'error' || status === 'closed' || status === 'idle') {
+                  try {
+                    retry();
+                  } catch {}
+                }
+              }}
+              maxLength={60}
+              returnKeyType="send"
+              enablesReturnKeyAutomatically
+              onSubmitEditing={() => {
+                if (ready && draft.trim() && !sending) {
+                  void handleSend();
+                } else if (status === 'error' || status === 'closed' || status === 'idle') {
+                  try {
+                    retry();
+                  } catch {}
+                }
+              }}
+            />
+            {draft ? (
+              <Text style={[styles.counterInline, { color: palette.labelSecondary }]}>
+                {draft.length}/60
+              </Text>
+            ) : null}
+          </LiquidGlassView>
+          <TouchableOpacity onPress={handleSend} disabled={!canSendNow} activeOpacity={1}>
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={22}
+              tintColor={canSendNow ? palette.tint : undefined}
+              style={styles.pocketGlassSendBtn}
+            >
+              {sending ? (
+                <Text style={[styles.pocketGlassSendText, { color: iosGlassInk }]}>··</Text>
+              ) : (
+                <MaterialCommunityIcons
+                  name="arrow-up"
+                  size={22}
+                  color={canSendNow ? palette.onTint : iosGlassInk}
+                  style={!canSendNow ? { opacity: 0.78 } : undefined}
+                />
+              )}
+            </LiquidGlassView>
+          </TouchableOpacity>
+        </>
       ) : (
-        <View
-          style={[
-            styles.plainInputWrap,
-            { backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
-            pocket && styles.pocketInputWrap,
-          ]}
-        >
+        <View style={styles.inputBoxWrap}>
           <TextInput
             style={[
               styles.input,
-              styles.plainInputInner,
-              { color: tone.primary },
-              pocket && styles.pocketInputInner,
-              draft ? styles.inputWithCounter : null,
+              { color: tone.primary, backgroundColor: tone.fieldBg, borderColor: tone.fieldBorder },
+              pocket && styles.pocketInput,
+              draft || sending ? styles.inputWithAccessory : null,
             ]}
             value={draft}
             onChangeText={setDraft}
@@ -290,8 +322,10 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
             }
             placeholderTextColor={tone.tertiary}
             editable={!sending}
+            multiline={false}
+            numberOfLines={1}
             onFocus={() => {
-              if (!ready) {
+              if (status === 'error' || status === 'closed' || status === 'idle') {
                 try {
                   retry();
                 } catch {}
@@ -299,78 +333,23 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
             }}
             maxLength={60}
             returnKeyType="send"
-            onSubmitEditing={handleSend}
+            enablesReturnKeyAutomatically
+            onSubmitEditing={() => {
+              if (ready && draft.trim() && !sending) {
+                void handleSend();
+              } else if (status === 'error' || status === 'closed' || status === 'idle') {
+                try {
+                  retry();
+                } catch {}
+              }
+            }}
           />
-          {draft ? (
-            <Text style={[styles.counterInline, { color: tone.secondary }]}>
-              {draft.length}/60
-            </Text>
+          {sending ? (
+            <Text style={[styles.inlineBadge, { color: tone.secondary }]}>··</Text>
+          ) : draft ? (
+            <Text style={[styles.inlineBadge, { color: tone.tertiary }]}>{draft.length}/60</Text>
           ) : null}
         </View>
-      )}
-      {useIosPocketGlass ? (
-        <TouchableOpacity
-          onPress={handleSend}
-          disabled={!canSendNow}
-          activeOpacity={0.85}
-        >
-          <LiquidGlassView
-            variant="regular"
-            interactive
-            borderRadius={22}
-            tintColor={canSendNow ? palette.tint : undefined}
-            style={[styles.sendBtn, styles.pocketSendBtn, styles.pocketGlassSendWrap]}
-          >
-            {sending ? (
-              <Text style={[styles.sendText, { color: iosGlassInk }]}>··</Text>
-            ) : (
-              <MaterialCommunityIcons
-                name="arrow-up"
-                size={22}
-                color={canSendNow ? palette.onTint : iosGlassInk}
-                style={!canSendNow ? { opacity: 0.78 } : undefined}
-              />
-            )}
-          </LiquidGlassView>
-        </TouchableOpacity>
-      ) : (
-        <TouchableOpacity
-          onPress={handleSend}
-          disabled={!ready || sending || !draft.trim()}
-          activeOpacity={0.85}
-          style={[
-            styles.sendBtn,
-            pocket && styles.pocketSendBtn,
-            {
-              backgroundColor:
-                ready && draft.trim() && !sending
-                  ? palette.tint
-                  : pocket
-                    ? 'rgba(20,20,24,0.48)'
-                    : tone.fieldBg,
-            },
-          ]}
-        >
-          {sending ? (
-            <Text
-              style={[styles.sendText, { color: pocket ? 'rgba(255,255,255,0.75)' : tone.tertiary }]}
-            >
-              ··
-            </Text>
-          ) : (
-            <MaterialCommunityIcons
-              name="arrow-up"
-              size={pocket ? 20 : 18}
-              color={
-                ready && draft.trim()
-                  ? palette.onTint
-                  : pocket
-                    ? 'rgba(255,255,255,0.55)'
-                    : tone.tertiary
-              }
-            />
-          )}
-        </TouchableOpacity>
       )}
     </View>
   );
@@ -379,10 +358,25 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
     compact || inputOnly ? null : (
       <View style={styles.header}>
         <MaterialCommunityIcons name="message-text-outline" size={14} color={tone.secondary} />
-        <Text style={[styles.headerText, { color: tone.secondary }]} numberOfLines={1}>
-          {statusText}
-        </Text>
-        {status === 'error' ? (
+        {liveId && !ready ? (
+          <TouchableOpacity
+            onPress={retry}
+            hitSlop={styles.hit}
+            activeOpacity={0.7}
+            style={{ flexShrink: 1 }}
+            accessibilityRole="button"
+            accessibilityLabel={statusText}
+          >
+            <Text style={[styles.headerText, { color: tone.secondary }]} numberOfLines={1}>
+              {statusText}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={[styles.headerText, { color: tone.secondary }]} numberOfLines={1}>
+            {statusText}
+          </Text>
+        )}
+        {(status === 'error' || status === 'closed') && liveId ? (
           <TouchableOpacity onPress={retry} hitSlop={styles.hit} activeOpacity={0.7}>
             <Text style={[styles.headerAction, { color: palette.tint }]}>{t('重连')}</Text>
           </TouchableOpacity>
@@ -422,12 +416,19 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
         </View>
       ) : null}
       {ready || pocket ? null : (
-        <Text
-          style={[styles.empty, { color: tone.tertiary, paddingVertical: 2 }]}
-          numberOfLines={1}
+        <TouchableOpacity
+          onPress={liveId ? retry : undefined}
+          disabled={!liveId}
+          hitSlop={styles.hit}
+          activeOpacity={0.7}
         >
-          {statusText}
-        </Text>
+          <Text
+            style={[styles.empty, { color: tone.tertiary, paddingVertical: 2 }]}
+            numberOfLines={1}
+          >
+            {statusText}
+          </Text>
+        </TouchableOpacity>
       )}
       {inputRow}
     </>
@@ -435,10 +436,22 @@ export function LiveBarrageBoard(props: LiveBarrageBoardProps) {
     <>
       {header}
       {items.length === 0 ? (
-        <View style={[styles.list, { height, justifyContent: 'center' }]}>
-          <Text style={[styles.empty, { color: tone.tertiary }]}>
-            {status === 'connected' ? t('暂无弹幕') : statusText}
-          </Text>
+        <View style={[styles.list, { height, justifyContent: 'center', alignItems: 'center' }]}>
+          <TouchableOpacity
+            onPress={liveId && !ready ? retry : undefined}
+            disabled={!liveId || ready}
+            hitSlop={styles.hit}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.empty, { color: tone.tertiary }]}>
+              {status === 'connected' ? t('暂无弹幕') : statusText}
+            </Text>
+          </TouchableOpacity>
+          {(status === 'error' || status === 'closed') && liveId ? (
+            <TouchableOpacity onPress={retry} hitSlop={styles.hit} activeOpacity={0.7}>
+              <Text style={[styles.headerAction, { color: palette.tint }]}>{t('重连')}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       ) : (
         <FlatList
@@ -523,6 +536,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   pocketInputRow: { paddingTop: 0 },
+  pocketGlassInputRow: { gap: 8 },
   pocketInput: {
     minHeight: 44,
     borderRadius: 22,
@@ -534,6 +548,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
   },
   pocketGlassInputWrap: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 44,
@@ -544,36 +559,22 @@ const styles = StyleSheet.create({
   pocketGlassInput: {
     backgroundColor: 'transparent',
   },
-  plainInputWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 34,
-    borderRadius: 17,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  pocketInputWrap: {
-    minHeight: 44,
-    borderRadius: 22,
-    borderWidth: 0,
-    backgroundColor: 'rgba(20,20,24,0.48)',
-  },
-  plainInputInner: {
-    backgroundColor: 'transparent',
-    borderWidth: 0,
-  },
-  pocketInputInner: {
-    minHeight: 44,
-    paddingHorizontal: 16,
-    fontSize: 16,
-  },
   inputWithCounter: {
     paddingRight: 6,
   },
-  pocketGlassSendWrap: {
+  pocketGlassSendBtn: {
+    height: 44,
+    width: 44,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: 'transparent',
     overflow: 'hidden',
+  },
+  pocketGlassSendText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   header: {
     flexDirection: 'row',
@@ -626,7 +627,8 @@ const styles = StyleSheet.create({
   rowText: { fontSize: 12, fontFamily: fontFamily.system, lineHeight: 17, flexShrink: 1 },
   empty: { fontSize: 11, textAlign: 'center', paddingVertical: 12 },
   hint: { fontSize: 11, paddingHorizontal: 2, paddingTop: 4 },
-  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 6 },
+  inputRow: { flexDirection: 'row', alignItems: 'center', paddingTop: 6 },
+  inputBoxWrap: { flex: 1, minWidth: 0, justifyContent: 'center' },
   input: {
     flex: 1,
     minHeight: 34,
@@ -634,26 +636,15 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     paddingVertical: 6,
-    fontSize: 13,
+    fontSize: 13.5,
     fontFamily: fontFamily.system,
     textAlignVertical: 'center',
     includeFontPadding: false,
   },
-  sendBtn: {
-    height: 34,
-    width: 34,
-    borderRadius: 17,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pocketSendBtn: {
-    height: 44,
-    width: 44,
-    borderRadius: 22,
-    borderCurve: 'continuous',
+  inputWithAccessory: {
+    paddingRight: 46,
   },
   counterInline: {
     paddingRight: 14,
@@ -664,7 +655,14 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     includeFontPadding: false,
   },
-  sendText: { fontSize: 13, fontWeight: '700' },
+  inlineBadge: {
+    position: 'absolute',
+    right: 12,
+    fontSize: 10.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   hit: { top: 6, bottom: 6, left: 6, right: 6 },
 });
 

@@ -66,10 +66,18 @@ export function FadeInView({
     return () => clearTimeout(guard);
   }, [delay, duration, progress, reduceMotion]);
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: progress.value,
-    transform: [{ translateY: reduceMotion ? 0 : distance * (1 - progress.value) }],
-  }));
+  const animatedStyle = useAnimatedStyle(() =>
+    Platform.OS === 'ios'
+      ? {
+          // Never animate `opacity < 1` on iOS ancestors that may host LiquidGlassView:
+          // UIKit offscreen group compositing disables live UIGlassEffect backdrop capture.
+          transform: [{ translateY: reduceMotion ? 0 : distance * (1 - progress.value) }],
+        }
+      : {
+          opacity: progress.value,
+          transform: [{ translateY: reduceMotion ? 0 : distance * (1 - progress.value) }],
+        },
+  );
 
   return (
     <Reanimated.View pointerEvents={pointerEvents} style={[style, animatedStyle]}>
@@ -84,22 +92,42 @@ interface ScalePressableProps extends Omit<TouchableOpacityProps, 'style'> {
   children: React.ReactNode;
 }
 
+const INTERACTIVE_GLASS_ROLES = new Set(['bar', 'dock', 'header', 'selector']);
+
 function hasInteractiveLiquidGlassChild(children: React.ReactNode, depth = 0): boolean {
-  if (depth > 2 || children == null) return false;
+  if (depth > 4 || children == null) return false;
   let found = false;
   React.Children.forEach(children, (child) => {
     if (found || !React.isValidElement(child)) return;
+    const props = child.props as {
+      interactive?: boolean;
+      role?: string;
+      asBackground?: boolean;
+      children?: React.ReactNode;
+    };
     if (child.type === LiquidGlassView) {
-      if ((child.props as { interactive?: boolean })?.interactive) {
+      if (props?.interactive) {
         found = true;
       }
       return;
     }
-    if (child.type === React.Fragment) {
-      const nested = (child.props as { children?: React.ReactNode })?.children;
-      if (hasInteractiveLiquidGlassChild(nested, depth + 1)) {
-        found = true;
-      }
+    const typeName =
+      typeof child.type === 'function'
+        ? (child.type as { displayName?: string; name?: string }).displayName ||
+          (child.type as { name?: string }).name
+        : '';
+    if (
+      typeName === 'GlassSurface' &&
+      !props?.asBackground &&
+      props?.interactive !== false &&
+      typeof props?.role === 'string' &&
+      INTERACTIVE_GLASS_ROLES.has(props.role)
+    ) {
+      found = true;
+      return;
+    }
+    if (props?.children != null && hasInteractiveLiquidGlassChild(props.children, depth + 1)) {
+      found = true;
     }
   });
   return found;

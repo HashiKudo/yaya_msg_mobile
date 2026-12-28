@@ -3,6 +3,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 import type { RoomMessageDateFilter, RoomMessageTypeFilter } from '../utils/roomTimeline';
@@ -79,16 +80,7 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
             </Text>
           </View>
         </View>
-        <ScalePressable
-          onPress={onClose}
-          pressedScale={0.92}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel={t('关闭')}
-          style={[styles.closeBtn, { backgroundColor: subtleFill }]}
-        >
-          <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-        </ScalePressable>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <Text style={[styles.sectionLabel, { color: palette.labelSecondary }]}>{t('消息类型')}</Text>
@@ -272,14 +264,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   sectionLabel: {
     fontSize: 12.5,

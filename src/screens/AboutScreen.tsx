@@ -18,9 +18,11 @@ import ScreenHeader from '../components/ScreenHeader';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassToggle } from '../components/GlassToggle';
 import { IosLiquidSheet } from '../components/IosLiquidSheet';
+import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
 import { Button } from '../components/Button';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
+import RuntimeLogViewer from '../components/RuntimeLogViewer';
 import UpdateInstaller from '../components/UpdateInstaller';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -121,6 +123,7 @@ export default function AboutScreen() {
   const [feedbackKind, setFeedbackKind] = useState<'bug' | 'idea'>('bug');
   const [donateVisible, setDonateVisible] = useState(false);
   const [privacyVisible, setPrivacyVisible] = useState(false);
+  const [logVisible, setLogVisible] = useState(false);
   const [hiddenSettingsVisible, setHiddenSettingsVisible] = useState(false);
   const logoTapCountRef = useRef(0);
   const logoTapAtRef = useRef(0);
@@ -314,6 +317,12 @@ export default function AboutScreen() {
             value="@仙欲喵"
             onPress={() => openExternalUrl(WEIBO_FEEDBACK_URL).catch(() => {})}
           />
+          <View style={[styles.divider, { backgroundColor: palette.innerStroke }]} />
+          <Row
+            icon="text-box-search-outline"
+            title={t('运行日志')}
+            onPress={() => setLogVisible(true)}
+          />
         </Section>
 
         <Section title={t('开源信息')} icon="source-branch">
@@ -371,9 +380,7 @@ export default function AboutScreen() {
           >
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('问题与建议')}</Text>
-              <TouchableOpacity onPress={() => setFeedbackVisible(false)}>
-                <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-              </TouchableOpacity>
+              <LiquidGlassCloseButton onPress={() => setFeedbackVisible(false)} />
             </View>
             <View style={styles.kindRow}>
               {(
@@ -467,9 +474,7 @@ export default function AboutScreen() {
           <IosLiquidSheet visible={donateVisible} onClose={() => setDonateVisible(false)}>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('赞赏支持')}</Text>
-              <TouchableOpacity onPress={() => setDonateVisible(false)}>
-                <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-              </TouchableOpacity>
+              <LiquidGlassCloseButton onPress={() => setDonateVisible(false)} />
             </View>
             {donateUri ? (
               <Image source={{ uri: donateUri }} style={styles.qr} resizeMode="contain" />
@@ -504,9 +509,7 @@ export default function AboutScreen() {
               <Text style={[styles.sheetTitle, { color: palette.label }]}>
                 {t('开源协议与隐私')}
               </Text>
-              <TouchableOpacity onPress={() => setPrivacyVisible(false)}>
-                <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-              </TouchableOpacity>
+              <LiquidGlassCloseButton onPress={() => setPrivacyVisible(false)} />
             </View>
             <Text style={[styles.legalText, { color: palette.labelSecondary }]}>
               {PRIVACY_BODY}
@@ -770,6 +773,8 @@ export default function AboutScreen() {
           </Modal>
         </>
       )}
+
+      <RuntimeLogViewer visible={logVisible} onClose={() => setLogVisible(false)} />
 
       <UpdateInstaller
         visible={updateVisible}

@@ -1,12 +1,14 @@
 import React from 'react';
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from '../../hooks/useSafeAreaInsets';
 import {
@@ -129,20 +131,43 @@ export default function NetfaceCallView({
 
       {/* 顶部 HUD */}
       <View style={[styles.topHud, { paddingTop: insets.top + 10 }]}>
-        <View style={styles.hudPill}>
-          <View
-            style={[
-              styles.signalDot,
-              { backgroundColor: signalHealthy ? palette.success : palette.warning },
-            ]}
-          />
-          <Text style={styles.hudName} numberOfLines={1}>
-            {session.starName}
-          </Text>
-          <Text style={styles.hudStatus} numberOfLines={1}>
-            {statusText}
-          </Text>
-        </View>
+        {Platform.OS === 'ios' ? (
+          <LiquidGlassView
+            variant="regular"
+            interactive={false}
+            borderRadius={18}
+            tintColor={signalHealthy ? 'rgba(52,199,89,0.22)' : 'rgba(255,159,10,0.22)'}
+            style={[styles.hudPill, { backgroundColor: 'transparent', overflow: 'visible' }]}
+          >
+            <View
+              style={[
+                styles.signalDot,
+                { backgroundColor: signalHealthy ? palette.success : palette.warning },
+              ]}
+            />
+            <Text style={styles.hudName} numberOfLines={1}>
+              {session.starName}
+            </Text>
+            <Text style={styles.hudStatus} numberOfLines={1}>
+              {statusText}
+            </Text>
+          </LiquidGlassView>
+        ) : (
+          <View style={styles.hudPill}>
+            <View
+              style={[
+                styles.signalDot,
+                { backgroundColor: signalHealthy ? palette.success : palette.warning },
+              ]}
+            />
+            <Text style={styles.hudName} numberOfLines={1}>
+              {session.starName}
+            </Text>
+            <Text style={styles.hudStatus} numberOfLines={1}>
+              {statusText}
+            </Text>
+          </View>
+        )}
 
         {session.staffMessage ? (
           <View
@@ -218,8 +243,8 @@ export default function NetfaceCallView({
             <Text
               style={styles.ctrlLabel}
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
             >
               {session.muted ? t('已静音') : t('麦克风')}
             </Text>
@@ -244,8 +269,8 @@ export default function NetfaceCallView({
             <Text
               style={styles.ctrlLabel}
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
             >
               {session.camera ? t('摄像头') : t('已关')}
             </Text>
@@ -262,8 +287,8 @@ export default function NetfaceCallView({
             <Text
               style={styles.ctrlLabel}
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
             >
               {frontCamera ? t('前置') : t('后置')}
             </Text>
@@ -288,8 +313,8 @@ export default function NetfaceCallView({
             <Text
               style={styles.ctrlLabel}
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
             >
               {audioRoute === 'bluetooth'
                 ? t('蓝牙')
@@ -312,8 +337,8 @@ export default function NetfaceCallView({
             <Text
               style={styles.ctrlLabel}
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
             >
               {fitMode === 'fill' ? t('铺满') : t('完整')}
             </Text>

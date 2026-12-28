@@ -3,6 +3,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import { USER_AGENT } from '../constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PerfFlatList } from '../components/PerfFlatList';
 
@@ -70,6 +71,7 @@ import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { MediaCalendarSheet } from '../components/MediaCalendarSheet';
 import { GlassBackdropProvider } from '../components/GlassBackdropContext';
 import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
+import { formatMediaDateRange, type MediaDateRange } from '../utils/mediaCalendar';
 import DanmakuListSheet, {
   type DanmakuListEntry,
   type DanmakuListSheetProps,
@@ -101,7 +103,7 @@ import { styles } from './media/styles';
 import {
   GRID_COVER_THUMB,
   buildMediaSearchText,
-  dateKeyOf,
+  matchesMediaDateFilter,
   matchesSelectedMember,
   pickPlayableUrls,
   isSharePageUrl,
@@ -123,8 +125,10 @@ import { showDialog } from '../components/AppDialog';
 import {
   enqueueDownload,
   findDownloadByUrl,
+  peekDownloadItems,
   resolvePlayableUri,
   resumeDownloadItem,
+  subscribeDownloads,
 } from '../services/downloads';
 import { buildReplayDownloadName, pickDownloadableReplayUrls } from '../utils/hlsParse';
 import { useI18n } from '../i18n';
@@ -139,7 +143,6 @@ import {
 } from '../hooks/useDuoLayout';
 import { LiveEndedCard } from '../components/LiveEndedCard';
 import { useBottomDockVisible } from '../components/DockPortal';
-import { isNativeDatePickerAvailable, openNativeDatePicker } from '../native/NativeDatePicker';
 import { UserProfileSheet, type UserProfileTarget } from '../components/UserProfileSheet';
 import { LiveAnnouncementSheet } from '../components/LiveAnnouncementSheet';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
@@ -172,6 +175,59 @@ function selectedMemberIdOf(member: Member | null | undefined): string {
 const MEDIA_FOCUS_DEFER_MS = 240;
 const MEDIA_FOCUS_COOLDOWN_MS = 20000;
 
+const sharedLivePulse = new Animated.Value(1);
+let sharedPulseRefs = 0;
+let sharedPulseScreenActive = false;
+let sharedPulseLoop: Animated.CompositeAnimation | null = null;
+
+function syncSharedLivePulse() {
+  const shouldRun = sharedPulseRefs > 0 && sharedPulseScreenActive;
+  if (shouldRun && !sharedPulseLoop) {
+    sharedLivePulse.setValue(1);
+    sharedPulseLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sharedLivePulse, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+        Animated.timing(sharedLivePulse, { toValue: 1, duration: 700, useNativeDriver: true }),
+      ]),
+    );
+    sharedPulseLoop.start();
+  } else if (!shouldRun && sharedPulseLoop) {
+    sharedPulseLoop.stop();
+    sharedPulseLoop = null;
+    sharedLivePulse.setValue(1);
+  }
+}
+
+function setMediaPulseActive(active: boolean) {
+  if (sharedPulseScreenActive === active) return;
+  sharedPulseScreenActive = active;
+  syncSharedLivePulse();
+}
+
+function LivePulseDot({ size = 7, paused = false }: { size?: number; paused?: boolean }) {
+  useEffect(() => {
+    if (paused) return undefined;
+    sharedPulseRefs += 1;
+    syncSharedLivePulse();
+    return () => {
+      sharedPulseRefs = Math.max(0, sharedPulseRefs - 1);
+      syncSharedLivePulse();
+    };
+  }, [paused]);
+  return (
+    <Animated.View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        borderCurve: 'continuous',
+        backgroundColor: '#ff4d4f',
+        marginRight: 4,
+        opacity: paused ? 1 : sharedLivePulse,
+      }}
+    />
+  );
+}
 function MediaGridSkeleton() {
   return (
     <View style={{ paddingHorizontal: 12, paddingTop: 4 }}>
@@ -192,7 +248,8 @@ function MediaGridSkeleton() {
 
 const PLAYER_ANNOUNCE_COLLAPSED_KEY = 'yaya_player_announce_collapsed_v1';
 
-const LIVE_ANNOUNCEMENT_CACHE = new Map<string, string>();
+const LIVE_ANNOUNCEMENT_CACHE_TTL_MS = 60_000;
+const LIVE_ANNOUNCEMENT_CACHE = new Map<string, { text: string; ts: number }>();
 
 const MediaDanmakuSheet = React.memo(function MediaDanmakuSheet({
   active,
@@ -218,6 +275,18 @@ export default function MediaScreen() {
     [setDockHidden],
   );
   const showToast = useUiStore((state) => state.showToast);
+  const [activeDownloadCount, setActiveDownloadCount] = useState(() => {
+    const list = peekDownloadItems() || [];
+    return list.filter((it) => it.status === 'downloading' || it.status === 'queued').length;
+  });
+  useEffect(() => {
+    return subscribeDownloads((list) => {
+      const count = list.filter(
+        (it) => it.status === 'downloading' || it.status === 'queued',
+      ).length;
+      setActiveDownloadCount((prev) => (prev === count ? prev : count));
+    });
+  }, []);
   const members = useMemberStore((state) => state.members);
   const [tab, setTab] = useState<'live' | 'vod'>(route.params?.mode ?? 'live');
   const token = useSettingsStore((s) => s.settings.p48Token);
@@ -273,6 +342,35 @@ export default function MediaScreen() {
     resolving?: boolean;
     position?: number;
   } | null>(null);
+  const playerOverlayVisible = Boolean(playing);
+  const playerOverlayVisibleRef = useRef(playerOverlayVisible);
+  playerOverlayVisibleRef.current = playerOverlayVisible;
+
+  useEffect(() => {
+    const syncPulse = () => {
+      setMediaPulseActive(
+        navigation.isFocused() &&
+          AppState.currentState === 'active' &&
+          !playerOverlayVisibleRef.current,
+      );
+    };
+    syncPulse();
+    const offFocus = navigation.addListener('focus', syncPulse);
+    const offBlur = navigation.addListener('blur', () => setMediaPulseActive(false));
+    const appSub = AppState.addEventListener('change', syncPulse);
+    return () => {
+      offFocus();
+      offBlur();
+      appSub.remove();
+      setMediaPulseActive(false);
+    };
+  }, [navigation]);
+
+  useEffect(() => {
+    setMediaPulseActive(
+      navigation.isFocused() && AppState.currentState === 'active' && !playerOverlayVisible,
+    );
+  }, [navigation, playerOverlayVisible]);
 
   const [liveEnded, setLiveEnded] = useState(false);
   const [liveSummary, setLiveSummary] = useState<null | {
@@ -616,10 +714,10 @@ export default function MediaScreen() {
       .then((v: string | null) => setAnnounceExpanded(v !== '1'))
       .catch(() => {});
   }, []);
-  const setAnnounceExpandedPersisted = (v: boolean) => {
+  const setAnnounceExpandedPersisted = useCallback((v: boolean) => {
     setAnnounceExpanded(v);
     AsyncStorage.setItem(PLAYER_ANNOUNCE_COLLAPSED_KEY, v ? '0' : '1').catch(() => {});
-  };
+  }, []);
 
   const announceAutoShownRef = useRef(false);
   const loadingRef = useRef(false);
@@ -654,7 +752,7 @@ export default function MediaScreen() {
   const [selectedMember, setSelectedMember] = useState<Member | null>(null);
   const selectedMemberRef = useRef<Member | null>(null);
   selectedMemberRef.current = selectedMember;
-  const [dateFilter, setDateFilter] = useState<Date | null>(null);
+  const [dateFilter, setDateFilter] = useState<MediaDateRange | null>(null);
   const [autoScanActive, setAutoScanActive] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
@@ -715,6 +813,15 @@ export default function MediaScreen() {
   const dockVisible = useBottomDockVisible();
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const hideControlsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (hideControlsTimer.current) {
+        clearTimeout(hideControlsTimer.current);
+        hideControlsTimer.current = null;
+      }
+    },
+    [],
+  );
   const pausedRef = useRef(paused);
   useEffect(() => {
     pausedRef.current = paused;
@@ -840,9 +947,10 @@ export default function MediaScreen() {
       }
     }
 
-    if (dateFilter) {
-      const key = dateKeyOf(dateFilter);
-      raw = raw.filter((item: any) => dateKeyOf(item.startTime) === key);
+    if (dateFilter && tab === 'vod') {
+      raw = raw.filter((item: any) =>
+        matchesMediaDateFilter(item.startTime ?? item.ctime, dateFilter),
+      );
     }
     if (!debouncedSearch.trim()) return raw;
     const q = debouncedSearch.trim().toLowerCase();
@@ -886,8 +994,10 @@ export default function MediaScreen() {
       for (let c = 0; c < gridCols; c += 1) {
         cells.push(list[i + c] ?? null);
       }
-      const firstId = String(list[i]?.liveId || (list[i] as any)?.key || i);
-      flat.push({ type: 'row', key: `r-${gridCols}-${firstId}`, cells });
+      const rowKey = cells
+        .map((cell, idx) => (cell ? String(cell.liveId || (cell as any)?.key || i + idx) : ''))
+        .join('::');
+      flat.push({ type: 'row', key: `r-${gridCols}-${rowKey}`, cells });
     }
     return flat;
   }, [tab, list, gridCols]);
@@ -954,13 +1064,13 @@ export default function MediaScreen() {
             try {
               let detail: any = await pocketApi.getLiveOne(lid).catch(() => null);
               if (!detail) detail = await pocketApi.getOpenLiveOne(lid).catch(() => null);
+              if (request !== playRequestRef.current) return;
               const d: any = (detail as any)?.content || (detail as any)?.data || detail || {};
               const annText = String(d?.announcement || '').trim();
               if (annText) {
                 setAnnouncement(annText);
                 setAnnounceVisible(true);
-                setAnnounceExpandedPersisted(true);
-                LIVE_ANNOUNCEMENT_CACHE.set(String(lid), annText);
+                LIVE_ANNOUNCEMENT_CACHE.set(String(lid), { text: annText, ts: Date.now() });
               }
             } catch {}
           }
@@ -992,7 +1102,6 @@ export default function MediaScreen() {
         if (annText) {
           setAnnouncement(annText);
           setAnnounceVisible(true);
-          setAnnounceExpandedPersisted(true);
           announceAutoShownRef.current = true;
         } else {
           void pocketApi
@@ -1004,7 +1113,6 @@ export default function MediaScreen() {
               if (annText2) {
                 setAnnouncement(annText2);
                 setAnnounceVisible(true);
-                setAnnounceExpandedPersisted(true);
                 announceAutoShownRef.current = true;
               }
             })
@@ -1292,8 +1400,12 @@ export default function MediaScreen() {
     filterPages.current = 0;
   }, [search, selectedMember, groupId, dateFilter]);
 
+  const followLoadingRef = useRef(false);
+  const followVodSeqRef = useRef(0);
+  const [followFetching, setFollowFetching] = useState(false);
+
   useEffect(() => {
-    if (loadingRef.current || loading) {
+    if (loadingRef.current || loading || followFetching) {
       setAutoScanActive(!!dateFilter && tab === 'vod');
       return;
     }
@@ -1323,16 +1435,13 @@ export default function MediaScreen() {
     dateFilter,
     hasMore,
     loading,
+    followFetching,
     tab,
     groupId,
     pageVersion,
     pageModeOk,
     vodList,
   ]);
-
-  const followLoadingRef = useRef(false);
-  const followVodSeqRef = useRef(0);
-  const [followFetching, setFollowFetching] = useState(false);
 
   useEffect(() => {
     if (groupId !== -1 || tab !== 'vod' || selectedMember) {
@@ -1457,10 +1566,9 @@ export default function MediaScreen() {
   useEffect(() => {
     if (groupId === -1 && tab === 'vod' && token && !selectedMember) {
       scanDoneRef.current = false;
-      loadFollowVodFast();
+      void loadFollowVodFast();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupId, tab, refreshTick, selectedMember]);
+  }, [groupId, tab, token, refreshTick, selectedMember, members.length, loadFollowVodFast]);
 
   useEffect(() => {
     let alive = true;
@@ -1570,7 +1678,6 @@ export default function MediaScreen() {
   const closePlayer = useCallback(() => {
     playRequestRef.current += 1;
 
-    setLoading(false);
     setIsFullscreen(false);
     setIsLandscape(false);
     setLiveImmersiveMode(false);
@@ -1579,7 +1686,6 @@ export default function MediaScreen() {
     setAnnouncement('');
     setAnnounceVisible(false);
 
-    setAnnounceExpandedPersisted(true);
     announceAutoShownRef.current = false;
 
     if (route.params?.fromRoom) navigation.goBack();
@@ -1691,7 +1797,7 @@ export default function MediaScreen() {
       if (resolved.urls.length) {
         const nextUrl = resolved.urls[0];
         setPlaying((p) =>
-          p
+          p && String(p.url || '') === u
             ? {
                 ...p,
                 url: nextUrl,
@@ -1703,7 +1809,9 @@ export default function MediaScreen() {
         );
       } else {
         setPlayerError(t('该录播暂时无法播放'));
-        setPlaying((p) => (p ? { ...p, url: '', urls: [], resolving: false } : p));
+        setPlaying((p) =>
+          p && String(p.url || '') === u ? { ...p, url: '', urls: [], resolving: false } : p,
+        );
       }
     })();
     return () => {
@@ -1713,29 +1821,39 @@ export default function MediaScreen() {
   }, [playing?.url]);
 
   useEffect(() => {
-    if (playing?.isLive) setAnnounceExpandedPersisted(true);
+    if (playing?.isLive) {
+      // Respect user's persisted announcement collapse preference.
+    }
   }, [playing?.item?.liveId, playing?.isLive]);
 
   const refreshAnnouncement = async () => {
     if (!playing || !playing.isLive) return;
+    const reqSeq = playRequestRef.current;
+    const liveId = String(playing.item?.liveId || '');
+    if (!liveId) return;
     try {
-      const detail = await pocketApi.getLiveOne(playing.item.liveId).catch(() => null);
+      const detail = await pocketApi.getLiveOne(liveId).catch(() => null);
+      if (reqSeq !== playRequestRef.current) return;
       const detail2 = !detail
-        ? await pocketApi.getOpenLiveOne(playing.item.liveId).catch(() => null)
+        ? await pocketApi.getOpenLiveOne(liveId).catch(() => null)
         : null;
+      if (reqSeq !== playRequestRef.current) return;
       const d = (detail || detail2 || {}) as any;
-      const annText = d?.content?.announcement || d?.announcement || d?.data?.announcement || '';
+      const annText = String(
+        d?.content?.announcement || d?.announcement || d?.data?.announcement || '',
+      ).trim();
       if (!annText) {
         setAnnouncement('');
         setAnnounceVisible(false);
         return;
       }
-      if (playing.item?.liveId) LIVE_ANNOUNCEMENT_CACHE.set(String(playing.item.liveId), annText);
+      LIVE_ANNOUNCEMENT_CACHE.set(liveId, { text: annText, ts: Date.now() });
       setAnnouncement(annText);
       setAnnounceVisible(true);
-      setAnnounceExpandedPersisted(true);
     } catch {
-      setAnnounceVisible(false);
+      if (reqSeq === playRequestRef.current) {
+        setAnnounceVisible(false);
+      }
     }
   };
 
@@ -1744,8 +1862,8 @@ export default function MediaScreen() {
     const liveId = String(playing.item?.liveId || '');
     if (!liveId) return;
     const cached = LIVE_ANNOUNCEMENT_CACHE.get(liveId);
-    if (cached) {
-      setAnnouncement((prev) => prev || cached);
+    if (cached && cached.text && Date.now() - cached.ts < LIVE_ANNOUNCEMENT_CACHE_TTL_MS) {
+      setAnnouncement(cached.text);
       setAnnounceVisible(true);
     } else {
       void refreshAnnouncement();
@@ -1771,6 +1889,52 @@ export default function MediaScreen() {
 
     setRefreshTick((v) => v + 1);
   }, [reloadList, tab]);
+
+  const handleOpenDownloads = useCallback(
+    () => navigation.navigate('DownloadScreen' as never),
+    [navigation],
+  );
+  const handleOpenCalendar = useCallback(() => startTransition(() => setShowCalendar(true)), []);
+  const handleToggleSearch = useCallback(
+    () => startTransition(() => setShowSearch((v) => !v)),
+    [],
+  );
+  const downloadBadge =
+    activeDownloadCount > 9 ? '9+' : activeDownloadCount > 0 ? activeDownloadCount : undefined;
+  const headerRight = useMemo(
+    () => (
+      <>
+        <FloatingHeaderAction
+          icon="download-outline"
+          badge={downloadBadge}
+          accessibilityLabel={t('下载管理')}
+          onPress={handleOpenDownloads}
+        />
+        <FloatingHeaderAction
+          icon="calendar-month"
+          active={!!dateFilter || showCalendar}
+          accessibilityLabel={t('日历')}
+          onPress={handleOpenCalendar}
+        />
+        <FloatingHeaderAction
+          icon={showSearch ? 'close' : 'magnify'}
+          active={showSearch}
+          accessibilityLabel={showSearch ? t('关闭搜索') : t('搜索')}
+          onPress={handleToggleSearch}
+        />
+      </>
+    ),
+    [
+      dateFilter,
+      downloadBadge,
+      handleOpenCalendar,
+      handleOpenDownloads,
+      handleToggleSearch,
+      showCalendar,
+      showSearch,
+      t,
+    ],
+  );
 
   const loadMore = (silent = false) => {
     if (loading || loadingRef.current || !hasMore) return;
@@ -1798,7 +1962,9 @@ export default function MediaScreen() {
     setLiveImmersiveMode(false);
     setPaused(false);
     setDuration(0);
-    setLoading(true);
+    setAnnouncement('');
+    setAnnounceVisible(false);
+    announceAutoShownRef.current = false;
 
     setPlaying({
       url: '',
@@ -1846,25 +2012,34 @@ export default function MediaScreen() {
         if (request !== playRequestRef.current) return;
         urls = [...pickPlayableUrls(detail, forceLive), ...urls];
         const d = (detail || {}) as any;
-        const annText = d?.content?.announcement || d?.announcement || d?.data?.announcement || '';
+        const annText = String(
+          d?.content?.announcement || d?.announcement || d?.data?.announcement || '',
+        ).trim();
         if (annText) {
           setAnnouncement(annText);
-          if (item.liveId) LIVE_ANNOUNCEMENT_CACHE.set(String(item.liveId), annText);
+          if (item.liveId) {
+            LIVE_ANNOUNCEMENT_CACHE.set(String(item.liveId), { text: annText, ts: Date.now() });
+          }
           setAnnounceVisible(true);
 
-          setAnnounceExpandedPersisted(true);
           announceAutoShownRef.current = true;
         } else {
           const detail2 = await pocketApi.getOpenLiveOne(item.liveId).catch(() => null);
           if (request !== playRequestRef.current) return;
           if (detail2) {
             const d2 = detail2 as any;
-            const annText2 =
-              d2?.content?.announcement || d2?.announcement || d2?.data?.announcement || '';
+            const annText2 = String(
+              d2?.content?.announcement || d2?.announcement || d2?.data?.announcement || '',
+            ).trim();
             if (annText2) {
               setAnnouncement(annText2);
+              if (item.liveId) {
+                LIVE_ANNOUNCEMENT_CACHE.set(String(item.liveId), {
+                  text: annText2,
+                  ts: Date.now(),
+                });
+              }
               setAnnounceVisible(true);
-              setAnnounceExpandedPersisted(true);
               announceAutoShownRef.current = true;
             }
           }
@@ -1921,8 +2096,6 @@ export default function MediaScreen() {
       setError(t('播放失败，请重试'));
       setPlayerError(t('播放失败，请重试'));
       setPlaying((p) => (p ? { ...p, resolving: false } : p));
-    } finally {
-      if (request === playRequestRef.current) setLoading(false);
     }
   };
 
@@ -2140,21 +2313,31 @@ export default function MediaScreen() {
       const res = await pocketApi.getLiveRank(String(source.item.liveId));
       const rows = normalizeLiveRank(res);
       setRankRows(rows);
-      if (
-        rows.some((row, index) => row.userId && (!row.avatar || rankNameIsFallback(row, index)))
-      ) {
-        setRankStatus(t('正在补充 {count} 位贡献用户资料...', { count: rows.length }));
+      setRankStatus(
+        rows.length ? t('已加载 {count} 位贡献用户', { count: rows.length }) : t('贡献榜为空'),
+      );
+      if (rows.some((row) => Boolean(row.userId))) {
         const enriched = await Promise.all(
           rows.map(async (row, index) => {
-            if (!row.userId || (row.avatar && !rankNameIsFallback(row, index))) return row;
+            if (!row.userId) return row;
             try {
               const profile = profileFromUserRes(
                 await pocketApi.getUserProfile(String(row.userId)),
               );
+              const fetchedAvatar = profile.avatar || '';
+              const rankRawAvatar = row.avatar || '';
+              // Pocket48's getLiveRank frequently sends a user's decorative frame PNG in `avatar`
+              // while getUserProfile returns their real face photo in `baseUserInfo.avatar`.
+              const rawWasFrame =
+                Boolean(fetchedAvatar && rankRawAvatar && fetchedAvatar !== rankRawAvatar);
               return {
                 ...row,
-                name: profile.name || row.name,
-                avatar: profile.avatar || row.avatar,
+                name: rankNameIsFallback(row, index) && profile.name ? profile.name : row.name,
+                avatar: fetchedAvatar || rankRawAvatar,
+                frameUrl:
+                  row.frameUrl ||
+                  profile.frameUrl ||
+                  (rawWasFrame ? rankRawAvatar : undefined),
               };
             } catch {
               return row;
@@ -2162,15 +2345,6 @@ export default function MediaScreen() {
           }),
         );
         setRankRows(enriched);
-        setRankStatus(
-          enriched.length
-            ? t('已加载 {count} 位贡献用户', { count: enriched.length })
-            : t('贡献榜为空'),
-        );
-      } else {
-        setRankStatus(
-          rows.length ? t('已加载 {count} 位贡献用户', { count: rows.length }) : t('贡献榜为空'),
-        );
       }
     } catch (err) {
       setRankRows([]);
@@ -2221,7 +2395,10 @@ export default function MediaScreen() {
         const replayMeta = extractReplayDownloadMeta(merged);
         const downloadName = buildReplayDownloadName(merged);
         const startTask = () => {
-          showToast(t('已开始后台下载，可在「下载管理」查看进度'));
+          showToast(t('已开始后台下载，可在「下载管理」查看进度'), 'info', {
+            label: t('查看'),
+            onPress: () => navigation.navigate('DownloadScreen' as never),
+          });
           enqueueDownload({
             url: targetUrl,
             type: 'replay',
@@ -2245,11 +2422,17 @@ export default function MediaScreen() {
 
         const existing = await findDownloadByUrl(targetUrl).catch(() => null);
         if (existing?.status === 'downloading' || existing?.status === 'queued') {
-          showToast(t('该录播正在下载中，可在下载管理查看进度'));
+          showToast(t('该录播正在下载中，可在下载管理查看进度'), 'info', {
+            label: t('查看'),
+            onPress: () => navigation.navigate('DownloadScreen' as never),
+          });
           return;
         }
         if (existing?.status === 'paused') {
-          showToast(t('已继续后台下载，可在「下载管理」查看进度'));
+          showToast(t('已继续后台下载，可在「下载管理」查看进度'), 'info', {
+            label: t('查看'),
+            onPress: () => navigation.navigate('DownloadScreen' as never),
+          });
           resumeDownloadItem(existing.id, {
             resolveDanmaku: () =>
               fetchReplayDanmakuItems({
@@ -2342,88 +2525,22 @@ export default function MediaScreen() {
           item={item}
           isVod={false}
           columns={gridCols}
+          pulsePaused={playerOverlayVisible}
           palette={palette}
           t={t}
           onPlay={handlePlayCard}
         />
       );
     },
-    [gridCols, handleLongPressVodCard, handlePlayCard, palette, t, tab],
+    [gridCols, handleLongPressVodCard, handlePlayCard, palette, playerOverlayVisible, t, tab],
   );
 
-  const openDateFilterPicker = useCallback(() => {
-    if (isNativeDatePickerAvailable()) {
-      const initialYmd = dateFilter
-        ? `${dateFilter.getFullYear()}-${String(dateFilter.getMonth() + 1).padStart(2, '0')}-${String(dateFilter.getDate()).padStart(2, '0')}`
-        : undefined;
-      void openNativeDatePicker(initialYmd).then((picked) => {
-        if (!picked) return;
-        const [y, m, d] = picked.split('-').map(Number);
-        if (y && m && d) {
-          const nextDate = new Date(y, m - 1, d);
-          setDateFilter(nextDate);
-          if (tabRef.current === 'live' && dateKeyOf(nextDate) !== dateKeyOf(new Date())) {
-            switchTab('vod');
-          }
-        }
-      });
-    } else {
-      startTransition(() => setShowCalendar(true));
-    }
-  }, [dateFilter, switchTab]);
-
-  const toggleSearch = useCallback(() => {
-    startTransition(() => setShowSearch((v) => !v));
-  }, []);
-
-  const headerModeOptions = useMemo(
+  const modeOptions = useMemo(
     () => [
       { key: 'live' as const, label: t('直播') },
       { key: 'vod' as const, label: t('录播') },
     ],
     [t],
-  );
-
-  const headerLeftNode = useMemo(
-    () => (
-      <GlassSegmented
-        key="media-mode-seg"
-        role="bar"
-        bare
-        options={headerModeOptions}
-        value={tab}
-        onChange={switchTab}
-        height={FLOATING_BAR_HEIGHT}
-        labelFontSize={13}
-        style={styles.headerSeg}
-      />
-    ),
-    [headerModeOptions, switchTab, tab],
-  );
-
-  const headerRightNode = useMemo(
-    () => (
-      <>
-        <FloatingHeaderAction
-          icon="calendar-month"
-          active={!!dateFilter || showCalendar}
-          accessibilityLabel={t('日历')}
-          onPress={openDateFilterPicker}
-        />
-        <FloatingHeaderAction
-          icon={showSearch ? 'close' : 'magnify'}
-          active={showSearch}
-          accessibilityLabel={showSearch ? t('关闭搜索') : t('搜索')}
-          onPress={toggleSearch}
-        />
-        <FloatingHeaderAction
-          icon="refresh"
-          accessibilityLabel={t('刷新')}
-          onPress={refreshList}
-        />
-      </>
-    ),
-    [dateFilter, openDateFilterPicker, refreshList, showCalendar, showSearch, t, toggleSearch],
   );
 
   const isPlayingLive = Boolean(playing?.isLive);
@@ -2456,7 +2573,7 @@ export default function MediaScreen() {
               icon: 'bullhorn',
               label: t('公告'),
               active: announceExpanded,
-              onPress: () => setAnnounceExpanded((v) => !v),
+              onPress: () => setAnnounceExpandedPersisted(!announceExpanded),
             },
           ]
         : []),
@@ -2488,6 +2605,7 @@ export default function MediaScreen() {
     ],
     [
       announceExpanded,
+      setAnnounceExpandedPersisted,
       announceVisible,
       announcement,
       handleMiniPlayer,
@@ -2497,147 +2615,230 @@ export default function MediaScreen() {
     ],
   );
 
-  if (playing && playing.url && isSharePageUrl(String(playing.url))) {
-    return (
-      <View style={styles.playerPage}>
+  const isResolvingSharePage = Boolean(
+    playing && playing.url && isSharePageUrl(String(playing.url)),
+  );
+  const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
+  const hasTopControls =
+    showSearch || !!selectedMember || !!dateFilter || memberHits.length > 0 || !!error;
+
+  const playerOverlay = isResolvingSharePage ? (
+    <View style={styles.playerPage}>
+      <View style={styles.player}>
+        <TouchableOpacity
+          onPress={closePlayer}
+          activeOpacity={Platform.OS === 'ios' ? 1 : 0.8}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel={t('返回')}
+          style={[
+            Platform.OS === 'ios' ? styles.resolvingBackBtnIos : styles.resolvingBackBtn,
+            {
+              top: Math.max(duo.topBarInsets.top + 10, 18),
+              left: Math.max(duoStageInsets.left + 12, 14),
+            },
+          ]}
+        >
+          {Platform.OS === 'ios' ? (
+            <LiquidGlassView
+              variant="regular"
+              interactive
+              borderRadius={22}
+              tintColor="rgba(22,24,32,0.52)"
+              style={styles.resolvingBackGlass}
+            >
+              <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+            </LiquidGlassView>
+          ) : (
+            <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+          )}
+        </TouchableOpacity>
+        <View style={styles.resolvingWrap}>
+          <ActivityIndicator size="large" color="#FFFFFF" />
+          <Text style={styles.resolvingText}>{t('正在解析播放地址…')}</Text>
+        </View>
+      </View>
+    </View>
+  ) : playing ? (
+    <View style={[styles.playerPage, isFullscreen && styles.playerPageFullscreen]}>
+      <LiveAnnouncementSheet
+        visible={Boolean(
+          announceExpanded && announceVisible && announcement && !inSystemPip && !cleanScreen,
+        )}
+        announcement={announcement || ''}
+        onClose={() => setAnnounceExpandedPersisted(false)}
+        onRefresh={refreshAnnouncement}
+        topOffset={duo.topBarInsets.top + FLOATING_BAR_HEIGHT + 14}
+        leftOffset={Math.max(12, duoStageInsets.left + 12)}
+        rightOffset={Math.max(12, duoStageInsets.right + 12)}
+      />
+
+      {!playing.url ? (
         <View style={styles.player}>
           <TouchableOpacity
             onPress={closePlayer}
-            activeOpacity={0.8}
+            activeOpacity={Platform.OS === 'ios' ? 1 : 0.8}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel={t('返回')}
             style={[
-              styles.resolvingBackBtn,
-              { top: Math.max(insets.top + 10, 18), left: Math.max(insets.left + 12, 14) },
+              Platform.OS === 'ios' ? styles.resolvingBackBtnIos : styles.resolvingBackBtn,
+              {
+                top: Math.max(duo.topBarInsets.top + 10, 18),
+                left: Math.max(duoStageInsets.left + 12, 14),
+              },
             ]}
           >
-            <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+            {Platform.OS === 'ios' ? (
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={22}
+                tintColor="rgba(22,24,32,0.52)"
+                style={styles.resolvingBackGlass}
+              >
+                <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+              </LiquidGlassView>
+            ) : (
+              <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+            )}
           </TouchableOpacity>
-          <View style={styles.resolvingWrap}>
-            <ActivityIndicator size="large" color="#FFFFFF" />
-            <Text style={styles.resolvingText}>{t('正在解析播放地址…')}</Text>
-          </View>
-        </View>
-      </View>
-    );
-  }
-
-  if (playing) {
-    return (
-      <View style={[styles.playerPage, isFullscreen && styles.playerPageFullscreen]}>
-        <LiveAnnouncementSheet
-          visible={Boolean(
-            announceExpanded && announceVisible && announcement && !inSystemPip && !cleanScreen,
-          )}
-          announcement={announcement || ''}
-          onClose={() => setAnnounceExpanded(false)}
-          onRefresh={refreshAnnouncement}
-          topOffset={duo.topBarInsets.top + FLOATING_BAR_HEIGHT + 14}
-          leftOffset={Math.max(12, duoStageInsets.left + 12)}
-          rightOffset={Math.max(12, duoStageInsets.right + 12)}
-        />
-
-        {!playing.url ? (
-          <View style={styles.player}>
-            <TouchableOpacity
-              onPress={closePlayer}
-              activeOpacity={0.8}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel={t('返回')}
+          {playerError ? (
+            <View
               style={[
-                styles.resolvingBackBtn,
-                { top: Math.max(insets.top + 10, 18), left: Math.max(insets.left + 12, 14) },
+                styles.resolvingWrap,
+                {
+                  paddingLeft: Math.max(24, duoStageInsets.left + 16),
+                  paddingRight: Math.max(24, duoStageInsets.right + 16),
+                },
               ]}
             >
-              <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
-            </TouchableOpacity>
-            {playerError ? (
-              <View style={styles.resolvingWrap}>
-                <MaterialCommunityIcons
-                  name="alert-circle-outline"
-                  size={34}
-                  color="rgba(255,255,255,0.72)"
-                />
-                <Text style={styles.resolvingText}>{playerError}</Text>
-                <View style={styles.resolvingActions}>
-                  <TouchableOpacity
-                    style={[styles.webFallbackBtn, { backgroundColor: palette.tint }]}
-                    activeOpacity={0.85}
-                    onPress={() => startPlay(playing.item, playing.isLive)}
+              {Platform.OS === 'ios' ? (
+                <View style={styles.resolvingErrorShadow}>
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive={false}
+                    borderRadius={28}
+                    tintColor="rgba(26,28,38,0.62)"
+                    style={styles.resolvingErrorGlassCard}
                   >
-                    <Text style={styles.webFallbackText}>{t('重试')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.webFallbackBtn, styles.webFallbackSecondaryBtn]}
-                    activeOpacity={0.85}
-                    onPress={closePlayer}
-                  >
-                    <Text style={styles.webFallbackText}>{t('返回')}</Text>
-                  </TouchableOpacity>
+                    <GlassBackdropProvider>
+                      <View style={styles.resolvingErrorCardInner}>
+                        <View style={styles.resolvingErrorIconWrap}>
+                          <MaterialCommunityIcons
+                            name="alert-circle-outline"
+                            size={30}
+                            color="#FFFFFF"
+                          />
+                        </View>
+                        <Text style={styles.resolvingText}>{playerError}</Text>
+                        <View style={styles.resolvingActions}>
+                          <TouchableOpacity
+                            style={[styles.webFallbackBtn, { backgroundColor: palette.tint }]}
+                            activeOpacity={0.85}
+                            onPress={() => startPlay(playing.item, playing.isLive)}
+                          >
+                            <Text style={styles.webFallbackText}>{t('重试')}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.webFallbackBtn, styles.webFallbackSecondaryBtn]}
+                            activeOpacity={0.85}
+                            onPress={closePlayer}
+                          >
+                            <Text style={styles.webFallbackText}>{t('返回')}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    </GlassBackdropProvider>
+                  </LiquidGlassView>
                 </View>
-              </View>
-            ) : (
-              <View style={styles.resolvingWrap}>
-                <ActivityIndicator size="large" color="#FFFFFF" />
-                <Text style={styles.resolvingText}>{t('正在解析播放地址…')}</Text>
-              </View>
-            )}
-          </View>
-        ) : (
-          <PlayerScreen
-            source={{
-              kind: playing.isLive ? 'live' : 'vod',
-              url: playing.url,
-              urls: playing.urls,
-              liveId: String(playing.item?.liveId || playing.item?.id || ''),
-              needsNativeExo: playing.needsVlc,
-              coverPortrait: true,
-              headers: {
-                'User-Agent': USER_AGENT,
-                Referer: 'https://h5.48.cn/',
-                Origin: 'https://h5.48.cn',
-              },
-            }}
-            meta={{
-              title: playing.title,
-              cover: playing.cover,
-              downloadName: playing.isLive
-                ? undefined
-                : buildReplayDownloadName(playing.item || {}),
-            }}
-            pocket={{
-              name:
-                liveBarrage.liveInfo.hostName ||
-                String(
-                  playing.item?.user?.userName ||
-                    playing.item?.nickname ||
-                    playing.item?.ownerName ||
-                    playing.title,
-                ),
-              avatar: normalizeUrl(
-                liveBarrage.liveInfo.hostAvatar ||
-                  pickText(playing.item, [
-                    'user.userAvatar',
-                    'avatar',
-                    'userInfo.avatar',
-                    'user.avatar',
-                    'headImg',
-                  ]),
+              ) : (
+                <>
+                  <MaterialCommunityIcons
+                    name="alert-circle-outline"
+                    size={34}
+                    color="rgba(255,255,255,0.72)"
+                  />
+                  <Text style={styles.resolvingText}>{playerError}</Text>
+                  <View style={styles.resolvingActions}>
+                    <TouchableOpacity
+                      style={[styles.webFallbackBtn, { backgroundColor: palette.tint }]}
+                      activeOpacity={0.85}
+                      onPress={() => startPlay(playing.item, playing.isLive)}
+                    >
+                      <Text style={styles.webFallbackText}>{t('重试')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.webFallbackBtn, styles.webFallbackSecondaryBtn]}
+                      activeOpacity={0.85}
+                      onPress={closePlayer}
+                    >
+                      <Text style={styles.webFallbackText}>{t('返回')}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
+            </View>
+          ) : (
+            <View style={styles.resolvingWrap}>
+              <ActivityIndicator size="large" color="#FFFFFF" />
+              <Text style={styles.resolvingText}>{t('正在解析播放地址…')}</Text>
+            </View>
+          )}
+        </View>
+      ) : (
+        <PlayerScreen
+          source={{
+            kind: playing.isLive ? 'live' : 'vod',
+            url: playing.url,
+            urls: playing.urls,
+            liveId: String(playing.item?.liveId || playing.item?.id || ''),
+            needsNativeExo: playing.needsVlc,
+            coverPortrait: true,
+            headers: {
+              'User-Agent': USER_AGENT,
+              Referer: 'https://h5.48.cn/',
+              Origin: 'https://h5.48.cn',
+            },
+          }}
+          meta={{
+            title: playing.title,
+            cover: playing.cover,
+            downloadName: playing.isLive
+              ? undefined
+              : buildReplayDownloadName(playing.item || {}),
+          }}
+          pocket={{
+            name:
+              liveBarrage.liveInfo.hostName ||
+              String(
+                playing.item?.user?.userName ||
+                  playing.item?.nickname ||
+                  playing.item?.ownerName ||
+                  playing.title,
               ),
-              liveId: String(playing.item?.liveId || playing.item?.id || ''),
-              audience: playing.isLive ? liveBarrage.liveInfo.audience : undefined,
-              startTime: playing.item?.startTime,
-              durationSec: extractReplayDownloadMeta(playing.item).durationSec,
-              danmakuUrl: extractReplayDownloadMeta(playing.item).danmakuUrl,
-              hostUserId: extractReplayDownloadMeta(playing.item).hostUserId,
-              rankAvatars: liveBarrage.liveInfo.rankAvatars,
-              announcement:
-                announceVisible && announcement && !inSystemPip && !cleanScreen
-                  ? announcement
-                  : undefined,
-              onAnnouncementPress: () => setAnnounceExpanded((v) => !v),
+            avatar: normalizeUrl(
+              liveBarrage.liveInfo.hostAvatar ||
+                pickText(playing.item, [
+                  'user.userAvatar',
+                  'avatar',
+                  'userInfo.avatar',
+                  'user.avatar',
+                  'headImg',
+                ]),
+            ),
+            liveId: String(playing.item?.liveId || playing.item?.id || ''),
+            audience: playing.isLive ? liveBarrage.liveInfo.audience : undefined,
+            startTime: playing.item?.startTime,
+            durationSec: extractReplayDownloadMeta(playing.item).durationSec,
+            danmakuUrl: extractReplayDownloadMeta(playing.item).danmakuUrl,
+            hostUserId: extractReplayDownloadMeta(playing.item).hostUserId,
+            rankAvatars: liveBarrage.liveInfo.rankAvatars,
+            announcement:
+              announceVisible && announcement && !inSystemPip && !cleanScreen
+                ? announcement
+                : undefined,
+            onAnnouncementPress: () => setAnnounceExpandedPersisted(!announceExpanded),
               comments: playing.isLive
                 ? liveBarrage.items.length
                   ? liveBarrage.items
@@ -2830,7 +3031,11 @@ export default function MediaScreen() {
           onClose={() => setDanmakuProfile(null)}
           onOpenChat={({ id, name }) => {
             setDanmakuProfile(null);
-            navigation.navigate('PrivateMessagesScreen', { targetUserId: id, targetName: name });
+            navigation.navigate('PrivateMessagesScreen', {
+              targetUserId: id,
+              targetName: name,
+              nonce: Date.now(),
+            });
           }}
           onOpenMemberPage={({ memberId, name, avatar, member }) => {
             if (usePlayerStore.getState().fullscreen) {
@@ -2870,8 +3075,16 @@ export default function MediaScreen() {
             const iosSheetInk = (
               Platform.OS === 'ios' ? PlatformColor('label') : liveSheetPalette.label
             ) as unknown as string;
+            const iosSheetGlassTint =
+              palette.name === 'dark' ? 'rgba(20,22,30,0.52)' : 'rgba(255,255,255,0.62)';
+            const iosCardBg =
+              palette.name === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.72)';
             const iosPriceTint =
-              Platform.OS === 'ios' ? '#FF7EA0' : liveSheetPalette.tint;
+              Platform.OS === 'ios'
+                ? palette.name === 'dark'
+                  ? '#FF8FAB'
+                  : '#D93B6B'
+                : liveSheetPalette.tint;
             const giftSheetBody = (
               <>
                 {!isGiftLandscape ? <View style={styles.sheetHandle} /> : null}
@@ -2906,28 +3119,10 @@ export default function MediaScreen() {
                         </Text>
                       </TouchableOpacity>
                     ) : null}
-                    <TouchableOpacity
+                    <LiquidGlassCloseButton
                       onPress={() => setGiftVisible(false)}
-                      activeOpacity={0.7}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('关闭')}
-                    >
-                      <View
-                        style={[
-                          styles.sheetCloseBtn,
-                          Platform.OS === 'ios'
-                            ? { width: 34, height: 34, borderRadius: 17, backgroundColor: palette.fill2 }
-                            : { backgroundColor: liveSheetPalette.fill2 },
-                        ]}
-                      >
-                        <MaterialCommunityIcons
-                          name="close"
-                          size={18}
-                          color={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
-                        />
-                      </View>
-                    </TouchableOpacity>
+                      iconColor={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
+                    />
                   </View>
                 </View>
                 {giftStatus && !gifts.length ? (
@@ -2972,7 +3167,7 @@ export default function MediaScreen() {
                               active && styles.giftItemActive,
                               {
                                 borderRadius: 16,
-                                backgroundColor: active ? liveSheetPalette.tint : palette.fill2,
+                                backgroundColor: active ? liveSheetPalette.tint : iosCardBg,
                                 borderColor: active ? liveSheetPalette.tint : palette.hairline,
                               },
                             ]}
@@ -3166,6 +3361,7 @@ export default function MediaScreen() {
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
+                    tintColor={iosSheetGlassTint}
                     style={{
                       paddingHorizontal: 16,
                       paddingTop: 10,
@@ -3236,28 +3432,10 @@ export default function MediaScreen() {
                     <Text style={[styles.giftTitle, { color: iosSheetInk }]}>
                       {t('贡献榜')}
                     </Text>
-                    <TouchableOpacity
+                    <LiquidGlassCloseButton
                       onPress={() => setRankVisible(false)}
-                      activeOpacity={0.7}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('关闭')}
-                    >
-                      <View
-                        style={[
-                          styles.sheetCloseBtn,
-                          Platform.OS === 'ios'
-                            ? { width: 34, height: 34, borderRadius: 17, backgroundColor: palette.fill2 }
-                            : { backgroundColor: liveSheetPalette.fill2 },
-                        ]}
-                      >
-                        <MaterialCommunityIcons
-                          name="close"
-                          size={18}
-                          color={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
-                        />
-                      </View>
-                    </TouchableOpacity>
+                      iconColor={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
+                    />
                   </View>
                   <Text
                     style={[
@@ -3304,7 +3482,10 @@ export default function MediaScreen() {
                                 borderCurve: 'continuous',
                                 paddingHorizontal: 12,
                                 paddingVertical: 10,
-                                backgroundColor: palette.fill2,
+                                backgroundColor:
+                                  palette.name === 'dark'
+                                    ? 'rgba(255,255,255,0.14)'
+                                    : 'rgba(255,255,255,0.72)',
                               },
                             ]}
                             onPress={() => {
@@ -3331,17 +3512,42 @@ export default function MediaScreen() {
                             >
                               {rankNum}
                             </Text>
-                            {row.avatar ? (
-                              <NetworkImage
-                                source={{ uri: row.avatar }}
-                                style={[styles.rankAvatar, { backgroundColor: palette.fill3 }]}
-                                thumbnail={64}
-                              />
-                            ) : (
-                              <View
-                                style={[styles.rankAvatar, { backgroundColor: palette.fill3 }]}
-                              />
-                            )}
+                            <View
+                              style={{
+                                width: 38,
+                                height: 38,
+                                marginRight: 12,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                overflow: 'visible',
+                              }}
+                            >
+                              {row.avatar ? (
+                                <NetworkImage
+                                  source={{ uri: row.avatar }}
+                                  style={[styles.rankAvatar, { backgroundColor: palette.fill3 }]}
+                                  thumbnail={64}
+                                />
+                              ) : (
+                                <View
+                                  style={[styles.rankAvatar, { backgroundColor: palette.fill3 }]}
+                                />
+                              )}
+                              {row.frameUrl ? (
+                                <NetworkImage
+                                  source={{ uri: row.frameUrl }}
+                                  style={{
+                                    position: 'absolute',
+                                    width: 52,
+                                    height: 52,
+                                    left: -7,
+                                    top: -7,
+                                  }}
+                                  resizeMode="contain"
+                                  fallback={false}
+                                />
+                              ) : null}
+                            </View>
                             <View style={styles.rankInfo}>
                               <Text
                                 style={[styles.rankName, { color: iosSheetInk }]}
@@ -3394,17 +3600,42 @@ export default function MediaScreen() {
                           >
                             {rankNum}
                           </Text>
-                          {row.avatar ? (
-                            <NetworkImage
-                              source={{ uri: row.avatar }}
-                              style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
-                              thumbnail={64}
-                            />
-                          ) : (
-                            <View
-                              style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
-                            />
-                          )}
+                          <View
+                            style={{
+                              width: 38,
+                              height: 38,
+                              marginRight: 12,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              overflow: 'visible',
+                            }}
+                          >
+                            {row.avatar ? (
+                              <NetworkImage
+                                source={{ uri: row.avatar }}
+                                style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
+                                thumbnail={64}
+                              />
+                            ) : (
+                              <View
+                                style={[styles.rankAvatar, { backgroundColor: liveSheetPalette.fill3 }]}
+                              />
+                            )}
+                            {row.frameUrl ? (
+                              <NetworkImage
+                                source={{ uri: row.frameUrl }}
+                                style={{
+                                  position: 'absolute',
+                                  width: 52,
+                                  height: 52,
+                                  left: -7,
+                                  top: -7,
+                                }}
+                                resizeMode="contain"
+                                fallback={false}
+                              />
+                            ) : null}
+                          </View>
                           <View style={styles.rankInfo}>
                             <Text
                               style={[styles.rankName, { color: liveSheetPalette.label }]}
@@ -3435,6 +3666,9 @@ export default function MediaScreen() {
                   <LiquidGlassView
                     variant="regular"
                     borderRadius={28}
+                    tintColor={
+                      palette.name === 'dark' ? 'rgba(20,22,30,0.52)' : 'rgba(255,255,255,0.62)'
+                    }
                     style={{
                       maxHeight: '82%',
                       paddingHorizontal: 16,
@@ -3476,7 +3710,11 @@ export default function MediaScreen() {
           onOpenChat={({ id, name }) => {
             setRankProfile(null);
             setRankVisible(false);
-            navigation.navigate('PrivateMessagesScreen', { targetUserId: id, targetName: name });
+            navigation.navigate('PrivateMessagesScreen', {
+              targetUserId: id,
+              targetName: name,
+              nonce: Date.now(),
+            });
           }}
         />
         <DanmakuSettingsSheet
@@ -3485,55 +3723,90 @@ export default function MediaScreen() {
           onClose={() => setShowDanmakuSettings(false)}
         />
       </View>
-    );
-  }
-
-  const headerOffset = getFloatingHeaderOffset(duo.topBarInsets.top);
-  const hasTopControls =
-    showSearch || !!selectedMember || !!dateFilter || memberHits.length > 0 || !!error;
+  ) : null;
 
   return (
-    <View
-      style={[
-        styles.container,
-        { paddingLeft: duoStageInsets.left, paddingRight: duoStageInsets.right },
-      ]}
-    >
-      <FloatingTabHeader
-        leftFlush
-        leftStyle={styles.headerSeg}
-        left={headerLeftNode}
-        right={headerRightNode}
-      />
+    <View style={styles.container}>
+      <View
+        style={{ flex: 1, paddingLeft: duoStageInsets.left, paddingRight: duoStageInsets.right }}
+        pointerEvents={playerOverlayVisible ? 'none' : 'auto'}
+        importantForAccessibility={playerOverlayVisible ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={playerOverlayVisible}
+      >
+        <FloatingTabHeader
+          frostedOnly={playerOverlayVisible}
+          hidden={playerOverlayVisible}
+          leftFlush
+          leftStyle={styles.headerSeg}
+          left={
+            <GlassSegmented
+              key="media-mode-seg"
+              role="bar"
+              bare
+              frostedOnly={playerOverlayVisible}
+              options={modeOptions}
+              value={tab}
+              onChange={(k) => switchTab(k as 'live' | 'vod')}
+              height={FLOATING_BAR_HEIGHT}
+              labelFontSize={13}
+              style={styles.headerSeg}
+            />
+          }
+          right={headerRight}
+        />
 
-      {hasTopControls ? (
-        <View style={{ paddingTop: headerOffset }}>
-          {showSearch ? (
-            <View style={styles.searchWrap}>
-              <SearchBar
-                value={search}
-                onChangeText={setSearch}
-                placeholder={
-                  selectedMember ? t('搜索该成员的标题 / 日期...') : t('搜索成员名、标题、时间...')
-                }
-                style={{ flex: 1 }}
-              />
-            </View>
-          ) : null}
-          {selectedMember || dateFilter ? (
-            <View style={styles.activeFilterRow}>
-              {selectedMember ? (
-                Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={18}
-                    tintColor={palette.tint}
-                    style={styles.filterGlassPill}
-                  >
+        {hasTopControls ? (
+          <View style={{ paddingTop: headerOffset }}>
+            {showSearch ? (
+              <View style={styles.searchWrap}>
+                <SearchBar
+                  value={search}
+                  onChangeText={setSearch}
+                  placeholder={
+                    selectedMember
+                      ? t('搜索该成员的标题 / 日期...')
+                      : t('搜索成员名、标题、时间...')
+                  }
+                  autoFocus
+                  onClose={() => {
+                    setShowSearch(false);
+                    setSearch('');
+                  }}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            ) : null}
+            {selectedMember || dateFilter ? (
+              <View style={styles.activeFilterRow}>
+                {selectedMember ? (
+                  Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive
+                      borderRadius={18}
+                      tintColor={palette.tint}
+                      style={styles.filterGlassPill}
+                    >
+                      <TouchableOpacity
+                        onPress={() => setSelectedMember(null)}
+                        style={styles.filterGlassPillTap}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={[styles.memberChipText, { color: palette.onTint }]}>
+                          {selectedMember.ownerName}
+                        </Text>
+                        <MaterialCommunityIcons
+                          name="close"
+                          size={15}
+                          color={palette.onTint}
+                          style={{ marginLeft: 5 }}
+                        />
+                      </TouchableOpacity>
+                    </LiquidGlassView>
+                  ) : (
                     <TouchableOpacity
                       onPress={() => setSelectedMember(null)}
-                      style={styles.filterGlassPillTap}
+                      style={[styles.memberChip, { backgroundColor: palette.tint }]}
                       activeOpacity={0.85}
                     >
                       <Text style={[styles.memberChipText, { color: palette.onTint }]}>
@@ -3546,28 +3819,88 @@ export default function MediaScreen() {
                         style={{ marginLeft: 5 }}
                       />
                     </TouchableOpacity>
-                  </LiquidGlassView>
-                ) : (
-                  <TouchableOpacity
-                    onPress={() => setSelectedMember(null)}
-                    style={[styles.memberChip, { backgroundColor: palette.tint }]}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={[styles.memberChipText, { color: palette.onTint }]}>
-                      {selectedMember.ownerName}
-                    </Text>
-                    <MaterialCommunityIcons
-                      name="close"
-                      size={15}
-                      color={palette.onTint}
-                      style={{ marginLeft: 5 }}
-                    />
-                  </TouchableOpacity>
-                )
-              ) : null}
-              {dateFilter ? (
-                Platform.OS === 'ios' ? (
-                  <View style={styles.dateFilterGroupIos}>
+                  )
+                ) : null}
+                {dateFilter ? (
+                  Platform.OS === 'ios' ? (
+                    <View style={styles.dateFilterGroupIos}>
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={18}
+                        style={styles.filterGlassPill}
+                      >
+                        <TouchableOpacity
+                          style={styles.filterGlassPillTap}
+                          onPress={() => setShowCalendar(true)}
+                          activeOpacity={0.85}
+                        >
+                          <MaterialCommunityIcons
+                            name="calendar-month"
+                            size={15}
+                            color={palette.tint}
+                          />
+                          <Text style={[styles.dateChipTextIos, { color: palette.tint }]}>
+                            {formatMediaDateRange(dateFilter)}
+                          </Text>
+                        </TouchableOpacity>
+                      </LiquidGlassView>
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={18}
+                        style={styles.dateChipClearGlass}
+                      >
+                        <TouchableOpacity
+                          onPress={() => setDateFilter(null)}
+                          style={styles.dateChipClearGlassTap}
+                          activeOpacity={0.85}
+                          accessibilityLabel={t('清除')}
+                        >
+                          <MaterialCommunityIcons
+                            name="close"
+                            size={16}
+                            color={palette.labelSecondary}
+                          />
+                        </TouchableOpacity>
+                      </LiquidGlassView>
+                    </View>
+                  ) : (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <TouchableOpacity
+                        style={[
+                          styles.dateChip,
+                          { backgroundColor: palette.tintSoft, borderColor: palette.tint },
+                        ]}
+                        onPress={() => setShowCalendar(true)}
+                        activeOpacity={0.85}
+                      >
+                        <MaterialCommunityIcons
+                          name="calendar-month"
+                          size={14}
+                          color={palette.tint}
+                        />
+                        <Text style={[styles.dateChipText, { color: palette.tint }]}>
+                          {formatMediaDateRange(dateFilter)}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => setDateFilter(null)}
+                        style={styles.dateChipClear}
+                        activeOpacity={0.85}
+                        accessibilityLabel={t('清除')}
+                      >
+                        <MaterialCommunityIcons
+                          name="close-circle"
+                          size={17}
+                          color={palette.labelTertiary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                  )
+                ) : null}
+                {selectedMember && dateFilter ? (
+                  Platform.OS === 'ios' ? (
                     <LiquidGlassView
                       variant="regular"
                       interactive
@@ -3575,274 +3908,202 @@ export default function MediaScreen() {
                       style={styles.filterGlassPill}
                     >
                       <TouchableOpacity
+                        onPress={() => {
+                          setSelectedMember(null);
+                          setDateFilter(null);
+                        }}
                         style={styles.filterGlassPillTap}
-                        onPress={openDateFilterPicker}
                         activeOpacity={0.85}
                       >
-                        <MaterialCommunityIcons
-                          name="calendar-month"
-                          size={15}
-                          color={palette.tint}
-                        />
-                        <Text style={[styles.dateChipTextIos, { color: palette.tint }]}>
-                          {dateKeyOf(dateFilter)}
+                        <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
+                          {t('重置')}
                         </Text>
                       </TouchableOpacity>
                     </LiquidGlassView>
-                    <LiquidGlassView
-                      variant="regular"
-                      interactive
-                      borderRadius={18}
-                      style={styles.dateChipClearGlass}
-                    >
-                      <TouchableOpacity
-                        onPress={() => setDateFilter(null)}
-                        style={styles.dateChipClearGlassTap}
-                        activeOpacity={0.85}
-                        accessibilityLabel={t('清除')}
-                      >
-                        <MaterialCommunityIcons
-                          name="close"
-                          size={16}
-                          color={palette.labelSecondary}
-                        />
-                      </TouchableOpacity>
-                    </LiquidGlassView>
-                  </View>
-                ) : (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <TouchableOpacity
-                      style={[
-                        styles.dateChip,
-                        { backgroundColor: palette.tintSoft, borderColor: palette.tint },
-                      ]}
-                      onPress={openDateFilterPicker}
-                      activeOpacity={0.85}
-                    >
-                      <MaterialCommunityIcons
-                        name="calendar-month"
-                        size={14}
-                        color={palette.tint}
-                      />
-                      <Text style={[styles.dateChipText, { color: palette.tint }]}>
-                        {dateKeyOf(dateFilter)}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => setDateFilter(null)}
-                      style={styles.dateChipClear}
-                      activeOpacity={0.85}
-                      accessibilityLabel={t('清除')}
-                    >
-                      <MaterialCommunityIcons
-                        name="close-circle"
-                        size={17}
-                        color={palette.labelTertiary}
-                      />
-                    </TouchableOpacity>
-                  </View>
-                )
-              ) : null}
-              {selectedMember && dateFilter ? (
-                Platform.OS === 'ios' ? (
-                  <LiquidGlassView
-                    variant="regular"
-                    interactive
-                    borderRadius={18}
-                    style={styles.filterGlassPill}
-                  >
+                  ) : (
                     <TouchableOpacity
                       onPress={() => {
                         setSelectedMember(null);
                         setDateFilter(null);
                       }}
-                      style={styles.filterGlassPillTap}
+                      style={[styles.filterResetChip, { backgroundColor: palette.fill2 }]}
                       activeOpacity={0.85}
                     >
                       <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
                         {t('重置')}
                       </Text>
                     </TouchableOpacity>
-                  </LiquidGlassView>
-                ) : (
+                  )
+                ) : null}
+              </View>
+            ) : null}
+            {memberHits.length ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.memberHits}
+                contentContainerStyle={styles.memberHitsContent}
+              >
+                {memberHits.map((m) => (
                   <TouchableOpacity
+                    key={m.id}
+                    style={[
+                      styles.memberHitChip,
+                      { backgroundColor: palette.fill2, borderColor: palette.hairline },
+                    ]}
                     onPress={() => {
-                      setSelectedMember(null);
-                      setDateFilter(null);
+                      setSelectedMember(m);
+                      setSearch('');
                     }}
-                    style={[styles.filterResetChip, { backgroundColor: palette.fill2 }]}
-                    activeOpacity={0.85}
                   >
-                    <Text style={[styles.filterResetText, { color: palette.labelSecondary }]}>
-                      {t('重置')}
+                    <Text style={[styles.memberHitText, { color: palette.labelSecondary }]}>
+                      {m.ownerName.split('-').pop()}
                     </Text>
+                    {m.team ? (
+                      <Text style={[styles.memberHitTeam, { color: palette.labelTertiary }]}>
+                        {m.team}
+                      </Text>
+                    ) : null}
                   </TouchableOpacity>
-                )
-              ) : null}
-            </View>
-          ) : null}
-          {memberHits.length ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.memberHits}
-              contentContainerStyle={styles.memberHitsContent}
-            >
-              {memberHits.map((m) => (
-                <TouchableOpacity
-                  key={m.id}
-                  style={[
-                    styles.memberHitChip,
-                    { backgroundColor: palette.fill2, borderColor: palette.hairline },
-                  ]}
-                  onPress={() => {
-                    setSelectedMember(m);
+                ))}
+              </ScrollView>
+            ) : null}
+            {error ? (
+              <View
+                style={[
+                  styles.errorRow,
+                  {
+                    backgroundColor: palette.surface,
+                    borderColor: palette.hairline,
+                    borderWidth: StyleSheet.hairlineWidth,
+                  },
+                ]}
+              >
+                <Text style={[styles.error, { color: palette.labelSecondary }]} numberOfLines={2}>
+                  {error}
+                </Text>
+                <Button title={t('重试')} variant="tinted" size="sm" onPress={reloadList} />
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        <MediaCalendarSheet
+          visible={showCalendar && !playerOverlayVisible}
+          initialRange={dateFilter}
+          onSelectRange={(range) => {
+            setDateFilter(range);
+            setShowCalendar(false);
+            if (tab === 'live') {
+              switchTab('vod');
+            }
+          }}
+          onClear={() => {
+            setDateFilter(null);
+            setShowCalendar(false);
+          }}
+          onClose={() => setShowCalendar(false)}
+        />
+
+        <View style={{ paddingTop: hasTopControls ? 2 : headerOffset }}>{filterBarNode}</View>
+
+        <View style={{ flex: 1 }}>
+          <PerfFlatList
+            ref={listRef}
+            key={tab === 'vod' ? `vod-1col-${gridCols}` : `live-${gridCols}col`}
+
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+
+            data={tab === 'vod' ? ((vodRows ?? []) as any) : list}
+            keyExtractor={mediaKeyExtractor}
+            numColumns={tab === 'vod' ? 1 : gridCols}
+            columnWrapperStyle={tab === 'vod' ? null : styles.vodGridRow}
+
+            extraData={screen.width}
+            removeClippedSubviews={false}
+
+            updateCellsBatchingPeriod={40}
+            renderItem={renderMediaItem}
+            ListEmptyComponent={
+              !loadedOnce[tab] ||
+              (groupId === -1 && !selectedMember && !!token && !followedIdsReady) ? (
+                <MediaGridSkeleton />
+              ) : groupId === -1 && !selectedMember && !token ? (
+                <LoginPrompt hint={t('查看关注成员的直播/录播需要登录')} />
+              ) : followFetching ? (
+                <View style={styles.followScanWrap}>
+                  <ActivityIndicator size="small" color={palette.tint} />
+                  <Text style={[styles.followScanText, { color: palette.labelSecondary }]}>
+                    {t('正在翻找关注成员的录播…')}
+                  </Text>
+                </View>
+              ) : autoScanActive && dateFilter ? (
+                <View style={styles.followScanWrap}>
+                  <ActivityIndicator size="small" color={palette.tint} />
+                  <Text style={[styles.followScanText, { color: palette.labelSecondary }]}>
+                    {t('正在查找 {date} 的录播…', { date: formatMediaDateRange(dateFilter) })}
+                  </Text>
+                </View>
+              ) : dateFilter ? (
+                <EmptyState
+                  icon="calendar-remove-outline"
+                  title={
+                    selectedMember
+                      ? t('{name} 在 {date} 暂无录播', {
+                          name: selectedMember.ownerName,
+                          date: formatMediaDateRange(dateFilter),
+                        })
+                      : t('未找到 {date} 的录播', { date: formatMediaDateRange(dateFilter) })
+                  }
+                  actionLabel={t('清除筛选')}
+                  onAction={() => {
+                    setDateFilter(null);
                     setSearch('');
                   }}
-                >
-                  <Text style={[styles.memberHitText, { color: palette.labelSecondary }]}>
-                    {m.ownerName.split('-').pop()}
-                  </Text>
-                  {m.team ? (
-                    <Text style={[styles.memberHitTeam, { color: palette.labelTertiary }]}>
-                      {m.team}
-                    </Text>
-                  ) : null}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          ) : null}
-          {error ? (
-            <View
-              style={[
-                styles.errorRow,
-                {
-                  backgroundColor: palette.surfaceGlass,
-                  borderColor: palette.innerStroke,
-                  borderWidth: StyleSheet.hairlineWidth,
-                },
-              ]}
-            >
-              <Text style={[styles.error, { color: palette.labelSecondary }]} numberOfLines={2}>
-                {error}
-              </Text>
-              <Button title={t('重试')} variant="tinted" size="sm" onPress={reloadList} />
-            </View>
-          ) : null}
+                />
+              ) : (
+                <EmptyState
+                  icon={error ? 'cloud-alert-outline' : 'file-cancel-outline'}
+                  title={
+                    search.trim()
+                      ? t('没有匹配的直播/录播')
+                      : error
+                        ? t('加载失败，请下拉重试')
+                        : t('暂无数据')
+                  }
+                />
+              )
+            }
+            onEndReached={() => {
+              if (groupId === -1 && !selectedMember && followFetching) return;
+              loadMore(groupId === -1);
+            }}
+            onEndReachedThreshold={0.35}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={refreshList}
+                colors={[palette.tint]}
+                tintColor={palette.tint}
+                progressViewOffset={0}
+              />
+            }
+            ListFooterComponent={<ListBottomSpacer routeName="Media" />}
+            contentContainerStyle={[
+              styles.listContent,
+              {
+                flexGrow: list.length === 0 ? 1 : 0,
+                paddingTop: Platform.OS === 'ios' ? 4 : 2,
+              },
+            ]}
+            initialNumToRender={tab === 'vod' ? 4 : 6}
+            maxToRenderPerBatch={tab === 'vod' ? 4 : 6}
+            windowSize={7}
+          />
         </View>
-      ) : null}
-
-      <MediaCalendarSheet
-        visible={showCalendar}
-        initial={dateFilter}
-        onSelect={(d) => {
-          setDateFilter(d);
-          setShowCalendar(false);
-          if (tab === 'live' && dateKeyOf(d) !== dateKeyOf(new Date())) {
-            switchTab('vod');
-          }
-        }}
-        onClear={() => {
-          setDateFilter(null);
-          setShowCalendar(false);
-        }}
-        onClose={() => setShowCalendar(false)}
-      />
-
-      <View style={{ paddingTop: hasTopControls ? 2 : headerOffset }}>{filterBarNode}</View>
-
-      <View style={{ flex: 1 }}>
-        <PerfFlatList
-          ref={listRef}
-          key={tab === 'vod' ? `vod-1col-${gridCols}` : `live-${gridCols}col`}
-
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-
-          data={tab === 'vod' ? ((vodRows ?? []) as any) : list}
-          keyExtractor={mediaKeyExtractor}
-          numColumns={tab === 'vod' ? 1 : gridCols}
-          columnWrapperStyle={tab === 'vod' ? null : styles.vodGridRow}
-
-          extraData={screen.width}
-          removeClippedSubviews={false}
-
-          updateCellsBatchingPeriod={40}
-          renderItem={renderMediaItem}
-          ListEmptyComponent={
-            !loadedOnce[tab] ||
-            (groupId === -1 && !selectedMember && !!token && !followedIdsReady) ? (
-              <MediaGridSkeleton />
-            ) : groupId === -1 && !selectedMember && !token ? (
-              <LoginPrompt hint={t('查看关注成员的直播/录播需要登录')} />
-            ) : followFetching ? (
-              <View style={styles.followScanWrap}>
-                <ActivityIndicator size="small" color={palette.tint} />
-                <Text style={[styles.followScanText, { color: palette.labelSecondary }]}>
-                  {t('正在翻找关注成员的录播…')}
-                </Text>
-              </View>
-            ) : autoScanActive && dateFilter ? (
-              <View style={styles.followScanWrap}>
-                <ActivityIndicator size="small" color={palette.tint} />
-                <Text style={[styles.followScanText, { color: palette.labelSecondary }]}>
-                  {t('正在查找 {date} 的录播…', { date: dateKeyOf(dateFilter) })}
-                </Text>
-              </View>
-            ) : dateFilter ? (
-              <EmptyState
-                icon="calendar-remove-outline"
-                title={
-                  selectedMember
-                    ? t('{name} 在 {date} 暂无录播', {
-                        name: selectedMember.ownerName,
-                        date: dateKeyOf(dateFilter),
-                      })
-                    : t('未找到 {date} 的录播', { date: dateKeyOf(dateFilter) })
-                }
-                actionLabel={t('清除筛选')}
-                onAction={() => {
-                  setDateFilter(null);
-                  setSearch('');
-                }}
-              />
-            ) : (
-              <EmptyState
-                icon={error ? 'cloud-alert-outline' : 'file-cancel-outline'}
-                title={
-                  search.trim()
-                    ? t('没有匹配的直播/录播')
-                    : error
-                      ? t('加载失败，请下拉重试')
-                      : t('暂无数据')
-                }
-              />
-            )
-          }
-          onEndReached={() => loadMore(groupId === -1)}
-          onEndReachedThreshold={0.35}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={refreshList}
-              colors={[palette.tint]}
-              tintColor={palette.tint}
-              progressViewOffset={0}
-            />
-          }
-          ListFooterComponent={<ListBottomSpacer routeName="Media" />}
-          contentContainerStyle={[
-            styles.listContent,
-            {
-              flexGrow: list.length === 0 ? 1 : 0,
-              paddingTop: Platform.OS === 'ios' ? 4 : 2,
-            },
-          ]}
-          initialNumToRender={tab === 'vod' ? 4 : 6}
-          maxToRenderPerBatch={tab === 'vod' ? 4 : 6}
-          windowSize={7}
-        />
       </View>
+      {playerOverlay}
     </View>
   );
 }
@@ -3854,6 +4115,7 @@ const MediaGridCard = React.memo(function MediaGridCard({
   item,
   isVod,
   columns = 2,
+  pulsePaused = false,
   palette,
   t,
   onPlay,
@@ -3862,6 +4124,7 @@ const MediaGridCard = React.memo(function MediaGridCard({
   item: any;
   isVod: boolean;
   columns?: number;
+  pulsePaused?: boolean;
   palette: Palette;
   t: (key: string) => string;
   onPlay: (item: VODItem) => void;
@@ -3880,7 +4143,7 @@ const MediaGridCard = React.memo(function MediaGridCard({
           styles.vodGridCard,
           {
             borderRadius: compactCard ? 18 : 22,
-            backgroundColor: palette.surfaceGlassStrong,
+            backgroundColor: palette.surface,
             borderColor: palette.hairline,
             borderWidth: StyleSheet.hairlineWidth,
           },
@@ -3909,7 +4172,6 @@ const MediaGridCard = React.memo(function MediaGridCard({
                 label={item.liveType === 2 ? t('电台') : t('视频')}
                 size={compactCard ? 'xs' : 'sm'}
                 tone="dark"
-                lightweight
               />
             </View>
 
@@ -3920,17 +4182,40 @@ const MediaGridCard = React.memo(function MediaGridCard({
                     label={formatDuration((item.endTime - item.startTime) / 1000)}
                     size={compactCard ? 'xs' : 'sm'}
                     tone="dark"
-                    lightweight
                   />
                 ) : null
               ) : (
-                <LiquidGlassBadge
-                  label={t('直播中')}
-                  live
-                  size={compactCard ? 'xs' : 'sm'}
-                  tone="dark"
-                  lightweight
-                />
+                Platform.OS === 'ios' ? (
+                  <LiquidGlassBadge
+                    label={t('直播中')}
+                    live
+                    animated={!pulsePaused}
+                    size={compactCard ? 'xs' : 'sm'}
+                    tone="dark"
+                  />
+                ) : (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      height: compactCard ? 22 : 25,
+                      paddingHorizontal: compactCard ? 8 : 9,
+                      borderRadius: 999,
+                      backgroundColor: 'rgba(16,18,26,0.72)',
+                    }}
+                  >
+                    <LivePulseDot paused={pulsePaused} />
+                    <Text
+                      style={{
+                        color: '#FFFFFF',
+                        fontSize: compactCard ? 10.5 : 11.5,
+                        fontWeight: '700',
+                      }}
+                    >
+                      {t('直播中')}
+                    </Text>
+                  </View>
+                )
               )}
             </View>
 

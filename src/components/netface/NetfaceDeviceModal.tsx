@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { IosLiquidSheet } from '../IosLiquidSheet';
+import { LiquidGlassCloseButton } from '../LiquidGlassCloseButton';
 import pocketApi from '../../api/pocket48';
 import {
   createNetfaceEngine,
@@ -26,10 +27,13 @@ import {
   onNetfaceCapturedSoundLevel,
   onNetfaceDeviceException,
   onNetfaceFirstFrame,
+  onNetfaceMicPlaybackState,
+  playNetfaceMicTest,
   requestNetfacePermissions,
   setNetfaceSpeakerRoute,
   startNetfacePreview,
   startNetfaceSoundLevel,
+  stopNetfaceMicTest,
   stopNetfacePreview,
   stopNetfaceSoundLevel,
   setNetfaceFrontCamera,
@@ -64,6 +68,8 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
   const [cameraReady, setCameraReady] = useState(false);
   const [frontCamera, setFrontCamera] = useState(true);
   const [micTesting, setMicTesting] = useState(false);
+  const [micPlaying, setMicPlaying] = useState(false);
+  const [hasMicClip, setHasMicClip] = useState(false);
   const [soundLevel, setSoundLevel] = useState(0);
   const [speakerOn, setSpeakerOn] = useState(true);
   const [audioRoute, setAudioRoute] = useState<NetfaceAudioRoute>('speaker');
@@ -113,6 +119,9 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
   const cleanup = useCallback(async () => {
     previewSuspendedRef.current = false;
     try {
+      stopNetfaceMicTest();
+    } catch {}
+    try {
       stopNetfaceSoundLevel();
     } catch {}
     try {
@@ -139,6 +148,8 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
     setErrorText('');
     setCameraReady(false);
     setMicTesting(false);
+    setMicPlaying(false);
+    setHasMicClip(false);
     setSoundLevel(0);
     setBtHint('');
 
@@ -213,6 +224,10 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
     const offRoute = onNetfaceAudioRouteChange((route) => {
       setAudioRoute(route);
     });
+    const offPlayback = onNetfaceMicPlaybackState((playing) => {
+      setMicPlaying(playing);
+      if (!playing) setSoundLevel(0);
+    });
     const offDevErr = onNetfaceDeviceException(() => {
       setErrorText(t('设备采集异常，请检查系统相机/麦克风占用或权限'));
     });
@@ -223,6 +238,7 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
       offFrame();
       offSound();
       offRoute();
+      offPlayback();
       offDevErr();
       sessionGenRef.current += 1;
       if (wasVisibleRef.current) {
@@ -276,10 +292,30 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
       setSoundLevel(0);
       muteNetfaceMicrophone(true);
       stopNetfaceSoundLevel();
+      setHasMicClip(true);
+      // Automatically play back the recorded clip so the user can hear their actual mic audio.
+      void playNetfaceMicTest().then((ok) => {
+        if (ok) setMicPlaying(true);
+      });
     } else {
+      stopNetfaceMicTest();
+      setMicPlaying(false);
       setMicTesting(true);
       muteNetfaceMicrophone(false);
       startNetfaceSoundLevel(100);
+    }
+  };
+
+  const toggleMicPlayback = () => {
+    if (initState !== 'ready' || micTesting) return;
+    if (micPlaying) {
+      stopNetfaceMicTest();
+      setMicPlaying(false);
+      setSoundLevel(0);
+    } else {
+      void playNetfaceMicTest().then((ok) => {
+        if (ok) setMicPlaying(true);
+      });
     }
   };
 
@@ -297,7 +333,7 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
     setNetfaceSpeakerRoute(next);
   };
 
-  const activeBars = micTesting ? Math.round((soundLevel / 100) * SOUND_BARS) : 0;
+  const activeBars = micTesting || micPlaying ? Math.round((soundLevel / 100) * SOUND_BARS) : 0;
   const isIos = Platform.OS === 'ios';
   const isDark = palette.name === 'dark';
   const sectionBg = isIos
@@ -315,9 +351,7 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
     <>
       <View style={styles.headerRow}>
         <Text style={[styles.title, { color: palette.label }]}>{t('检查麦克风 / 摄像头')}</Text>
-        <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-        </TouchableOpacity>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <View style={[styles.previewBox, { height: previewHeight }]}>
@@ -356,26 +390,56 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
       <View style={[styles.sectionBox, { backgroundColor: sectionBg }]}>
         <View style={styles.sectionTopRow}>
           <View style={styles.sectionTitleRow}>
-            {micTesting ? (
-              <View style={[styles.activeDot, { backgroundColor: palette.success }]} />
+            {micTesting || micPlaying ? (
+              <View
+                style={[
+                  styles.activeDot,
+                  { backgroundColor: micPlaying ? palette.tint : palette.success },
+                ]}
+              />
             ) : null}
             <Text style={[styles.sectionTitle, { color: palette.label }]}>{t('麦克风试麦')}</Text>
           </View>
-          <TouchableOpacity
-            style={[
-              styles.smallAction,
-              {
-                backgroundColor: micTesting ? palette.danger : palette.tint,
-                opacity: initState === 'ready' ? 1 : 0.45,
-              },
-            ]}
-            disabled={initState !== 'ready'}
-            onPress={toggleMicTest}
-          >
-            <Text style={{ color: palette.onTint, fontSize: 12, fontWeight: '800' }}>
-              {micTesting ? t('停止试麦') : t('开始试麦')}
-            </Text>
-          </TouchableOpacity>
+          <View style={styles.micActionRow}>
+            {hasMicClip && !micTesting && Platform.OS === 'ios' ? (
+              <TouchableOpacity
+                style={[
+                  styles.smallAction,
+                  {
+                    backgroundColor: micPlaying ? palette.tintSoft : routeBtnBg,
+                    opacity: initState === 'ready' ? 1 : 0.45,
+                  },
+                ]}
+                disabled={initState !== 'ready'}
+                onPress={toggleMicPlayback}
+              >
+                <Text
+                  style={{
+                    color: micPlaying ? palette.tint : palette.label,
+                    fontSize: 12,
+                    fontWeight: '700',
+                  }}
+                >
+                  {micPlaying ? t('停止回放') : t('回放试听')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              style={[
+                styles.smallAction,
+                {
+                  backgroundColor: micTesting ? palette.danger : palette.tint,
+                  opacity: initState === 'ready' ? 1 : 0.45,
+                },
+              ]}
+              disabled={initState !== 'ready'}
+              onPress={toggleMicTest}
+            >
+              <Text style={{ color: palette.onTint, fontSize: 12, fontWeight: '800' }}>
+                {micTesting ? t('停止试麦') : t('开始试麦')}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
         <View style={styles.meterRow}>
           {Array.from({ length: SOUND_BARS }, (_, i) => (
@@ -391,7 +455,15 @@ export default function NetfaceDeviceModal({ visible, onClose, onBusyChange }: P
           ))}
         </View>
         <Text style={[styles.sectionHint, { color: palette.labelTertiary }]}>
-          {micTesting ? t('请对着麦克风说话，观察音量变化') : t('点击开始试麦后，对着麦克风说话')}
+          {micTesting
+            ? Platform.OS === 'ios'
+              ? t('正在录音，点击「停止试麦」后将自动回放试听')
+              : t('请对着麦克风说话，观察音量变化')
+            : micPlaying
+              ? t('正在回放试麦录音，可切换下方听筒/外放对比效果')
+              : Platform.OS === 'ios'
+                ? t('点击开始试麦说话，停止后自动回放确认收音效果')
+                : t('点击开始试麦后，对着麦克风说话')}
         </Text>
       </View>
 
@@ -536,6 +608,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sectionTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  micActionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   activeDot: { width: 7, height: 7, borderRadius: 3.5, borderCurve: 'continuous' },
   sectionTitle: { fontSize: 13, fontFamily: fontFamily.system, fontWeight: '700' },
   sectionHint: { fontSize: 11, fontFamily: fontFamily.system, marginTop: 6 },

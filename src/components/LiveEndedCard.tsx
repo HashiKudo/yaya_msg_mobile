@@ -92,54 +92,54 @@ export const LiveEndedCard = React.memo(function LiveEndedCard({
 
   const cardInner = (
     <>
-      <View
-        style={[
-          styles.iconBadge,
-          isCompactCard && styles.iconBadgeCompact,
-          { backgroundColor: 'rgba(255,111,145,0.16)' },
-        ]}
-      >
-        <MaterialCommunityIcons
-          name="broadcast-off"
-          size={isCompactCard ? 26 : 30}
-          color={palette.tint}
-        />
-      </View>
-
-      <Text
-        style={[
-          styles.title,
-          isWideUnfolded && styles.titleWide,
-          { color: inkPrimary },
-        ]}
-      >
-        {title}
-      </Text>
-
-      {resolvedSubtitle ? (
-        <Text
+      <View style={styles.headerRow}>
+        <View
           style={[
-            styles.subtitle,
-            isWideUnfolded && styles.subtitleWide,
-            { color: inkSecondary },
+            styles.iconBadge,
+            isCompactCard && styles.iconBadgeCompact,
+            { backgroundColor: 'rgba(255,111,145,0.20)' },
           ]}
-          numberOfLines={2}
         >
-          {resolvedSubtitle}
-        </Text>
-      ) : null}
-
-      {metaParts.length > 0 ? (
-        <View style={[styles.metaPill, { backgroundColor: surfaceInset }]}>
-          <Text
-            style={[styles.metaText, { color: inkSecondary }]}
-            numberOfLines={1}
-            ellipsizeMode="middle"
-          >
-            {metaParts.join(' · ')}
-          </Text>
+          <MaterialCommunityIcons
+            name="broadcast-off"
+            size={isCompactCard ? 22 : 24}
+            color={palette.tint}
+          />
         </View>
-      ) : null}
+        <View style={styles.headerCopy}>
+          <View style={styles.headerTitleLine}>
+            <Text
+              style={[
+                styles.title,
+                isWideUnfolded && styles.titleWide,
+                { color: inkPrimary },
+              ]}
+              numberOfLines={1}
+            >
+              {title}
+            </Text>
+            {resolvedSubtitle ? (
+              <View style={[styles.typeTag, { backgroundColor: surfaceInset }]}>
+                <Text
+                  style={[styles.typeTagText, { color: inkSecondary }]}
+                  numberOfLines={1}
+                >
+                  {resolvedSubtitle}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          {metaParts.length > 0 ? (
+            <Text
+              style={[styles.metaLineText, { color: inkSecondary }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {metaParts.join(' · ')}
+            </Text>
+          ) : null}
+        </View>
+      </View>
 
       {topRows.length > 0 ? (
         <View
@@ -257,78 +257,90 @@ const styles = StyleSheet.create({
   },
   cardIos: {
     width: '100%',
-    alignItems: 'center',
+    alignItems: 'stretch',
     paddingHorizontal: 22,
     paddingVertical: 22,
-    gap: 10,
+    gap: 12,
   },
   card: {
     width: '100%',
-    alignItems: 'center',
+    alignItems: 'stretch',
     paddingHorizontal: 22,
     paddingVertical: 22,
     borderRadius: 30,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    gap: 10,
+    gap: 12,
   },
   cardWide: {
     paddingHorizontal: 28,
     paddingVertical: 26,
+    gap: 14,
+  },
+  headerRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 12,
   },
+  headerCopy: {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  headerTitleLine: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   iconBadge: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+    flexShrink: 0,
   },
   iconBadgeCompact: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
   },
   title: {
-    fontSize: 20,
-    lineHeight: 25,
+    fontSize: 19,
+    lineHeight: 24,
     fontFamily: fontFamily.system,
     fontWeight: '800',
-    textAlign: 'center',
+    textAlign: 'left',
     letterSpacing: -0.2,
   },
   titleWide: {
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 21,
+    lineHeight: 26,
   },
-  subtitle: {
-    fontSize: 14,
-    lineHeight: 20,
-    fontFamily: fontFamily.system,
-    fontWeight: '600',
-    textAlign: 'center',
-    paddingHorizontal: 4,
-  },
-  subtitleWide: {
-    fontSize: 15,
-    lineHeight: 21,
-  },
-  metaPill: {
-    maxWidth: '100%',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  typeTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: radii.pill,
     borderCurve: 'continuous',
   },
-  metaText: {
-    fontSize: 12.5,
-    lineHeight: 16,
+  typeTagText: {
+    fontSize: 11.5,
+    lineHeight: 14,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  metaLineText: {
+    fontSize: 13.5,
+    lineHeight: 18,
     fontFamily: fontFamily.system,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
-    textAlign: 'center',
+    textAlign: 'left',
   },
   rankBox: {
     width: '100%',

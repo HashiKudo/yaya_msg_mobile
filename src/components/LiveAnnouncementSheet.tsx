@@ -11,6 +11,7 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 
@@ -66,16 +67,7 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
                 </Text>
               </ScalePressable>
             ) : null}
-            <ScalePressable
-              onPress={onClose}
-              pressedScale={0.92}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityRole="button"
-              accessibilityLabel={t('关闭')}
-              style={[styles.iosCloseBtn, { backgroundColor: subtleFill }]}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-            </ScalePressable>
+            <LiquidGlassCloseButton onPress={onClose} />
           </View>
         </View>
 
@@ -178,14 +170,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: fontFamily.system,
     fontWeight: '700',
-  },
-  iosCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   iosBodyCard: {
     borderRadius: 18,

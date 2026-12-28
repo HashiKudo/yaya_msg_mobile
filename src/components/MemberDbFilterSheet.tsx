@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useDuoLayout } from '../hooks/useDuoLayout';
@@ -136,22 +137,7 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
             </Text>
           </View>
         </View>
-        <ScalePressable
-          pressedScale={0.92}
-          onPress={onClose}
-          style={[
-            isIos ? styles.closeBtnIos : styles.closeBtnAndroid,
-            { backgroundColor: isIos ? iosSubtleFill : palette.fill2 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel={t('关闭')}
-        >
-          <MaterialCommunityIcons
-            name="close"
-            size={18}
-            color={isIos ? palette.label : palette.labelSecondary}
-          />
-        </ScalePressable>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <ScrollView
@@ -329,22 +315,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
-  },
-  closeBtnIos: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnAndroid: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   scroll: {
     flexShrink: 1,

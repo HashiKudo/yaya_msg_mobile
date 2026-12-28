@@ -216,6 +216,17 @@ RCT_EXPORT_VIEW_PROPERTY(theme, NSString)
 RCT_EXPORT_VIEW_PROPERTY(grabberVisible, BOOL)
 @end
 
+@interface RCT_EXTERN_MODULE(NativeLiquidMenuTriggerManager, RCTViewManager)
+RCT_EXPORT_VIEW_PROPERTY(menuTitle, NSString)
+RCT_EXPORT_VIEW_PROPERTY(items, NSArray)
+RCT_EXPORT_VIEW_PROPERTY(theme, NSString)
+RCT_EXPORT_VIEW_PROPERTY(disabled, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(nativeGlass, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(glassCornerRadius, CGFloat)
+RCT_EXPORT_VIEW_PROPERTY(glassTintColor, UIColor)
+RCT_EXPORT_VIEW_PROPERTY(onSelectItem, RCTDirectEventBlock)
+@end
+
 @interface RCT_EXTERN_MODULE(NativeVoicePlayer, RCTEventEmitter)
 RCT_EXTERN_METHOD(play:(NSString *)urlString
                   headers:(NSDictionary * _Nullable)headers

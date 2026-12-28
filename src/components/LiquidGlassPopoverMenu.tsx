@@ -8,16 +8,18 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import Reanimated, {
   Easing,
+  Extrapolation,
+  interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -62,8 +64,127 @@ export interface LiquidGlassPopoverMenuProps {
   placement?: 'auto' | 'below' | 'above';
 }
 
-const OPEN_SPRING = { damping: 22, stiffness: 380, mass: 0.72 } as const;
-const CLOSE_DURATION_MS = 135;
+const OPEN_SPRING = { damping: 20, stiffness: 340, mass: 0.78 } as const;
+const CLOSE_DURATION_MS = 150;
+
+const PopoverMenuItemRow = React.memo(function PopoverMenuItemRow({
+  item,
+  index,
+  openAbove,
+  progressSV,
+  reduceMotion,
+  showSectionDivider,
+  dividerColor,
+  inkColor,
+  secondaryInk,
+  selectedBg,
+  pressedBg,
+  dangerPressedBg,
+  tintColor,
+  dangerColor,
+  onSelect,
+}: {
+  item: LiquidGlassPopoverMenuItem;
+  index: number;
+  openAbove: boolean;
+  progressSV: SharedValue<number>;
+  reduceMotion: boolean;
+  showSectionDivider: boolean;
+  dividerColor: string;
+  inkColor: string;
+  secondaryInk: string;
+  selectedBg: string;
+  pressedBg: string;
+  dangerPressedBg: string;
+  tintColor: string;
+  dangerColor: string;
+  onSelect: (item: LiquidGlassPopoverMenuItem) => void;
+}) {
+  const staggerStart = Math.min(0.32, index * 0.045);
+  const staggerEnd = Math.min(0.95, staggerStart + 0.55);
+  const dir = openAbove ? 1 : -1;
+
+  const itemAnimStyle = useAnimatedStyle(() => {
+    if (reduceMotion) {
+      return { opacity: 1, transform: [{ translateY: 0 }] };
+    }
+    const p = progressSV.value;
+    const opacity = interpolate(p, [staggerStart, staggerEnd], [0, 1], Extrapolation.CLAMP);
+    const ty = interpolate(p, [staggerStart, staggerEnd], [dir * 6, 0], Extrapolation.CLAMP);
+    return {
+      opacity,
+      transform: [{ translateY: ty }],
+    };
+  }, [dir, reduceMotion, staggerEnd, staggerStart]);
+
+  const itemColor = item.danger
+    ? dangerColor
+    : item.tint
+      ? tintColor
+      : inkColor;
+
+  return (
+    <Reanimated.View style={itemAnimStyle}>
+      {showSectionDivider ? (
+        <View style={[styles.sectionDivider, { backgroundColor: dividerColor }]} />
+      ) : null}
+      <Pressable
+        disabled={item.disabled || item.loading}
+        onPress={() => onSelect(item)}
+        accessibilityRole="menuitem"
+        accessibilityLabel={item.label}
+        accessibilityState={{ selected: !!item.selected, disabled: !!item.disabled }}
+        style={({ pressed }) => [
+          styles.row,
+          item.selected && { backgroundColor: selectedBg },
+          pressed && {
+            backgroundColor: item.danger ? dangerPressedBg : pressedBg,
+            transform: [{ scale: 0.985 }],
+          },
+          item.disabled && styles.rowDisabled,
+        ]}
+      >
+        {item.icon ? (
+          <View style={styles.leadingIcon}>
+            {item.loading ? (
+              <ActivityIndicator size="small" color={itemColor} />
+            ) : (
+              <MaterialCommunityIcons name={item.icon as any} size={18} color={itemColor} />
+            )}
+          </View>
+        ) : item.loading ? (
+          <View style={styles.leadingIcon}>
+            <ActivityIndicator size="small" color={itemColor} />
+          </View>
+        ) : null}
+
+        <View style={styles.labelCol}>
+          <Text
+            style={[
+              styles.rowLabel,
+              { color: itemColor },
+              item.selected && styles.rowLabelSelected,
+            ]}
+            numberOfLines={1}
+          >
+            {item.label}
+          </Text>
+          {item.subtitle ? (
+            <Text style={[styles.rowSubtitle, { color: secondaryInk }]} numberOfLines={1}>
+              {item.subtitle}
+            </Text>
+          ) : null}
+        </View>
+
+        {item.selected ? (
+          <View style={styles.checkWrap}>
+            <MaterialCommunityIcons name="check" size={17} color={inkColor} />
+          </View>
+        ) : null}
+      </Pressable>
+    </Reanimated.View>
+  );
+});
 
 /**
  * Helper to measure a View ref's window rect for anchoring a LiquidGlassPopoverMenu.
@@ -119,14 +240,17 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
   const stageInsets = computeDuoStageInsets(duo, dockVisible);
   const { reduceMotion } = useAccessibilityPrefs();
 
+  const isIos = Platform.OS === 'ios';
   const [mounted, setMounted] = useState(visible);
   const [measuredH, setMeasuredH] = useState(0);
   const closingRef = useRef(false);
 
-  // Start at 0.02 on iOS so UIGlassEffect performs its initial backdrop pass on frame 0.
-  const initialOpacity = Platform.OS === 'ios' ? 0.02 : 0;
+  // On iOS 26/27, NEVER animate opacity < 1 on an ancestor of LiquidGlassView:
+  // offscreen group compositing disables live UIGlassEffect backdrop refraction.
+  // Instead, morph/swell the glass shell smoothly out of the trigger button's edge
+  // while staggering the inner menu items into focus inside the already-refracting glass.
   const progressSV = useSharedValue(visible ? 1 : 0);
-  const opacitySV = useSharedValue(visible ? 1 : initialOpacity);
+  const androidOpacitySV = useSharedValue(visible ? 1 : 0);
 
   useEffect(() => {
     if (visible) {
@@ -134,33 +258,34 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
       setMounted(true);
       if (reduceMotion) {
         progressSV.value = 1;
-        opacitySV.value = 1;
+        androidOpacitySV.value = 1;
       } else {
-        progressSV.value = 0;
-        opacitySV.value = initialOpacity;
         progressSV.value = withSpring(1, OPEN_SPRING);
-        opacitySV.value = withTiming(1, { duration: 120, easing: Easing.out(Easing.cubic) });
+        androidOpacitySV.value = withTiming(1, {
+          duration: 120,
+          easing: Easing.out(Easing.cubic),
+        });
       }
     } else if (mounted) {
       if (reduceMotion) {
         progressSV.value = 0;
-        opacitySV.value = 0;
+        androidOpacitySV.value = 0;
         setMounted(false);
       } else {
-        progressSV.value = withTiming(0, {
-          duration: CLOSE_DURATION_MS,
-          easing: Easing.in(Easing.cubic),
-        });
-        opacitySV.value = withTiming(
+        progressSV.value = withTiming(
           0,
-          { duration: CLOSE_DURATION_MS, easing: Easing.in(Easing.cubic) },
+          { duration: CLOSE_DURATION_MS, easing: Easing.out(Easing.cubic) },
           (finished) => {
             if (finished) runOnJS(setMounted)(false);
           },
         );
+        androidOpacitySV.value = withTiming(0, {
+          duration: CLOSE_DURATION_MS,
+          easing: Easing.out(Easing.cubic),
+        });
       }
     }
-  }, [initialOpacity, mounted, opacitySV, progressSV, reduceMotion, visible]);
+  }, [androidOpacitySV, mounted, progressSV, reduceMotion, visible]);
 
   const finishClose = useCallback(() => {
     setMounted(false);
@@ -175,18 +300,23 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
       finishClose();
       return;
     }
-    progressSV.value = withTiming(0, {
-      duration: CLOSE_DURATION_MS,
-      easing: Easing.in(Easing.cubic),
-    });
-    opacitySV.value = withTiming(
+    progressSV.value = withTiming(
       0,
-      { duration: CLOSE_DURATION_MS, easing: Easing.in(Easing.cubic) },
+      { duration: CLOSE_DURATION_MS, easing: Easing.out(Easing.cubic) },
       (finished) => {
         if (finished) runOnJS(finishClose)();
       },
     );
-  }, [finishClose, opacitySV, progressSV, reduceMotion]);
+    androidOpacitySV.value = withTiming(0, {
+      duration: CLOSE_DURATION_MS,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [androidOpacitySV, finishClose, progressSV, reduceMotion]);
+
+  const handleSelectItem = useCallback((item: LiquidGlassPopoverMenuItem) => {
+    if (closingRef.current) return;
+    item.onPress();
+  }, []);
 
   const screenW = Math.max(320, duo.width);
   const screenH = Math.max(480, duo.height);
@@ -199,13 +329,14 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
   const estItemCount = Math.max(1, items.length);
   const estHeight = Math.min(
     effectiveMaxH,
-    measuredH > 0 ? measuredH : estItemCount * 48 + (title || subtitle || header ? 44 : 12),
+    measuredH > 0 ? measuredH : estItemCount * 44 + (title || subtitle || header ? 46 : 14),
   );
 
   let menuLeft = (screenW - clampedWidth) / 2;
   let menuTop = Math.max(safeTop, (screenH - estHeight) / 2);
   let originXRatio = 0; // -1 left, 0 center, +1 right
   let originYRatio = -0.35; // -1 top, 0 center, +1 bottom
+  let openAbove = false;
 
   if (anchor) {
     if (align === 'left') {
@@ -219,7 +350,7 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
 
     const spaceBelow = screenH - safeBottom - (anchor.y + anchor.height + 6);
     const spaceAbove = anchor.y - 6 - safeTop;
-    const openAbove =
+    openAbove =
       placement === 'above' ||
       (placement === 'auto' && spaceBelow < estHeight && spaceAbove > spaceBelow);
 
@@ -237,39 +368,86 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
     const anchorCenterX = anchor.x + anchor.width / 2;
     const menuCenterX = menuLeft + clampedWidth / 2;
     const normX = clampedWidth > 0 ? (anchorCenterX - menuCenterX) / (clampedWidth / 2) : 0;
-    originXRatio = Math.max(-0.85, Math.min(0.85, normX));
+    originXRatio = Math.max(-0.88, Math.min(0.88, normX));
   }
 
   const halfW = clampedWidth / 2;
   const halfH = estHeight / 2;
+  // Swell smoothly from the trigger button's proportions (liquid morph feel)
+  // down to 0.02 at p=0 so closing retracts cleanly with zero residual glass speck.
+  const morphAnchorScaleX = anchor ? Math.max(0.32, Math.min(0.96, anchor.width / clampedWidth)) : 0.35;
+  const morphAnchorScaleY = anchor ? Math.max(0.14, Math.min(0.42, anchor.height / Math.max(44, estHeight))) : 0.22;
+  const detachOffset = anchor ? (openAbove ? 8 : -8) : openAbove ? 10 : -10;
 
   const popoverAnimStyle = useAnimatedStyle(() => {
     const p = progressSV.value;
-    const scale = 0.28 + 0.72 * p;
-    const tx = originXRatio * halfW * (1 - scale);
-    const ty = originYRatio * halfH * (1 - scale);
+    const clampedP = Math.max(0, p);
+    const scaleX = interpolate(
+      clampedP,
+      [0, 0.14, 1],
+      [0.02, morphAnchorScaleX, 1],
+      Extrapolation.EXTEND,
+    );
+    const scaleY = interpolate(
+      clampedP,
+      [0, 0.12, 1],
+      [0.02, morphAnchorScaleY, 1],
+      Extrapolation.EXTEND,
+    );
+    const safeScaleX = Math.max(0.01, scaleX);
+    const safeScaleY = Math.max(0.01, scaleY);
+    const tx = originXRatio * halfW * (1 - safeScaleX);
+    const ty =
+      originYRatio * halfH * (1 - safeScaleY) +
+      interpolate(clampedP, [0, 1], [detachOffset, 0], Extrapolation.CLAMP);
+
+    if (isIos) {
+      return {
+        transform: [{ translateX: tx }, { translateY: ty }, { scaleX: safeScaleX }, { scaleY: safeScaleY }],
+      };
+    }
     return {
-      opacity: opacitySV.value,
-      transform: [{ translateX: tx }, { translateY: ty }, { scale }],
+      opacity: androidOpacitySV.value,
+      transform: [{ translateX: tx }, { translateY: ty }, { scaleX: safeScaleX }, { scaleY: safeScaleY }],
     };
-  }, [halfW, halfH, originXRatio, originYRatio]);
+  }, [
+    androidOpacitySV,
+    detachOffset,
+    halfH,
+    halfW,
+    isIos,
+    morphAnchorScaleX,
+    morphAnchorScaleY,
+    originXRatio,
+    originYRatio,
+  ]);
+
+  const headerAnimStyle = useAnimatedStyle(() => {
+    if (reduceMotion) return { opacity: 1 };
+    return {
+      opacity: interpolate(progressSV.value, [0.08, 0.45], [0, 1], Extrapolation.CLAMP),
+    };
+  }, [reduceMotion]);
 
   if (!mounted) return null;
 
-  const isIos = Platform.OS === 'ios';
   const inkColor = isIos ? (PlatformColor('label') as unknown as string) : palette.label;
   const secondaryInk = isIos
     ? (PlatformColor('secondaryLabel') as unknown as string)
     : palette.labelSecondary;
-  const dividerColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.10)';
-  const selectedRowBg = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.06)';
+  const dividerColor = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.09)';
+  const selectedRowBg = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.075)';
+  const pressedRowBg = isDark ? 'rgba(255,255,255,0.20)' : 'rgba(15,23,42,0.10)';
+  const dangerPressedBg = isDark ? 'rgba(255,59,48,0.20)' : 'rgba(255,59,48,0.10)';
 
   const menuBody = (
     <GlassBackdropProvider>
       {header ? (
-        <View style={[styles.headerWrap, { borderBottomColor: dividerColor }]}>{header}</View>
+        <Reanimated.View style={[styles.headerWrap, { borderBottomColor: dividerColor }, headerAnimStyle]}>
+          {header}
+        </Reanimated.View>
       ) : title || subtitle ? (
-        <View style={[styles.headerWrap, { borderBottomColor: dividerColor }]}>
+        <Reanimated.View style={[styles.headerWrap, { borderBottomColor: dividerColor }, headerAnimStyle]}>
           {title ? (
             <Text style={[styles.headerTitle, { color: secondaryInk }]} numberOfLines={1}>
               {title}
@@ -280,79 +458,37 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
               {subtitle}
             </Text>
           ) : null}
-        </View>
+        </Reanimated.View>
       ) : null}
 
       <ScrollView
         bounces={false}
         showsVerticalScrollIndicator={false}
-        style={{ maxHeight: effectiveMaxH - (title || subtitle || header ? 44 : 0) }}
+        style={{ maxHeight: effectiveMaxH - (title || subtitle || header ? 46 : 0) }}
         contentContainerStyle={styles.listContent}
       >
         {items.map((item, idx) => {
-          const itemColor = item.danger
-            ? palette.danger
-            : item.selected || item.tint
-              ? palette.tint
-              : inkColor;
+          const prev = idx > 0 ? items[idx - 1] : null;
+          const showSectionDivider = Boolean(idx > 0 && item.danger && !prev?.danger);
           return (
-            <TouchableOpacity
+            <PopoverMenuItemRow
               key={item.key}
-              disabled={item.disabled || item.loading}
-              activeOpacity={0.62}
-              onPress={() => {
-                if (closingRef.current) return;
-                item.onPress();
-              }}
-              accessibilityRole="menuitem"
-              accessibilityLabel={item.label}
-              accessibilityState={{ selected: !!item.selected, disabled: !!item.disabled }}
-              style={[
-                styles.row,
-                idx > 0 && {
-                  borderTopWidth: StyleSheet.hairlineWidth,
-                  borderTopColor: dividerColor,
-                },
-                item.selected && { backgroundColor: selectedRowBg },
-                item.disabled && styles.rowDisabled,
-              ]}
-            >
-              {item.icon ? (
-                <View style={styles.leadingIcon}>
-                  {item.loading ? (
-                    <ActivityIndicator size="small" color={itemColor} />
-                  ) : (
-                    <MaterialCommunityIcons name={item.icon as any} size={19} color={itemColor} />
-                  )}
-                </View>
-              ) : item.loading ? (
-                <View style={styles.leadingIcon}>
-                  <ActivityIndicator size="small" color={itemColor} />
-                </View>
-              ) : null}
-
-              <View style={styles.labelCol}>
-                <Text
-                  style={[
-                    styles.rowLabel,
-                    { color: itemColor },
-                    item.selected && styles.rowLabelSelected,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {item.label}
-                </Text>
-                {item.subtitle ? (
-                  <Text style={[styles.rowSubtitle, { color: secondaryInk }]} numberOfLines={1}>
-                    {item.subtitle}
-                  </Text>
-                ) : null}
-              </View>
-
-              {item.selected ? (
-                <MaterialCommunityIcons name="check" size={18} color={palette.tint} />
-              ) : null}
-            </TouchableOpacity>
+              item={item}
+              index={idx}
+              openAbove={openAbove}
+              progressSV={progressSV}
+              reduceMotion={reduceMotion}
+              showSectionDivider={showSectionDivider}
+              dividerColor={dividerColor}
+              inkColor={inkColor}
+              secondaryInk={secondaryInk}
+              selectedBg={selectedRowBg}
+              pressedBg={pressedRowBg}
+              dangerPressedBg={dangerPressedBg}
+              tintColor={palette.tint}
+              dangerColor={palette.danger}
+              onSelect={handleSelectItem}
+            />
           );
         })}
       </ScrollView>
@@ -397,7 +533,7 @@ export const LiquidGlassPopoverMenu = React.memo(function LiquidGlassPopoverMenu
             <LiquidGlassView
               variant="regular"
               interactive={false}
-              borderRadius={24}
+              borderRadius={22}
               style={styles.iosGlassSurface}
             >
               {menuBody}
@@ -428,11 +564,11 @@ const styles = StyleSheet.create({
   },
   popoverShell: {
     position: 'absolute',
-    borderRadius: 24,
+    borderRadius: 22,
     borderCurve: 'continuous',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.2,
-    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 14 },
+    shadowOpacity: 0.22,
+    shadowRadius: 28,
     elevation: 14,
   },
   iosGlassSurface: {
@@ -441,19 +577,19 @@ const styles = StyleSheet.create({
   },
   androidSurface: {
     width: '100%',
-    borderRadius: 24,
+    borderRadius: 22,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
   headerWrap: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 10,
+    paddingHorizontal: 14,
+    paddingTop: 11,
+    paddingBottom: 9,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   headerTitle: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },
@@ -465,18 +601,26 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   listContent: {
-    paddingVertical: 4,
+    padding: 6,
+    gap: 2,
+  },
+  sectionDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 10,
+    marginVertical: 4,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minHeight: 46,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
+    minHeight: 42,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 14,
+    borderCurve: 'continuous',
   },
   leadingIcon: {
-    width: 22,
+    width: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -485,7 +629,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   rowLabel: {
-    fontSize: 15.5,
+    fontSize: 15,
     fontFamily: fontFamily.system,
     fontWeight: '500',
   },
@@ -497,6 +641,11 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '400',
     marginTop: 1,
+  },
+  checkWrap: {
+    width: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rowDisabled: {
     opacity: 0.42,

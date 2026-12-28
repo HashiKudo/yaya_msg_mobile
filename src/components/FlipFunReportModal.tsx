@@ -18,6 +18,7 @@ import Reanimated, {
 } from 'react-native-reanimated';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
 import { NetworkImage } from './NetworkImage';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
@@ -1141,16 +1142,7 @@ function FlipFunReportModal({
               ? t('{name} · 翻牌档案', { name: scopedMemberName })
               : t('翻牌趣味档案')}
           </Text>
-          <ScalePressable
-            pressedScale={0.92}
-            onPress={onClose}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel={t('关闭')}
-            style={[styles.iosCloseBtn, { backgroundColor: iosSubtleFill }]}
-          >
-            <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-          </ScalePressable>
+          <LiquidGlassCloseButton onPress={onClose} />
         </View>
         <View style={styles.iosReportStack}>{reportBody}</View>
       </IosLiquidSheet>
@@ -1474,14 +1466,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '800',
     flex: 1,
-  },
-  iosCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   iosReportStack: {
     gap: 12,

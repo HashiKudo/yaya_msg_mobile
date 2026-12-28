@@ -18,9 +18,15 @@ import {
   VerticalBarActionContext,
 } from './DockPortal';
 import { type TabBarItem } from './AppTabBar';
+import {
+  NativeLiquidMenuTrigger,
+  type NativeLiquidMenuItem,
+  type NativeLiquidMenuTriggerProps,
+} from './NativeLiquidMenu';
 import { ScalePressable } from './Motion';
 import { useDuoLayout } from '../hooks/useDuoLayout';
 import { triggerDuoSelectionHaptic } from '../native/DuoLayout';
+import { useI18n } from '../i18n';
 import { usePalette } from '../theme';
 
 const BAR_PAD = 4;
@@ -48,8 +54,86 @@ function flattenActionElements(node: React.ReactNode): React.ReactElement[] {
   return out;
 }
 
-function countActionElements(node: React.ReactNode): number {
-  return flattenActionElements(node).length;
+function isNativeMenuTriggerElement(el: React.ReactElement): boolean {
+  const t = el.type as { isNativeLiquidMenuTrigger?: boolean; displayName?: string } | undefined;
+  return Boolean(t?.isNativeLiquidMenuTrigger || t?.displayName === 'NativeLiquidMenuTrigger');
+}
+
+function inspectActionProps(node: React.ReactNode): {
+  label?: string;
+  icon?: string;
+  active?: boolean;
+  disabled?: boolean;
+  danger?: boolean;
+  onPress?: () => void;
+} {
+  if (!React.isValidElement(node)) return {};
+  const props = node.props as Record<string, any>;
+  const label =
+    typeof props.label === 'string' && props.label.trim()
+      ? props.label.trim()
+      : typeof props.accessibilityLabel === 'string' && props.accessibilityLabel.trim()
+        ? props.accessibilityLabel.trim()
+        : undefined;
+  const icon = typeof props.icon === 'string' ? props.icon : undefined;
+  const active = Boolean(props.active);
+  const disabled = Boolean(props.disabled || props.loading);
+  const danger = Boolean(props.danger || icon === 'trash-can-outline' || icon === 'delete-outline');
+  const onPress = typeof props.onPress === 'function' ? (props.onPress as () => void) : undefined;
+  if (!label && !icon && !onPress && props.children) {
+    const inner = inspectActionProps(props.children);
+    return {
+      label: label ?? inner.label,
+      icon: icon ?? inner.icon,
+      active: active || inner.active,
+      disabled: disabled || inner.disabled,
+      danger: danger || inner.danger,
+      onPress: onPress ?? inner.onPress,
+    };
+  }
+  return { label, icon, active, disabled, danger, onPress };
+}
+
+function extractOverflowMenuItem(
+  el: React.ReactElement,
+  index: number,
+  fallbackLabel: string,
+): { item: NativeLiquidMenuItem; active: boolean } {
+  if (isNativeMenuTriggerElement(el)) {
+    const props = el.props as NativeLiquidMenuTriggerProps;
+    const inner = inspectActionProps(props.children);
+    const label =
+      props.overflowLabel ||
+      props.menuTitle ||
+      props.accessibilityLabel ||
+      inner.label ||
+      fallbackLabel;
+    return {
+      item: {
+        key: String(el.key ?? `overflow-menu-${index}`),
+        label,
+        icon: props.overflowIcon || inner.icon,
+        disabled: props.disabled,
+        children: props.items,
+      },
+      active: Boolean(inner.active || props.items?.some((it) => it.selected && it.key !== 'ALL')),
+    };
+  }
+
+  const info = inspectActionProps(el);
+  const label = info.label || fallbackLabel;
+  return {
+    item: {
+      key: String(el.key ?? `overflow-${index}`),
+      label,
+      icon: info.icon,
+      selected: Boolean(info.active && !info.danger),
+      danger: info.danger,
+      disabled: info.disabled,
+      onPress: info.onPress,
+    },
+    active: Boolean(info.active),
+  };
 }
 
 const VerticalTabCell = React.memo(function VerticalTabCell({
@@ -127,6 +211,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
 }) {
   const palette = usePalette();
   const isDark = palette.name === 'dark';
+  const { t } = useI18n();
   const duo = useDuoLayout();
   const { verticalBar, railPlacement, topBarInsets } = duo;
 
@@ -145,128 +230,282 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   // Align top of vertical bar with FloatingTabHeader when there is no top-right camera/status bar (outer landscape),
   // while strictly honoring verticalBar.y pushed down by an expanded Dynamic Island / Live Activity.
   const barTop = Math.max(verticalBar.y, topBarInsets.top + 8);
-  const barHeight = Math.max(96, verticalBar.height - (barTop - verticalBar.y));
+  const maxVisibleBarH = Math.max(
+    96,
+    (duo.height || verticalBar.height) - barTop - Math.max(duo.safeInsets.bottom, 12),
+  );
+  const rawBarH = Math.max(96, verticalBar.height - (barTop - verticalBar.y));
+  const barHeight = Math.min(rawBarH, maxVisibleBarH);
   const innerSize = barWidth - BAR_PAD * 2;
-  const separatedToolbarItems = useMemo(
-    () => (activeToolbar?.separate ? flattenActionElements(activeToolbar.node) : []),
+  const allToolbarItems = useMemo(
+    () => (activeToolbar ? flattenActionElements(activeToolbar.node) : []),
     [activeToolbar],
   );
   const useSeparateToolbarCircles = Boolean(
-    activeToolbar?.separate && separatedToolbarItems.length > 0,
+    activeToolbar?.separate && allToolbarItems.length > 0,
   );
-  const toolbarCount = hasToolbar
-    ? Math.max(
-        1,
-        useSeparateToolbarCircles
-          ? separatedToolbarItems.length
-          : countActionElements(activeToolbar?.node),
-      )
-    : 0;
   const baseBtnSize = Math.min(innerSize, 42);
-  // Reserve actual bottom tab capsule height so expanded Dynamic Island only compresses gaps
-  // when space is genuinely insufficient — and never overflows past the bottom edge on compact heights.
-  const minTabReserve =
-    !hiddenTabs && items.length > 0 ? items.length * 32 + BAR_PAD * 2 : 0;
-  const idealTabReserve =
-    !hiddenTabs && items.length > 0
-      ? duo.isCompact && duo.isLandscape
-        ? 236
-        : items.length * 48 + 16
-      : 0;
-  const tabCapsuleReserve =
-    !hiddenTabs && items.length > 0
-      ? Math.min(idealTabReserve, Math.max(minTabReserve, Math.floor(barHeight * 0.56)))
-      : 0;
-  const availableTopSpace = Math.max(56, barHeight - tabCapsuleReserve - 8);
-  const topGroupCount =
-    (backAction ? 1 : 0) +
-    (hasModeAction ? 1 : 0) +
-    (hasToolbar ? (useSeparateToolbarCircles ? separatedToolbarItems.length : 1) : 0);
   const backButtonSize = barWidth;
   const modeButtonHeight = hasModeAction ? barWidth : 0;
 
-  const fullToolbarH = hasToolbar
-    ? useSeparateToolbarCircles
-      ? separatedToolbarItems.length * barWidth
-      : Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 4 + BAR_PAD * 2)
-    : 0;
-  const neededFullH =
-    (backAction ? backButtonSize : 0) +
-    modeButtonHeight +
-    fullToolbarH +
-    Math.max(0, topGroupCount - 1) * 14;
+  // Strictly reserve the full height of the bottom vertical tab bar + clean breathing room FIRST
+  // so expanded Dynamic Island OR short outer-landscape height NEVER allows toolbar buttons to
+  // collide with the tab bar. When iOS 27's native vertical UITabBar is rendering the tabs
+  // (`hideTabsForNative`), reserve its actual fixed vertical footprint (~54pt/tab + capsule pad)
+  // rather than the smaller JS cell size.
+  const tabCount = !hiddenTabs && items.length > 0 ? items.length : 0;
+  const comfortableCellSize = Math.max(innerSize, 44);
+  const jsTabReserve = tabCount > 0 ? tabCount * comfortableCellSize + BAR_PAD * 2 : 0;
+  const nativeTabReserve =
+    tabCount > 0 ? Math.max(barWidth * tabCount + 16, tabCount * 54 + 24) : 0;
+  const comfortableTabReserve = hideTabsForNative ? nativeTabReserve : jsTabReserve;
+  const minGroupSeparation = tabCount > 0 ? 20 : 0;
+  const topBudget = Math.max(0, barHeight - comfortableTabReserve - minGroupSeparation);
 
-  const tightToolbarH = hasToolbar
-    ? useSeparateToolbarCircles
-      ? separatedToolbarItems.length * barWidth
-      : Math.max(barWidth, toolbarCount * baseBtnSize + Math.max(0, toolbarCount - 1) * 2 + 6)
-    : 0;
-  const neededTightH =
-    (backAction ? backButtonSize : 0) +
-    modeButtonHeight +
-    tightToolbarH +
-    Math.max(0, topGroupCount - 1) * 8;
+  const preferredGap = 14;
+  const compactGap = 12;
+  const toolbarItemGap = 4;
+  const toolbarPadV = BAR_PAD;
 
-  const needsGapCompression = neededFullH > availableTopSpace;
-  const needsExtremeFit = hasToolbar && toolbarCount > 1 && neededTightH > availableTopSpace;
-  const topGroupGap = needsExtremeFit ? 6 : needsGapCompression ? 8 : 14;
-  const toolbarItemGap = needsExtremeFit ? 1 : needsGapCompression ? 2 : 4;
-  const toolbarPadV = needsExtremeFit ? 2 : needsGapCompression ? 3 : BAR_PAD;
+  const fixedPreferredH =
+    (backAction ? backButtonSize + preferredGap : 0) +
+    (hasModeAction ? modeButtonHeight + preferredGap : 0);
+  const fixedCompactH =
+    (backAction ? backButtonSize + compactGap : 0) +
+    (hasModeAction ? modeButtonHeight + compactGap : 0);
 
-  const availForToolbarBody = Math.max(
-    barWidth,
-    availableTopSpace -
-      (backAction ? backButtonSize : 0) -
-      modeButtonHeight -
-      Math.max(0, topGroupCount - 1) * topGroupGap,
-  );
-  const resolvedBtnSize =
-    needsExtremeFit && !useSeparateToolbarCircles
-      ? Math.min(
-          baseBtnSize,
-          Math.max(
-            30,
-            Math.floor(
-              (availForToolbarBody - toolbarPadV * 2 - Math.max(0, toolbarCount - 1) * toolbarItemGap) /
-                toolbarCount,
-            ),
+  const availForToolbarCompact = Math.max(0, topBudget - fixedCompactH);
+  const singleCapsuleMaxSlots = !hasToolbar
+    ? 0
+    : availForToolbarCompact < barWidth
+      ? 1
+      : Math.max(
+          1,
+          Math.floor(
+            (availForToolbarCompact - toolbarPadV * 2 + toolbarItemGap) /
+              (baseBtnSize + toolbarItemGap),
           ),
+        );
+  const separateCirclesMaxSlots = !hasToolbar
+    ? 0
+    : availForToolbarCompact < backButtonSize
+      ? 1
+      : Math.max(
+          1,
+          Math.floor((availForToolbarCompact + compactGap) / (backButtonSize + compactGap)),
+        );
+
+  // In iOS grouped mode, any NativeLiquidMenuTrigger or overflow `•••` splits into its own
+  // circular `barWidth` native glass button below the regular capsule. Account for that exact
+  // height BEFORE deciding how many regular actions stay visible so the toolbar NEVER collides
+  // with the bottom 4-tab bar (even when Dynamic Island expands for Live Activities).
+  const { visibleToolbarItems, needsOverflowCollapse, overflowMenuItems, hasActiveOverflow } =
+    useMemo(() => {
+      if (!hasToolbar) {
+        return {
+          visibleToolbarItems: [] as React.ReactElement[],
+          needsOverflowCollapse: false,
+          overflowMenuItems: [] as NativeLiquidMenuItem[],
+          hasActiveOverflow: false,
+        };
+      }
+
+      const buildOverflow = (hidden: React.ReactElement[]) => {
+        const extracted = hidden.map((el, idx) => extractOverflowMenuItem(el, idx, t('更多')));
+        return {
+          overflowMenuItems: extracted.map((e) => e.item),
+          hasActiveOverflow: extracted.some((e) => e.active),
+        };
+      };
+
+      if (useSeparateToolbarCircles) {
+        if (allToolbarItems.length <= separateCirclesMaxSlots) {
+          return {
+            visibleToolbarItems: allToolbarItems,
+            needsOverflowCollapse: false,
+            overflowMenuItems: [] as NativeLiquidMenuItem[],
+            hasActiveOverflow: false,
+          };
+        }
+        const keepCount = Math.max(0, separateCirclesMaxSlots - 1);
+        return {
+          visibleToolbarItems: allToolbarItems.slice(0, keepCount),
+          needsOverflowCollapse: true,
+          ...buildOverflow(allToolbarItems.slice(keepCount)),
+        };
+      }
+
+      if (Platform.OS === 'ios') {
+        const allReg = allToolbarItems.filter((el) => !isNativeMenuTriggerElement(el));
+        const allMenu = allToolbarItems.filter(isNativeMenuTriggerElement);
+        const calcGroupedSplitHeight = (regCount: number, menuCircleCount: number) => {
+          const regH =
+            regCount > 0
+              ? Math.max(
+                  barWidth,
+                  regCount * baseBtnSize +
+                    Math.max(0, regCount - 1) * toolbarItemGap +
+                    toolbarPadV * 2,
+                )
+              : 0;
+          return (
+            regH +
+            (regH > 0 && menuCircleCount > 0 ? compactGap : 0) +
+            menuCircleCount * barWidth +
+            Math.max(0, menuCircleCount - 1) * compactGap
+          );
+        };
+
+        if (allMenu.length === 0 && allToolbarItems.length <= singleCapsuleMaxSlots) {
+          return {
+            visibleToolbarItems: allToolbarItems,
+            needsOverflowCollapse: false,
+            overflowMenuItems: [] as NativeLiquidMenuItem[],
+            hasActiveOverflow: false,
+          };
+        }
+
+        if (allMenu.length > 0 && calcGroupedSplitHeight(allReg.length, allMenu.length) <= availForToolbarCompact) {
+          return {
+            visibleToolbarItems: allToolbarItems,
+            needsOverflowCollapse: false,
+            overflowMenuItems: [] as NativeLiquidMenuItem[],
+            hasActiveOverflow: false,
+          };
+        }
+
+        // Collapse tail items into a single `•••` circle; find the largest prefix of regular
+        // items (plus any leading menu items that fit) whose split height stays <= availForToolbarCompact.
+        let keepCount = Math.max(0, allToolbarItems.length - 1);
+        while (keepCount > 0) {
+          const prefix = allToolbarItems.slice(0, keepCount);
+          const regCount = prefix.filter((el) => !isNativeMenuTriggerElement(el)).length;
+          const menuCount = prefix.length - regCount;
+          if (calcGroupedSplitHeight(regCount, menuCount + 1) <= availForToolbarCompact) {
+            break;
+          }
+          keepCount -= 1;
+        }
+        return {
+          visibleToolbarItems: allToolbarItems.slice(0, keepCount),
+          needsOverflowCollapse: true,
+          ...buildOverflow(allToolbarItems.slice(keepCount)),
+        };
+      }
+
+      if (allToolbarItems.length <= singleCapsuleMaxSlots) {
+        return {
+          visibleToolbarItems: allToolbarItems,
+          needsOverflowCollapse: false,
+          overflowMenuItems: [] as NativeLiquidMenuItem[],
+          hasActiveOverflow: false,
+        };
+      }
+      const keepCount = Math.max(0, singleCapsuleMaxSlots - 1);
+      return {
+        visibleToolbarItems: allToolbarItems.slice(0, keepCount),
+        needsOverflowCollapse: true,
+        ...buildOverflow(allToolbarItems.slice(keepCount)),
+      };
+    }, [
+      allToolbarItems,
+      availForToolbarCompact,
+      barWidth,
+      baseBtnSize,
+      compactGap,
+      hasToolbar,
+      separateCirclesMaxSlots,
+      singleCapsuleMaxSlots,
+      t,
+      toolbarItemGap,
+      toolbarPadV,
+      useSeparateToolbarCircles,
+    ]);
+
+  const displayedToolbarSlots = hasToolbar
+    ? Math.max(1, visibleToolbarItems.length + (needsOverflowCollapse ? 1 : 0))
+    : 0;
+  const toolbarCount = displayedToolbarSlots;
+
+  const hasGroupedMenuSplit =
+    Platform.OS === 'ios' &&
+    hasToolbar &&
+    !useSeparateToolbarCircles &&
+    (needsOverflowCollapse || visibleToolbarItems.some(isNativeMenuTriggerElement));
+  const groupedRegularItems = hasGroupedMenuSplit
+    ? visibleToolbarItems.filter((el) => !isNativeMenuTriggerElement(el))
+    : visibleToolbarItems;
+  const groupedMenuItems = hasGroupedMenuSplit
+    ? visibleToolbarItems.filter(isNativeMenuTriggerElement)
+    : [];
+  const groupedMenuCircleCount =
+    groupedMenuItems.length + (hasGroupedMenuSplit && needsOverflowCollapse ? 1 : 0);
+  const groupedRegularCapsuleH =
+    groupedRegularItems.length > 0
+      ? Math.max(
+          barWidth,
+          groupedRegularItems.length * baseBtnSize +
+            Math.max(0, groupedRegularItems.length - 1) * toolbarItemGap +
+            toolbarPadV * 2,
         )
-      : baseBtnSize;
+      : 0;
+
+  const fullPreferredToolbarH = hasToolbar
+    ? useSeparateToolbarCircles
+      ? displayedToolbarSlots * backButtonSize +
+        Math.max(0, displayedToolbarSlots - 1) * preferredGap
+      : hasGroupedMenuSplit
+        ? groupedRegularCapsuleH +
+          (groupedRegularCapsuleH > 0 && groupedMenuCircleCount > 0 ? preferredGap : 0) +
+          groupedMenuCircleCount * barWidth +
+          Math.max(0, groupedMenuCircleCount - 1) * preferredGap
+        : Math.max(
+            barWidth,
+            displayedToolbarSlots * baseBtnSize +
+              Math.max(0, displayedToolbarSlots - 1) * toolbarItemGap +
+              toolbarPadV * 2,
+          )
+    : 0;
+  const fitsPreferredGap = fixedPreferredH + fullPreferredToolbarH <= topBudget;
+  const topGroupGap = fitsPreferredGap ? preferredGap : compactGap;
 
   const actionMetrics = useMemo(
     () => ({
-      size: resolvedBtnSize,
-      iconSize: resolvedBtnSize <= 32 ? 20 : resolvedBtnSize <= 36 ? 22 : 24,
+      size: baseBtnSize,
+      iconSize: baseBtnSize <= 34 ? 21 : 23,
     }),
-    [resolvedBtnSize],
+    [baseBtnSize],
   );
 
   const targetToolbarH = hasToolbar
     ? useSeparateToolbarCircles
-      ? separatedToolbarItems.length * barWidth +
-        Math.max(0, separatedToolbarItems.length - 1) * topGroupGap
-      : Math.max(
-          barWidth,
-          toolbarCount * actionMetrics.size +
-            Math.max(0, toolbarCount - 1) * toolbarItemGap +
-            toolbarPadV * 2,
-        )
+      ? displayedToolbarSlots * backButtonSize +
+        Math.max(0, displayedToolbarSlots - 1) * topGroupGap
+      : hasGroupedMenuSplit
+        ? groupedRegularCapsuleH +
+          (groupedRegularCapsuleH > 0 && groupedMenuCircleCount > 0 ? topGroupGap : 0) +
+          groupedMenuCircleCount * barWidth +
+          Math.max(0, groupedMenuCircleCount - 1) * topGroupGap
+        : Math.max(
+            barWidth,
+            displayedToolbarSlots * actionMetrics.size +
+              Math.max(0, displayedToolbarSlots - 1) * toolbarItemGap +
+              toolbarPadV * 2,
+          )
     : 0;
 
-  // Adapt tab cell height cleanly when vertical space shrinks under an expanded Dynamic Island
-  // so top & bottom capsules never overlap each other or overflow off-screen.
+  // Compute final tab cell size cleanly from remaining vertical space so top & bottom capsules never collide.
   const topSectionUsedH =
     targetToolbarH +
     (backAction ? backButtonSize + topGroupGap : 0) +
-    (hasModeAction ? barWidth + topGroupGap : 0);
+    (hasModeAction ? modeButtonHeight + topGroupGap : 0);
   const availForTabs = Math.max(
-    items.length * 30,
-    barHeight - topSectionUsedH - BAR_PAD * 2 - 6,
+    items.length * 34,
+    barHeight - topSectionUsedH - minGroupSeparation - BAR_PAD * 2,
   );
   const cellSize = Math.min(
     innerSize,
-    Math.max(30, Math.floor(availForTabs / Math.max(1, items.length))),
+    Math.max(34, Math.floor(availForTabs / Math.max(1, items.length))),
   );
 
   const activeIndex = Math.max(
@@ -526,6 +765,116 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
   const capsuleRadius = barWidth / 2;
   const useNativeLiquidGlass = Platform.OS === 'ios';
 
+  const renderIosGlassMenuCircle = (
+    triggerEl: React.ReactElement<NativeLiquidMenuTriggerProps>,
+    circleSize: number,
+    key: React.Key,
+  ) =>
+    React.cloneElement(triggerEl, {
+      key,
+      nativeGlass: true,
+      style: {
+        width: circleSize,
+        height: circleSize,
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+      children: (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.backCircle,
+            { width: circleSize, height: circleSize },
+          ]}
+        >
+          {triggerEl.props.children}
+        </View>
+      ),
+    });
+
+  const renderIosGlassOverflowCircle = (circleSize: number, key: React.Key) => (
+    <NativeLiquidMenuTrigger
+      key={key}
+      nativeGlass
+      items={overflowMenuItems}
+      fallbackAlign="right"
+      fallbackWidth={224}
+      accessibilityLabel={t('更多')}
+      style={{
+        width: circleSize,
+        height: circleSize,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <View
+        pointerEvents="none"
+        style={[
+          styles.backCircle,
+          { width: circleSize, height: circleSize },
+        ]}
+      >
+        <MaterialCommunityIcons
+          name="dots-horizontal"
+          size={actionMetrics.iconSize}
+          color={hasActiveOverflow ? palette.tint : palette.label}
+        />
+      </View>
+    </NativeLiquidMenuTrigger>
+  );
+
+  const overflowMenuButton =
+    needsOverflowCollapse && overflowMenuItems.length > 0 ? (
+      <NativeLiquidMenuTrigger
+        key="duo-bar-overflow-menu"
+        items={overflowMenuItems}
+        fallbackAlign="right"
+        fallbackWidth={224}
+        accessibilityLabel={t('更多')}
+        style={
+          useSeparateToolbarCircles
+            ? {
+                width: backButtonSize,
+                height: backButtonSize,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }
+            : {
+                width: actionMetrics.size,
+                height: actionMetrics.size,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }
+        }
+      >
+        <View
+          style={{
+            width: actionMetrics.size,
+            height: actionMetrics.size,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <MaterialCommunityIcons
+            name="dots-horizontal"
+            size={actionMetrics.iconSize}
+            color={hasActiveOverflow ? palette.tint : palette.label}
+          />
+        </View>
+      </NativeLiquidMenuTrigger>
+    ) : null;
+
+  const groupedRegularContent =
+    activeToolbar && groupedRegularItems.length > 0 ? (
+      <VerticalBarActionContext.Provider value={actionMetrics}>
+        <Reanimated.View
+          style={[styles.toolbarStack, { gap: toolbarItemGap }, toolbarFadeStyle]}
+        >
+          {groupedRegularItems}
+        </Reanimated.View>
+      </VerticalBarActionContext.Provider>
+    ) : null;
+
   const toolbarContent = activeToolbar ? (
     <VerticalBarActionContext.Provider value={actionMetrics}>
       <Reanimated.View
@@ -535,7 +884,14 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
           toolbarFadeStyle,
         ]}
       >
-        {activeToolbar.node}
+        {allToolbarItems.length > 0 ? (
+          <>
+            {visibleToolbarItems}
+            {overflowMenuButton}
+          </>
+        ) : (
+          activeToolbar.node
+        )}
       </Reanimated.View>
     </VerticalBarActionContext.Provider>
   ) : null;
@@ -695,10 +1051,18 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
             {hasToolbar ? (
               useSeparateToolbarCircles ? (
                 <VerticalBarActionContext.Provider value={actionMetrics}>
-                  {separatedToolbarItems.map((actionEl, idx) =>
-                    useNativeLiquidGlass ? (
+                  {visibleToolbarItems.map((rawEl, idx) => {
+                    const key = rawEl.key ?? `sep-${idx}`;
+                    if (useNativeLiquidGlass && isNativeMenuTriggerElement(rawEl)) {
+                      return renderIosGlassMenuCircle(
+                        rawEl as React.ReactElement<NativeLiquidMenuTriggerProps>,
+                        backButtonSize,
+                        key,
+                      );
+                    }
+                    return useNativeLiquidGlass ? (
                       <View
-                        key={actionEl.key ?? `sep-${idx}`}
+                        key={key}
                         style={[styles.capsuleShadow, { borderRadius: backButtonSize / 2 }]}
                       >
                         <LiquidGlassView
@@ -710,12 +1074,12 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
                             { width: backButtonSize, height: backButtonSize, overflow: 'visible' },
                           ]}
                         >
-                          {actionEl}
+                          {rawEl}
                         </LiquidGlassView>
                       </View>
                     ) : (
                       <GlassSurface
-                        key={actionEl.key ?? `sep-${idx}`}
+                        key={key}
                         role="bar"
                         radius={capsuleRadius}
                         style={[
@@ -724,10 +1088,78 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
                           { width: barWidth, height: barWidth },
                         ]}
                       >
-                        {actionEl}
+                        {rawEl}
                       </GlassSurface>
+                    );
+                  })}
+                  {overflowMenuButton ? (
+                    useNativeLiquidGlass ? (
+                      renderIosGlassOverflowCircle(backButtonSize, 'sep-overflow-menu')
+                    ) : (
+                      <GlassSurface
+                        key="sep-overflow-menu"
+                        role="bar"
+                        radius={capsuleRadius}
+                        style={[
+                          styles.backCircle,
+                          styles.capsuleShadow,
+                          { width: barWidth, height: barWidth },
+                        ]}
+                      >
+                        {overflowMenuButton}
+                      </GlassSurface>
+                    )
+                  ) : null}
+                </VerticalBarActionContext.Provider>
+              ) : useNativeLiquidGlass && hasGroupedMenuSplit ? (
+                <VerticalBarActionContext.Provider value={actionMetrics}>
+                  {groupedRegularItems.length > 0 ? (
+                    <View
+                      style={[
+                        styles.capsuleShadow,
+                        styles.toolbarMorphShell,
+                        {
+                          width: barWidth,
+                          height: groupedRegularCapsuleH,
+                          borderRadius: capsuleRadius,
+                        },
+                      ]}
+                    >
+                      <LiquidGlassView
+                        variant="regular"
+                        interactive
+                        borderRadius={capsuleRadius}
+                        style={{
+                          width: barWidth,
+                          height: groupedRegularCapsuleH,
+                          overflow: 'visible',
+                        }}
+                      >
+                        <View
+                          style={[
+                            styles.toolbarMorphClip,
+                            {
+                              borderRadius: capsuleRadius,
+                              paddingVertical: toolbarPadV,
+                              paddingHorizontal: BAR_PAD,
+                            },
+                          ]}
+                        >
+                          {groupedRegularContent}
+                        </View>
+                      </LiquidGlassView>
+                    </View>
+                  ) : null}
+                  {groupedMenuItems.map((menuEl, idx) =>
+                    renderIosGlassMenuCircle(
+                      menuEl as React.ReactElement<NativeLiquidMenuTriggerProps>,
+                      barWidth,
+                      menuEl.key ?? `grp-menu-${idx}`,
                     ),
                   )}
+                  {needsOverflowCollapse && overflowMenuItems.length > 0
+                    ? renderIosGlassOverflowCircle(barWidth, 'grp-overflow-menu')
+                    : null}
                 </VerticalBarActionContext.Provider>
               ) : useNativeLiquidGlass ? (
                 <View
@@ -781,7 +1213,7 @@ export const DuoVerticalBar = React.memo(function DuoVerticalBar({
         if (useNativeLiquidGlass) {
           return (
             <LiquidGlassContainer
-              spacing={12}
+              spacing={8}
               pointerEvents="box-none"
               style={[styles.topGroup, { gap: topGroupGap }]}
             >

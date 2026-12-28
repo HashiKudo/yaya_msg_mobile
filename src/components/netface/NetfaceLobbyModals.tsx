@@ -12,7 +12,11 @@ import {
 } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { computeDuoStageInsets, useDuoLayout } from '../../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../DockPortal';
 import { GlassBackdropProvider } from '../GlassBackdropContext';
+import { LiquidGlassCloseButton } from '../LiquidGlassCloseButton';
 import { NetworkImage } from '../NetworkImage';
 import { ScalePressable } from '../Motion';
 import {
@@ -46,6 +50,19 @@ function NetfaceGlassDialog({
   const palette = usePalette();
   const isIos = Platform.OS === 'ios';
   const isDark = palette.name === 'dark';
+  const insets = useSafeAreaInsets();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+
+  const padLeft = Math.max(16, insets.left + 12, stageInsets.left + 12);
+  const padRight = Math.max(16, insets.right + 12, stageInsets.right + 12);
+  const padTop = Math.max(20, insets.top + 12, duo.topBarInsets.top + 12);
+  const padBottom = Math.max(20, insets.bottom + 12);
+  const availableW = Math.max(240, duo.width - padLeft - padRight);
+  const availableH = Math.max(220, duo.height - padTop - padBottom);
+  const resolvedMaxW = Math.min(400, availableW);
+  const resolvedMaxH = tall ? Math.min(availableH, Math.round(duo.height * 0.78)) : availableH;
 
   return (
     <Modal
@@ -53,10 +70,23 @@ function NetfaceGlassDialog({
       transparent
       statusBarTranslucent
       navigationBarTranslucent
+      presentationStyle="overFullScreen"
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       animationType="fade"
       onRequestClose={onRequestClose}
     >
-      <View style={[styles.overlay, isIos && styles.iosOverlay]}>
+      <View
+        style={[
+          styles.overlay,
+          isIos && styles.iosOverlay,
+          {
+            paddingLeft: padLeft,
+            paddingRight: padRight,
+            paddingTop: padTop,
+            paddingBottom: padBottom,
+          },
+        ]}
+      >
         {dismissOnBackdrop ? (
           <TouchableOpacity
             style={StyleSheet.absoluteFill}
@@ -68,18 +98,28 @@ function NetfaceGlassDialog({
           <View
             style={[
               styles.iosDialogShadow,
-              tall && styles.tallCard,
-              { shadowColor: isDark ? '#000000' : '#1E2436' },
+              {
+                maxWidth: resolvedMaxW,
+                maxHeight: resolvedMaxH,
+                shadowColor: isDark ? '#000000' : '#1E2436',
+              },
             ]}
           >
             <LiquidGlassView
               variant="regular"
               interactive={false}
               borderRadius={26}
-              style={styles.iosGlassCard}
+              style={[styles.iosGlassCard, { maxHeight: resolvedMaxH }]}
             >
               <GlassBackdropProvider>
-                <View style={styles.iosDialogInner}>{children}</View>
+                <ScrollView
+                  bounces={false}
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.iosDialogInner}
+                >
+                  {children}
+                </ScrollView>
               </GlassBackdropProvider>
             </LiquidGlassView>
           </View>
@@ -87,14 +127,21 @@ function NetfaceGlassDialog({
           <View
             style={[
               styles.card,
-              tall && styles.tallCard,
               {
+                maxWidth: resolvedMaxW,
+                maxHeight: resolvedMaxH,
                 backgroundColor: palette.surface,
                 borderColor: borderColor ?? palette.hairline,
               },
             ]}
           >
-            {children}
+            <ScrollView
+              bounces={false}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {children}
+            </ScrollView>
           </View>
         )}
       </View>
@@ -150,9 +197,7 @@ export function NetfaceActivityModal({
     <NetfaceGlassDialog visible={visible} onRequestClose={onClose} tall>
       <View style={styles.headerRow}>
         <Text style={[styles.title, { color: palette.label }]}>{t('选择云握手活动')}</Text>
-        <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-        </TouchableOpacity>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <Text style={[styles.hint, { color: palette.labelSecondary }]}>
@@ -719,7 +764,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: 16,
   },
-  tallCard: { maxHeight: '76%' },
   center: { alignItems: 'center', justifyContent: 'center' },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { fontSize: 16, fontFamily: fontFamily.system, fontWeight: '800' },

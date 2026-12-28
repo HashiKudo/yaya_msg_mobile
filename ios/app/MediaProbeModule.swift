@@ -350,12 +350,82 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
     }
   }
 
-  private func fetchAndPlay(urlString: String, headers: [String: String], seekSeconds: Double, rate: Float, seq: Int, allowHeaderlessRetry: Bool) {
-    guard let url = URL(string: urlString) else {
-      emit(["type": "error", "url": urlString, "message": "invalid url"])
+  private static func buildFallbackCandidates(for urlString: String) -> [String] {
+    var result: [String] = [urlString]
+    func appendUnique(_ candidate: String) {
+      if !candidate.isEmpty && !result.contains(candidate) {
+        result.append(candidate)
+      }
+    }
+    guard let comps = URLComponents(string: urlString),
+          let host = comps.host?.lowercased() else {
+      return result
+    }
+    let scheme = (comps.scheme ?? "https").lowercased()
+    func makeUrl(scheme s: String, host h: String) -> String {
+      var copy = comps
+      copy.scheme = s
+      copy.host = h
+      return copy.string ?? ""
+    }
+    if host == "mp4.48.cn" {
+      if scheme == "https" {
+        appendUnique(makeUrl(scheme: "http", host: "mp4.48.cn"))
+      }
+      appendUnique(makeUrl(scheme: "https", host: "source.48.cn"))
+      appendUnique(makeUrl(scheme: "https", host: "source1.48.cn"))
+      appendUnique(makeUrl(scheme: "http", host: "source.48.cn"))
+    } else if host == "source.48.cn" {
+      appendUnique(makeUrl(scheme: "https", host: "source1.48.cn"))
+      appendUnique(makeUrl(scheme: "https", host: "mp4.48.cn"))
+      appendUnique(makeUrl(scheme: "http", host: "mp4.48.cn"))
+      if scheme == "https" {
+        appendUnique(makeUrl(scheme: "http", host: "source.48.cn"))
+      }
+    } else if host == "source1.48.cn" || host == "source2.48.cn" || host == "source3.48.cn" {
+      appendUnique(makeUrl(scheme: "https", host: "source.48.cn"))
+      appendUnique(makeUrl(scheme: "https", host: "source1.48.cn"))
+      appendUnique(makeUrl(scheme: "https", host: "mp4.48.cn"))
+      appendUnique(makeUrl(scheme: "http", host: "mp4.48.cn"))
+    }
+    return result
+  }
+
+  private func fetchAndPlay(
+    originalUrl: String,
+    candidates: [String],
+    candidateIndex: Int,
+    headers: [String: String],
+    originalHeaders: [String: String],
+    seekSeconds: Double,
+    rate: Float,
+    seq: Int,
+    allowHeaderlessRetry: Bool
+  ) {
+    guard candidateIndex < candidates.count else {
+      emit(["type": "error", "url": originalUrl, "message": "无法连接服务器"])
       return
     }
-    var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
+    let fetchUrlString = candidates[candidateIndex]
+    guard let url = URL(string: fetchUrlString) else {
+      if candidateIndex + 1 < candidates.count {
+        fetchAndPlay(
+          originalUrl: originalUrl,
+          candidates: candidates,
+          candidateIndex: candidateIndex + 1,
+          headers: originalHeaders,
+          originalHeaders: originalHeaders,
+          seekSeconds: seekSeconds,
+          rate: rate,
+          seq: seq,
+          allowHeaderlessRetry: true
+        )
+      } else {
+        emit(["type": "error", "url": originalUrl, "message": "invalid url"])
+      }
+      return
+    }
+    var req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
     // Only attach 48.cn Referer/Origin for 48.cn hosts; third-party CDNs (NetEase NIM) work best with plain GET.
     let host = (url.host ?? "").lowercased()
     if host.contains("48.cn") {
@@ -370,14 +440,31 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
       guard let self, self.playSeq == seq else { return }
       let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
       if let error {
-        self.emit(["type": "error", "url": urlString, "message": error.localizedDescription])
+        if candidateIndex + 1 < candidates.count {
+          self.fetchAndPlay(
+            originalUrl: originalUrl,
+            candidates: candidates,
+            candidateIndex: candidateIndex + 1,
+            headers: originalHeaders,
+            originalHeaders: originalHeaders,
+            seekSeconds: seekSeconds,
+            rate: rate,
+            seq: seq,
+            allowHeaderlessRetry: true
+          )
+          return
+        }
+        self.emit(["type": "error", "url": originalUrl, "message": error.localizedDescription])
         return
       }
       if statusCode >= 400 || data == nil || (data?.isEmpty ?? true) {
         if allowHeaderlessRetry && !headers.isEmpty {
           self.fetchAndPlay(
-            urlString: urlString,
+            originalUrl: originalUrl,
+            candidates: candidates,
+            candidateIndex: candidateIndex,
             headers: [:],
+            originalHeaders: originalHeaders,
             seekSeconds: seekSeconds,
             rate: rate,
             seq: seq,
@@ -385,29 +472,43 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
           )
           return
         }
-        self.emit(["type": "error", "url": urlString, "message": "HTTP \(statusCode)"])
+        if candidateIndex + 1 < candidates.count {
+          self.fetchAndPlay(
+            originalUrl: originalUrl,
+            candidates: candidates,
+            candidateIndex: candidateIndex + 1,
+            headers: originalHeaders,
+            originalHeaders: originalHeaders,
+            seekSeconds: seekSeconds,
+            rate: rate,
+            seq: seq,
+            allowHeaderlessRetry: true
+          )
+          return
+        }
+        self.emit(["type": "error", "url": originalUrl, "message": "HTTP \(statusCode)"])
         return
       }
       guard let payload = data else { return }
       let ext = Self.sniffAudioExtension(
         data: payload,
-        urlString: urlString,
+        urlString: fetchUrlString,
         mimeType: response?.mimeType
       )
-      let key = Self.cacheKey(for: urlString)
+      let key = Self.cacheKey(for: originalUrl)
       let dest = self.cacheDir.appendingPathComponent("\(key).\(ext)")
       do {
         try payload.write(to: dest, options: .atomic)
         self.startPlayback(
           localUrl: dest,
           ext: ext,
-          originalUrl: urlString,
+          originalUrl: originalUrl,
           seekSeconds: seekSeconds,
           rate: rate,
           seq: seq
         )
       } catch {
-        self.emit(["type": "error", "url": urlString, "message": error.localizedDescription])
+        self.emit(["type": "error", "url": originalUrl, "message": error.localizedDescription])
       }
     }
     self.downloadTask = task
@@ -446,9 +547,13 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
           }
         }
       }
+      let candidates = Self.buildFallbackCandidates(for: urlString)
       self.fetchAndPlay(
-        urlString: urlString,
+        originalUrl: urlString,
+        candidates: candidates,
+        candidateIndex: 0,
         headers: headerDict,
+        originalHeaders: headerDict,
         seekSeconds: seekSeconds,
         rate: self.currentRate,
         seq: seq,

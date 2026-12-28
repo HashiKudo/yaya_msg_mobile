@@ -33,6 +33,8 @@ interface NetfaceRtcNative {
   getAudioRoute(): Promise<NetfaceAudioRoute>;
   startSoundLevelMonitor(intervalMs: number): void;
   stopSoundLevelMonitor(): void;
+  playMicTestRecording?(): Promise<boolean>;
+  stopMicTestPlayback?(): void;
   setKeepScreenOn(enable: boolean): void;
   requestPermissions?(): Promise<NetfacePermissionResult>;
 }
@@ -164,6 +166,19 @@ export function startNetfaceSoundLevel(intervalMs = 100): void {
 
 export function stopNetfaceSoundLevel(): void {
   native?.stopSoundLevelMonitor?.();
+}
+
+export async function playNetfaceMicTest(): Promise<boolean> {
+  if (!native?.playMicTestRecording) return false;
+  try {
+    return Boolean(await native.playMicTestRecording());
+  } catch {
+    return false;
+  }
+}
+
+export function stopNetfaceMicTest(): void {
+  native?.stopMicTestPlayback?.();
 }
 
 export function setNetfaceKeepScreenOn(enable: boolean): void {
@@ -327,6 +342,15 @@ export function onNetfaceFirstFrame(
     subPub.remove();
     subPlay.remove();
   };
+}
+
+export function onNetfaceMicPlaybackState(
+  listener: (playing: boolean) => void,
+): () => void {
+  const sub = getNetfaceEmitter().addListener('NetfaceRtc:micPlaybackState', (raw: any) => {
+    listener(Boolean(raw?.playing));
+  });
+  return () => sub.remove();
 }
 
 export function onNetfaceDeviceException(

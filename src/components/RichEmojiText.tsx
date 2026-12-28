@@ -10,6 +10,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { splitEmojiParts } from '../utils/data';
 import {
   buildRichEmojiLines,
@@ -72,6 +73,8 @@ export const RichEmojiText = React.memo(function RichEmojiText({
   maxLineWidth,
 }: RichEmojiTextProps) {
   const { width: winWidth } = useWindowDimensions();
+  const duo = useDuoLayout();
+  const stageInsets = computeDuoStageInsets(duo);
   const fontScale = PixelRatio.getFontScale();
   const qLower = highlightQuery.trim().toLowerCase();
   const parts = useMemo(() => splitEmojiParts(text), [text]);
@@ -103,11 +106,18 @@ export const RichEmojiText = React.memo(function RichEmojiText({
   const scaledBoxHeight = Math.ceil(lineHeight * effectiveScale);
   const scaledEmojiSize = Math.round(resolvedEmojiSize * effectiveScale);
   const emojiBoxWidth = scaledEmojiSize + 2;
+  const rawStageWidth = Math.max(
+    220,
+    (winWidth || duo.width || 390) - stageInsets.left - stageInsets.right,
+  );
+  const safeStageWidth = duo.isUnfolded
+    ? Math.min(rawStageWidth, Math.max(320, Math.round(rawStageWidth * 0.62)))
+    : rawStageWidth;
   const resolvedMaxWidth =
     typeof maxLineWidth === 'number' && maxLineWidth > 60
       ? Math.floor(maxLineWidth)
-      : Math.max(140, Math.floor((winWidth - 24) * 0.74) - 32);
-  const singleLineBudget = Math.max(80, resolvedMaxWidth - 16);
+      : Math.max(120, Math.floor((safeStageWidth - 24) * 0.72) - 40);
+  const singleLineBudget = Math.max(80, resolvedMaxWidth - 20);
   const justifyContent =
     flat.textAlign === 'center' ? 'center' : flat.textAlign === 'right' ? 'flex-end' : 'flex-start';
 
@@ -157,7 +167,7 @@ export const RichEmojiText = React.memo(function RichEmojiText({
             key={`ln-${lineIdx}`}
             style={[
               keepSingleLine ? styles.lineRowNowrap : styles.lineRowWrap,
-              !keepSingleLine ? { width: resolvedMaxWidth } : null,
+              !keepSingleLine ? { width: resolvedMaxWidth, maxWidth: '100%' } : styles.lineRowClamp,
               { justifyContent },
             ]}
           >
@@ -199,6 +209,11 @@ export const RichEmojiText = React.memo(function RichEmojiText({
 const styles = StyleSheet.create({
   linesCol: {
     flexShrink: 1,
+    maxWidth: '100%',
+  },
+  lineRowClamp: {
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   lineRowNowrap: {
     flexDirection: 'row',
@@ -209,6 +224,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+    flexShrink: 1,
   },
   emojiBox: {
     alignItems: 'center',

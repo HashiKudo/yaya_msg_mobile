@@ -115,6 +115,8 @@ export default React.memo(function ToolsModule({
                   <Text
                     style={[styles.chipText, { color: palette.label }]}
                     numberOfLines={1}
+                    ellipsizeMode="tail"
+                    maxFontSizeMultiplier={1.15}
                     adjustsFontSizeToFit
                     minimumFontScale={compact ? 0.85 : 0.75}
                   >
@@ -150,8 +152,8 @@ export default React.memo(function ToolsModule({
                   <Text
                     style={[styles.toolTileText, { color: palette.label }]}
                     numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.85}
+                    ellipsizeMode="tail"
+                    maxFontSizeMultiplier={1.15}
                   >
                     {item.title}
                   </Text>

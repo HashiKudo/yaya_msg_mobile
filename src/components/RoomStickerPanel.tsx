@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,12 +11,15 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import pocketApi from '../api/pocket48';
 import type { RoomSticker } from '../services/pocketNim/qchat';
 import { usePalette, fontFamily } from '../theme';
 import { useI18n } from '../i18n';
 import { errorMessage, normalizeUrl, pickText, unwrapList } from '../utils/data';
 import emojiAssets from '../utils/emojiAssets';
+import { GlassBackdropProvider } from './GlassBackdropContext';
+import { GlassSurface } from './GlassSurface';
 import { NetworkImage } from './NetworkImage';
 import { ALLOW_VIP_STICKERS, VIP_FEATURE_NOTICE } from '../constants/identityFeatures';
 
@@ -36,9 +40,11 @@ export default function RoomStickerPanel({
   disabled: boolean;
 }) {
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
   const { t } = useI18n();
-  const { fontScale } = useWindowDimensions();
-  const tabHeight = Math.max(44, Math.ceil(12 * fontScale * 2 + 20));
+  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const tabHeight = Math.max(42, Math.ceil(12 * fontScale * 2 + 18));
+  const panelHeight = Math.min(204 + tabHeight, Math.max(168, Math.round(windowHeight * 0.42)));
   const [groups, setGroups] = useState<Group[]>([]);
   const [selected, setSelected] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -116,8 +122,12 @@ export default function RoomStickerPanel({
           })),
     [groups, selected],
   );
-  return (
-    <View style={[styles.panel, { height: 166 + tabHeight }]}>
+
+  const idleTabBg = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.075)';
+  const noticeBg = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.05)';
+
+  const body = (
+    <View style={styles.inner}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -129,15 +139,17 @@ export default function RoomStickerPanel({
             <TouchableOpacity
               key={`${i}-${name}`}
               onPress={() => setSelected(i)}
+              activeOpacity={0.78}
               style={[
                 styles.tab,
-                { backgroundColor: selected === i ? palette.tint : palette.fill3 },
+                { backgroundColor: selected === i ? palette.tint : idleTabBg },
               ]}
             >
               <Text
                 style={{
                   color: selected === i ? palette.onTint : palette.label,
                   fontSize: 12,
+                  fontWeight: selected === i ? '700' : '600',
                   fontFamily: fontFamily.system,
                 }}
                 numberOfLines={1}
@@ -149,13 +161,15 @@ export default function RoomStickerPanel({
         )}
         {loading ? <ActivityIndicator size="small" color={palette.tint} /> : null}
       </ScrollView>
+      <View style={[styles.divider, { backgroundColor: palette.hairline }]} />
       {error ? (
         <Text
           style={{
             color: palette.labelSecondary,
             fontSize: 11,
             fontFamily: fontFamily.system,
-            marginHorizontal: 12,
+            marginHorizontal: 10,
+            marginTop: 6,
           }}
           numberOfLines={1}
         >
@@ -163,16 +177,18 @@ export default function RoomStickerPanel({
         </Text>
       ) : null}
       {selected > 0 && groups[selected - 1]?.vip ? (
-        <Text
-          style={{
-            color: palette.labelSecondary,
-            fontSize: 10,
-            fontFamily: fontFamily.system,
-            marginHorizontal: 4,
-          }}
-        >
-          免责声明：{VIP_FEATURE_NOTICE}
-        </Text>
+        <View style={[styles.noticePill, { backgroundColor: noticeBg }]}>
+          <Text
+            style={{
+              color: palette.labelSecondary,
+              fontSize: 10.5,
+              lineHeight: 15,
+              fontFamily: fontFamily.system,
+            }}
+          >
+            免责声明：{VIP_FEATURE_NOTICE}
+          </Text>
+        </View>
       ) : null}
       <FlatList
         key={selected === 0 ? 'emoji' : 'stickers'}
@@ -181,12 +197,15 @@ export default function RoomStickerPanel({
         keyExtractor={(item) => item.key}
         keyboardShouldPersistTaps="always"
         nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.gridContent}
         initialNumToRender={20}
         windowSize={3}
         renderItem={({ item }) => (
           <TouchableOpacity
             style={styles.cell}
             disabled={disabled}
+            activeOpacity={0.7}
             onPress={() =>
               item.emoji ? onEmoji(item.emoji) : item.sticker && onSticker(item.sticker)
             }
@@ -211,14 +230,101 @@ export default function RoomStickerPanel({
       />
     </View>
   );
+
+  if (Platform.OS === 'ios') {
+    return (
+      <View
+        style={[
+          styles.panel,
+          styles.iosShadow,
+          {
+            height: panelHeight,
+            shadowColor: isDark ? '#000000' : '#1E2436',
+          },
+        ]}
+      >
+        <LiquidGlassView
+          variant="regular"
+          interactive={false}
+          borderRadius={24}
+          tintColor={isDark ? 'rgba(22,24,32,0.72)' : 'rgba(248,248,252,0.82)'}
+          style={[styles.iosGlassCard, { height: panelHeight }]}
+        >
+          <GlassBackdropProvider>{body}</GlassBackdropProvider>
+        </LiquidGlassView>
+      </View>
+    );
+  }
+
+  return (
+    <GlassSurface
+      role="modal"
+      radius={24}
+      frostedOnly
+      style={[
+        styles.panel,
+        styles.androidCard,
+        {
+          height: panelHeight,
+          borderColor: palette.hairline,
+        },
+      ]}
+    >
+      {body}
+    </GlassSurface>
+  );
 }
 
 const styles = StyleSheet.create({
-  panel: { marginHorizontal: 12 },
+  panel: {
+    width: '100%',
+  },
+  iosShadow: {
+    borderRadius: 24,
+    borderCurve: 'continuous',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.16,
+    shadowRadius: 20,
+  },
+  iosGlassCard: {
+    width: '100%',
+    overflow: 'visible',
+  },
+  androidCard: {
+    overflow: 'hidden',
+  },
+  inner: {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 6,
+  },
   tabs: { flexGrow: 0, flexShrink: 0 },
-  tabContent: { alignItems: 'center', gap: 6, paddingVertical: 5 },
-  tab: { borderRadius: 14, borderCurve: 'continuous', paddingHorizontal: 10, paddingVertical: 6 },
-  cell: { width: '20%', height: 62, alignItems: 'center', justifyContent: 'center' },
+  tabContent: { alignItems: 'center', gap: 6, paddingVertical: 5, paddingHorizontal: 2 },
+  tab: {
+    borderRadius: 15,
+    borderCurve: 'continuous',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 2,
+    marginBottom: 4,
+  },
+  noticePill: {
+    marginHorizontal: 2,
+    marginTop: 2,
+    marginBottom: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+  },
+  gridContent: {
+    paddingBottom: 6,
+  },
+  cell: { width: '20%', height: 60, alignItems: 'center', justifyContent: 'center' },
   emoji: { width: 32, height: 32 },
-  sticker: { width: 52, height: 52 },
+  sticker: { width: 50, height: 50 },
 });

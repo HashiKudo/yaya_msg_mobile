@@ -47,6 +47,7 @@ import { useMemberStore, useSettingsStore, useUiStore } from '../store';
 import { ScalePressable } from '../components/Motion';
 import { CenterSpinner } from '../components/Loaders';
 import { EmptyState, ErrorState } from '../components/StateViews';
+import { LoginPrompt } from '../components/LoginPrompt';
 import ScreenHeader from '../components/ScreenHeader';
 import { HeaderAction } from '../components/HeaderAction';
 import { SearchBar } from '../components/SearchBar';
@@ -77,6 +78,7 @@ import { NetworkImage } from '../components/NetworkImage';
 import ZoomImageModal from '../components/ZoomImageModal';
 import { recordFlipRecentTarget } from '../services/flipRecentTargets';
 import { readFlipCache } from '../services/flipCache';
+import { notifyRealtimePushFlipSubmitted } from '../services/realtimePush';
 import {
   peekFlipSyncEntries,
   readFlipSyncEntries,
@@ -487,7 +489,10 @@ function renderRichEmojiText(
   return <RichEmojiText text={content} style={textStyle} emojiSize={19} />;
 }
 
+const DM_LIST_CONTENT_STYLE = { flexGrow: 1, paddingTop: 18, paddingBottom: 8 } as const;
+
 const DM_LIST_PROPS = {
+  contentContainerStyle: DM_LIST_CONTENT_STYLE,
   keyboardDismissMode: 'on-drag' as const,
   keyboardShouldPersistTaps: 'handled' as const,
   showsVerticalScrollIndicator: false,
@@ -1221,6 +1226,14 @@ export default function PrivateMessagesScreen() {
     cover?: string;
     title?: string;
   } | null>(null);
+  const [pendingImageSend, setPendingImageSend] = useState<{
+    asset: ImagePicker.ImagePickerAsset;
+    mime: string;
+    conv: PrivateConversationWire;
+    targetId: string;
+    requestId: number;
+  } | null>(null);
+  const [sendingPendingImage, setSendingPendingImage] = useState(false);
   const [actionMsg, setActionMsg] = useState<PrivateChatIM | null>(null);
   const [memberFlips, setMemberFlips] = useState<any[]>([]);
   const memberFlipsRef = useRef<any[]>([]);
@@ -1691,6 +1704,8 @@ export default function PrivateMessagesScreen() {
       actionMsgProbeSeqRef.current += 1;
       setZoomPreview(null);
       setVideoModal(null);
+      setPendingImageSend(null);
+      setSendingPendingImage(false);
       setActionMsg(null);
       setActionSheetFlipLoading(false);
       InteractionManager.runAfterInteractions(() => {
@@ -1739,6 +1754,8 @@ export default function PrivateMessagesScreen() {
       setFlipType(0);
       setZoomPreview(null);
       setVideoModal(null);
+      setPendingImageSend(null);
+      setSendingPendingImage(false);
       setActionMsg(null);
       setActionSheetFlipLoading(false);
       setLoading(true);
@@ -1926,15 +1943,18 @@ export default function PrivateMessagesScreen() {
   const initialRouteTargetRef = useRef('');
   const routeTargetId = String(route?.params?.targetUserId || '').trim();
   const routeTargetName = String(route?.params?.targetName || '');
+  const routeTargetNonce = route?.params?.nonce ?? '';
   useEffect(() => {
-    if (!routeTargetId || initialRouteTargetRef.current === routeTargetId) return;
-    initialRouteTargetRef.current = routeTargetId;
+    if (!routeTargetId) return;
+    const targetKey = `${routeTargetId}:${routeTargetNonce}`;
+    if (initialRouteTargetRef.current === targetKey) return;
+    initialRouteTargetRef.current = targetKey;
     void openConv({
       targetUserId: routeTargetId,
       user: { userId: routeTargetId, nickname: routeTargetName },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeTargetId]);
+  }, [routeTargetId, routeTargetNonce]);
 
   const pickAndSendImage = async () => {
     if (!sel) return;
@@ -1972,7 +1992,27 @@ export default function PrivateMessagesScreen() {
       }
       const targetId = convTargetId(selectedConv);
       if (!targetId) return;
-      setLoading(true);
+      if (requestId !== convRequestIdRef.current) return;
+      setPendingImageSend({
+        asset,
+        mime,
+        conv: selectedConv,
+        targetId,
+        requestId,
+      });
+    } catch (e) {
+      if (requestId === convRequestIdRef.current)
+        showToast(t('发送图片失败：{msg}', { msg: errorMessage(e) }));
+    }
+  };
+
+  const confirmSendPendingImage = async () => {
+    const draft = pendingImageSend;
+    if (!draft || sendingPendingImage) return;
+    const { asset, mime, conv: selectedConv, targetId, requestId } = draft;
+    setSendingPendingImage(true);
+    setLoading(true);
+    try {
       const uploaded: WireRecord = await pocketApi.uploadPocketImage({
         uri: asset.uri,
         fileName: asset.fileName || `private-message-${Date.now()}.jpg`,
@@ -1999,13 +2039,17 @@ export default function PrivateMessagesScreen() {
         imgSize: Number(uploadedItem.size) || Number(asset.fileSize || 0) || 0,
       });
       if (requestId !== convRequestIdRef.current) return;
+      setPendingImageSend(null);
       showToast(t('已发送'));
       await openConv(selectedConv, { silent: true });
     } catch (e) {
       if (requestId === convRequestIdRef.current)
         showToast(t('发送图片失败：{msg}', { msg: errorMessage(e) }));
     } finally {
-      if (requestId === convRequestIdRef.current) setLoading(false);
+      if (requestId === convRequestIdRef.current) {
+        setSendingPendingImage(false);
+        setLoading(false);
+      }
     }
   };
 
@@ -2060,6 +2104,7 @@ export default function PrivateMessagesScreen() {
           cost,
           answerType: flipType,
         });
+        notifyRealtimePushFlipSubmitted();
         if (
           submitToken &&
           String(useSettingsStore.getState().settings.p48Token || '').trim() === submitToken
@@ -3049,8 +3094,8 @@ export default function PrivateMessagesScreen() {
   const activeFlipCost = activePriceRow ? Number(activePriceRow.privateCost) || 0 : 0;
   // Match StackScreenBackdrop's exact solidBase so the right vertical bar strip merges seamlessly
   // with the chat canvas (zero vertical color seam).
-  const sheetBg = resolvedTheme === 'dark' ? '#0F1016' : '#F4F1FA';
-  const listCardBg = resolvedTheme === 'dark' ? 'rgba(28,28,36,0.78)' : 'rgba(255,255,255,0.82)';
+  const sheetBg = resolvedTheme === 'dark' ? '#0F1016' : '#E5E1F2';
+  const listCardBg = palette.surface;
   const composerTint = resolvedTheme === 'dark' ? 'rgba(24,24,30,0.86)' : 'rgba(244,245,251,0.90)';
   const composerBorder =
     resolvedTheme === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(18,22,36,0.08)';
@@ -3074,11 +3119,6 @@ export default function PrivateMessagesScreen() {
         title={t('私信列表')}
         paneRole={isSplitPane ? 'master' : 'full'}
         style={masterHeaderStageStyle}
-        right={
-          !sel || isSplitPane ? (
-            <HeaderAction label={t('刷新')} onPress={() => loadConvs(true)} />
-          ) : undefined
-        }
       />
       <View
         style={[
@@ -3442,6 +3482,10 @@ export default function PrivateMessagesScreen() {
                 onChangeText={setChatSearchQuery}
                 placeholder={t('搜私信内容或已转写语音…')}
                 autoFocus
+                onClose={() => {
+                  setChatSearchOpen(false);
+                  setChatSearchQuery('');
+                }}
                 style={[
                   styles.chatSearchBarWrap,
                   detailStageLeft > 0 || detailStageRight > 0
@@ -3583,6 +3627,121 @@ export default function PrivateMessagesScreen() {
               void shareRemoteImage(target).catch(() => showToast(t('分享失败')));
             }}
           />
+
+          {pendingImageSend ? (
+            <Modal
+              visible
+              transparent
+              animationType="fade"
+              statusBarTranslucent
+              navigationBarTranslucent
+              onRequestClose={() => {
+                if (!sendingPendingImage) setPendingImageSend(null);
+              }}
+            >
+              <Pressable
+                style={styles.imageConfirmShade}
+                onPress={() => {
+                  if (!sendingPendingImage) setPendingImageSend(null);
+                }}
+              >
+                <Pressable
+                  style={[
+                    styles.imageConfirmCard,
+                    {
+                      backgroundColor: palette.surface,
+                      borderColor: palette.innerStroke,
+                    },
+                  ]}
+                  onPress={() => {}}
+                >
+                  <View style={styles.imageConfirmHead}>
+                    <Text style={[styles.imageConfirmTitle, { color: palette.label }]}>
+                      {t('发送图片')}
+                    </Text>
+                    {pendingImageSend.asset.fileSize ? (
+                      <Text
+                        style={[styles.imageConfirmMeta, { color: palette.labelTertiary }]}
+                        numberOfLines={1}
+                      >
+                        {pendingImageSend.asset.width && pendingImageSend.asset.height
+                          ? `${pendingImageSend.asset.width}×${pendingImageSend.asset.height} · `
+                          : ''}
+                        {pendingImageSend.asset.fileSize >= 1024 * 1024
+                          ? `${(pendingImageSend.asset.fileSize / (1024 * 1024)).toFixed(1)} MB`
+                          : `${Math.max(1, Math.round(pendingImageSend.asset.fileSize / 1024))} KB`}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View
+                    style={[
+                      styles.imageConfirmPreviewBox,
+                      { backgroundColor: palette.fill2, borderColor: palette.hairline },
+                    ]}
+                  >
+                    <Image
+                      source={{ uri: pendingImageSend.asset.uri }}
+                      style={styles.imageConfirmPreview}
+                      resizeMode="contain"
+                    />
+                  </View>
+
+                  <View style={styles.imageConfirmActions}>
+                    <ScalePressable
+                      pressedScale={0.95}
+                      disabled={sendingPendingImage}
+                      onPress={() => setPendingImageSend(null)}
+                      style={[
+                        styles.imageConfirmBtn,
+                        { backgroundColor: palette.fill2 },
+                        sendingPendingImage ? { opacity: 0.5 } : null,
+                      ]}
+                    >
+                      <Text style={[styles.imageConfirmBtnText, { color: palette.labelSecondary }]}>
+                        {t('取消')}
+                      </Text>
+                    </ScalePressable>
+                    <ScalePressable
+                      pressedScale={0.95}
+                      disabled={sendingPendingImage}
+                      onPress={() => {
+                        setPendingImageSend(null);
+                        void pickAndSendImageRef.current();
+                      }}
+                      style={[
+                        styles.imageConfirmBtn,
+                        { backgroundColor: palette.tintSoft },
+                        sendingPendingImage ? { opacity: 0.5 } : null,
+                      ]}
+                    >
+                      <Text style={[styles.imageConfirmBtnText, { color: palette.tint }]}>
+                        {t('重新选择')}
+                      </Text>
+                    </ScalePressable>
+                    <ScalePressable
+                      pressedScale={0.95}
+                      disabled={sendingPendingImage}
+                      onPress={() => void confirmSendPendingImage()}
+                      style={[
+                        styles.imageConfirmBtnPrimary,
+                        { backgroundColor: palette.tint },
+                        sendingPendingImage ? { opacity: 0.72 } : null,
+                      ]}
+                    >
+                      {sendingPendingImage ? (
+                        <ActivityIndicator size="small" color={palette.onTint} />
+                      ) : (
+                        <Text style={[styles.imageConfirmBtnText, { color: palette.onTint }]}>
+                          {t('确认发送')}
+                        </Text>
+                      )}
+                    </ScalePressable>
+                  </View>
+                </Pressable>
+              </Pressable>
+            </Modal>
+          ) : null}
 
           {videoModal ? (
             <Modal
@@ -3917,6 +4076,20 @@ export default function PrivateMessagesScreen() {
           ) : null}
         </Reanimated.View>
       ) : null;
+
+  if (!String(token || '').trim()) {
+    return (
+      <View
+        style={[
+          styles.screen,
+          { backgroundColor: Platform.OS === 'ios' ? 'transparent' : getPageBackground() },
+        ]}
+      >
+        <ScreenHeader title={t('私信列表')} style={masterHeaderStageStyle} />
+        <LoginPrompt />
+      </View>
+    );
+  }
 
   return (
     <View
@@ -4672,5 +4845,76 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+  },
+  imageConfirmShade: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.56)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  imageConfirmCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderRadius: 22,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 16,
+    gap: 12,
+  },
+  imageConfirmHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  imageConfirmTitle: {
+    fontSize: 16,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+  },
+  imageConfirmMeta: {
+    fontSize: 12,
+    fontFamily: fontFamily.system,
+  },
+  imageConfirmPreviewBox: {
+    width: '100%',
+    height: 300,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageConfirmPreview: {
+    width: '100%',
+    height: '100%',
+  },
+  imageConfirmActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  imageConfirmBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageConfirmBtnPrimary: {
+    flex: 1.3,
+    height: 40,
+    borderRadius: 12,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageConfirmBtnText: {
+    fontSize: 13.5,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
   },
 });

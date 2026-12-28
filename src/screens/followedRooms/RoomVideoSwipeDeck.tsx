@@ -1,6 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Image,
+  Platform,
+  PlatformColor,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Reanimated, {
   Easing,
@@ -10,6 +19,7 @@ import Reanimated, {
   withTiming,
 } from 'react-native-reanimated';
 import { NetworkImage } from '../../components/NetworkImage';
+import { computeDuoStageInsets, useDuoLayout } from '../../hooks/useDuoLayout';
 import { useI18n } from '../../i18n';
 import { extractVideoThumbnail, peekVideoThumbnail } from '../../native/VideoSnapshot';
 import { usePlayerStore } from '../../player/store/playerStore';
@@ -31,9 +41,101 @@ interface Props<TMedia extends RoomVideoMediaLike> {
   inPip: boolean;
   topInset: number;
   bottomInset: number;
+  /** When true, PlayerChrome renders the docked meta pills while controls are visible. */
+  deferMetaToChrome?: boolean;
   onStep: (direction: 'next' | 'prev') => void;
   onBoundary: (edge: 'start' | 'end') => void;
   children: React.ReactNode;
+}
+
+export function RoomVideoMetaPills({
+  currentIndex,
+  totalCount,
+  timeMs,
+  caption,
+}: {
+  currentIndex: number;
+  totalCount: number;
+  timeMs?: number;
+  caption?: string;
+}) {
+  const { t } = useI18n();
+  const isIos = Platform.OS === 'ios';
+  const adaptiveFg = (isIos ? PlatformColor('label') : '#FFFFFF') as unknown as string;
+  const adaptiveSubFg = (
+    isIos ? PlatformColor('secondaryLabel') : 'rgba(255,255,255,0.82)'
+  ) as unknown as string;
+  const swipeHintText =
+    totalCount > 1
+      ? currentIndex <= 0
+        ? t('上滑看下一个')
+        : currentIndex >= totalCount - 1
+          ? t('下滑看上一个')
+          : t('上下滑切换视频')
+      : '';
+  const timeLabel = typeof timeMs === 'number' && timeMs > 0 ? formatRoomVideoTime(timeMs) : '';
+  const showCounter = totalCount > 1 && currentIndex >= 0;
+
+  if (!showCounter && !timeLabel && !swipeHintText && !caption) return null;
+
+  return (
+    <View pointerEvents="none" style={styles.metaPillsStack}>
+      {caption ? (
+        <Text style={styles.captionText} numberOfLines={2}>
+          {caption}
+        </Text>
+      ) : null}
+      <View style={styles.metaPillRow}>
+        {showCounter ? (
+          isIos ? (
+            <LiquidGlassView variant="regular" borderRadius={16} style={styles.counterPillGlass}>
+              <MaterialCommunityIcons name="swap-vertical" size={14} color={adaptiveFg} />
+              <Text allowFontScaling={false} style={[styles.counterText, { color: adaptiveFg }]}>
+                {currentIndex + 1} / {totalCount}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.counterPill}>
+              <MaterialCommunityIcons name="swap-vertical" size={13} color="#fff" />
+              <Text allowFontScaling={false} style={styles.counterText}>
+                {currentIndex + 1} / {totalCount}
+              </Text>
+            </View>
+          )
+        ) : null}
+        {timeLabel ? (
+          isIos ? (
+            <LiquidGlassView variant="regular" borderRadius={16} style={styles.metaPillGlass}>
+              <Text allowFontScaling={false} style={[styles.timeText, { color: adaptiveFg }]}>
+                {timeLabel}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.timePill}>
+              <Text allowFontScaling={false} style={styles.timeText}>
+                {timeLabel}
+              </Text>
+            </View>
+          )
+        ) : null}
+        {swipeHintText ? (
+          isIos ? (
+            <LiquidGlassView variant="regular" borderRadius={16} style={styles.metaPillGlass}>
+              <Text allowFontScaling={false} style={[styles.hintText, { color: adaptiveSubFg }]}>
+                {swipeHintText}
+              </Text>
+            </LiquidGlassView>
+          ) : (
+            <View style={styles.hintPill}>
+              <Text allowFontScaling={false} style={styles.hintText}>
+                {swipeHintText}
+              </Text>
+            </View>
+          )
+        ) : null}
+      </View>
+    </View>
+  );
 }
 
 interface HandoffCoverState {
@@ -120,12 +222,14 @@ export function RoomVideoSwipeDeck<TMedia extends RoomVideoMediaLike>({
   inPip,
   topInset,
   bottomInset,
+  deferMetaToChrome = false,
   onStep,
   onBoundary,
   children,
 }: Props<TMedia>) {
-  const { t } = useI18n();
   const { height: winHeight } = useWindowDimensions();
+  const duo = useDuoLayout();
+  const duoStageInsets = computeDuoStageInsets(duo, false);
   const [deckHeight, setDeckHeight] = useState(winHeight);
   const effectiveH = deckHeight > 0 ? deckHeight : Math.max(winHeight, 1);
 
@@ -530,17 +634,22 @@ export function RoomVideoSwipeDeck<TMedia extends RoomVideoMediaLike>({
     ? thumbMap[nextItem.media.url] || peekVideoThumbnail(nextItem.media.url)?.uri || ''
     : '';
 
-  const showMetaHud =
-    enabled && !cleanScreen && !inPip && currentItem && (controlsVisible || switchBannerVisible);
-  const swipeHintText =
-    totalCount > 1
-      ? currentIndex <= 0
-        ? t('上滑看下一个')
-        : currentIndex >= totalCount - 1
-          ? t('下滑看上一个')
-          : t('上下滑切换视频')
-      : '';
-  const timeLabel = currentItem ? formatRoomVideoTime(currentItem.timeMs) : '';
+  const showMetaHud = Boolean(
+    enabled &&
+      !cleanScreen &&
+      !inPip &&
+      currentItem &&
+      (deferMetaToChrome
+        ? !controlsVisible && switchBannerVisible
+        : controlsVisible || switchBannerVisible),
+  );
+  const metaLeftInset = Math.max(16, duoStageInsets.left + 12);
+  const metaRightInset = Math.max(16, duoStageInsets.right + 12);
+  const metaBottomOffset =
+    Platform.OS === 'ios'
+      ? Math.max(bottomInset > 0 ? Math.min(bottomInset, 20) : 14, 14) +
+        (controlsVisible ? 64 : 12)
+      : Math.max(bottomInset, 10) + (controlsVisible ? 68 : 16);
 
   return (
     <GestureDetector gesture={panGesture}>
@@ -597,43 +706,24 @@ export function RoomVideoSwipeDeck<TMedia extends RoomVideoMediaLike>({
           </Reanimated.View>
         ) : null}
 
-        {showMetaHud ? (
+        {showMetaHud && currentItem ? (
           <View
             pointerEvents="none"
             style={[
               styles.metaOverlay,
-              { bottom: Math.max(bottomInset, 10) + (controlsVisible ? 124 : 22) },
+              {
+                left: metaLeftInset,
+                right: metaRightInset,
+                bottom: metaBottomOffset,
+              },
             ]}
           >
-            <View style={styles.metaPillRow}>
-              {totalCount > 1 && currentIndex >= 0 ? (
-                <View style={styles.counterPill}>
-                  <MaterialCommunityIcons name="swap-vertical" size={13} color="#fff" />
-                  <Text allowFontScaling={false} style={styles.counterText}>
-                    {currentIndex + 1} / {totalCount}
-                  </Text>
-                </View>
-              ) : null}
-              {timeLabel ? (
-                <View style={styles.timePill}>
-                  <Text allowFontScaling={false} style={styles.timeText}>
-                    {timeLabel}
-                  </Text>
-                </View>
-              ) : null}
-              {swipeHintText ? (
-                <View style={styles.hintPill}>
-                  <Text allowFontScaling={false} style={styles.hintText}>
-                    {swipeHintText}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-            {currentItem.caption ? (
-              <Text style={styles.captionText} numberOfLines={2}>
-                {currentItem.caption}
-              </Text>
-            ) : null}
+            <RoomVideoMetaPills
+              currentIndex={currentIndex}
+              totalCount={totalCount}
+              timeMs={currentItem.timeMs}
+              caption={currentItem.caption}
+            />
           </View>
         ) : null}
       </View>
@@ -705,21 +795,39 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    gap: 6,
     zIndex: 14,
+  },
+  metaPillsStack: {
+    gap: 6,
   },
   metaPillRow: {
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
-    gap: 6,
+    gap: 8,
+  },
+  counterPillGlass: {
+    height: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+  },
+  metaPillGlass: {
+    height: 32,
+    justifyContent: 'center',
+    paddingHorizontal: 11,
+    borderRadius: 16,
+    borderCurve: 'continuous',
   },
   counterPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: 'rgba(0,0,0,0.48)',
     borderWidth: StyleSheet.hairlineWidth,
@@ -729,28 +837,30 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 12,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   timePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: 'rgba(0,0,0,0.38)',
   },
   timeText: {
-    color: 'rgba(255,255,255,0.84)',
-    fontSize: 11.5,
-    fontWeight: '500',
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   hintPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 999,
     backgroundColor: 'rgba(0,0,0,0.34)',
   },
   hintText: {
-    color: 'rgba(255,255,255,0.72)',
-    fontSize: 11,
-    fontWeight: '500',
+    color: 'rgba(255,255,255,0.78)',
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   captionText: {
     color: 'rgba(255,255,255,0.94)',

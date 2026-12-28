@@ -13,26 +13,36 @@ import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from './DockPortal';
 import { GlassSurface } from './GlassSurface';
 import { ScalePressable } from './Motion';
+import { type NativeLiquidMenuTriggerProps } from './NativeLiquidMenu';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { usePalette } from '../theme';
 
 export const FLOATING_BAR_HEIGHT = 44;
 const RIGHT_MORPH_SPRING = { damping: 22, stiffness: 340, mass: 0.72 } as const;
 
-function countRightActionElements(node: React.ReactNode): number {
-  if (node == null || typeof node === 'boolean') return 0;
-  if (Array.isArray(node)) {
-    let total = 0;
-    for (const child of node) total += countRightActionElements(child);
-    return total;
-  }
-  if (React.isValidElement(node)) {
-    if (node.type === React.Fragment) {
-      return countRightActionElements((node.props as { children?: React.ReactNode }).children);
+function isNativeMenuTriggerElement(el: React.ReactElement): boolean {
+  const t = el.type as { isNativeLiquidMenuTrigger?: boolean; displayName?: string } | undefined;
+  return Boolean(t?.isNativeLiquidMenuTrigger || t?.displayName === 'NativeLiquidMenuTrigger');
+}
+
+function flattenRightActionElements(node: React.ReactNode): React.ReactElement[] {
+  const out: React.ReactElement[] = [];
+  const visit = (cur: React.ReactNode) => {
+    if (cur == null || typeof cur === 'boolean') return;
+    if (Array.isArray(cur)) {
+      for (const child of cur) visit(child);
+      return;
     }
-    return 1;
-  }
-  return 0;
+    if (React.isValidElement(cur)) {
+      if (cur.type === React.Fragment) {
+        visit((cur.props as { children?: React.ReactNode }).children);
+      } else {
+        out.push(cur);
+      }
+    }
+  };
+  visit(node);
+  return out;
 }
 
 export interface TopDockEntry {
@@ -83,11 +93,25 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   const visible = !hidden;
   const dockOpacity = useSharedValue(visible ? 1 : 0);
   const showHorizontalRight = Boolean(entry.right && !isVerticalBar);
+  const flatRightActions = showHorizontalRight ? flattenRightActionElements(entry.right) : [];
+  const iosHasMenuAction =
+    Platform.OS === 'ios' &&
+    !reduceTransparency &&
+    flatRightActions.some(isNativeMenuTriggerElement);
+  const iosRegularRightActions = iosHasMenuAction
+    ? flatRightActions.filter((el) => !isNativeMenuTriggerElement(el))
+    : flatRightActions;
+  const iosMenuRightActions = iosHasMenuAction
+    ? flatRightActions.filter(isNativeMenuTriggerElement)
+    : [];
   const rightActionCount = showHorizontalRight
-    ? Math.max(1, countRightActionElements(entry.right))
+    ? Math.max(1, iosRegularRightActions.length || flatRightActions.length)
     : 0;
   const targetRightW = showHorizontalRight
-    ? Math.max(FLOATING_BAR_HEIGHT, rightActionCount * 36 + Math.max(0, rightActionCount - 1) * 4 + 8)
+    ? Math.max(
+        FLOATING_BAR_HEIGHT,
+        iosRegularRightActions.length * 36 + Math.max(0, iosRegularRightActions.length - 1) * 4 + 8,
+      )
     : FLOATING_BAR_HEIGHT;
   const rightFadeSV = useSharedValue(1);
   const rightScaleSV = useSharedValue(1);
@@ -237,20 +261,54 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
       {leftNode}
       {showHorizontalRight ? (
         Platform.OS === 'ios' && !reduceTransparency ? (
-          <View style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}>
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={FLOATING_BAR_HEIGHT / 2}
-              style={styles.rightMorphGlass}
-            >
-              <View style={styles.rightMorphClip}>
-                <Reanimated.View style={[styles.rightMorphRow, rightInnerAnimStyle]}>
-                  {entry.right}
-                </Reanimated.View>
-              </View>
-            </LiquidGlassView>
-          </View>
+          iosHasMenuAction ? (
+            <View style={styles.iosRightCluster}>
+              {iosRegularRightActions.length > 0 ? (
+                <View style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}>
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={FLOATING_BAR_HEIGHT / 2}
+                    style={styles.rightMorphGlass}
+                  >
+                    <View style={styles.rightMorphClip}>
+                      <Reanimated.View style={[styles.rightMorphRow, rightInnerAnimStyle]}>
+                        {iosRegularRightActions}
+                      </Reanimated.View>
+                    </View>
+                  </LiquidGlassView>
+                </View>
+              ) : null}
+              {iosMenuRightActions.map((menuEl, idx) => {
+                const trigger = menuEl as React.ReactElement<NativeLiquidMenuTriggerProps>;
+                return React.cloneElement(trigger, {
+                  key: trigger.key ?? `top-menu-${idx}`,
+                  nativeGlass: true,
+                  style: [styles.iosMenuCircleTrigger, trigger.props.style],
+                  children: (
+                    <View pointerEvents="none" style={styles.iosMenuCircleGlass}>
+                      {trigger.props.children}
+                    </View>
+                  ),
+                });
+              })}
+            </View>
+          ) : (
+            <View style={[styles.islandShadow, styles.rightMorphShell, { width: targetRightW }]}>
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={FLOATING_BAR_HEIGHT / 2}
+                style={styles.rightMorphGlass}
+              >
+                <View style={styles.rightMorphClip}>
+                  <Reanimated.View style={[styles.rightMorphRow, rightInnerAnimStyle]}>
+                    {entry.right}
+                  </Reanimated.View>
+                </View>
+              </LiquidGlassView>
+            </View>
+          )
         ) : (
           <View
             style={[
@@ -402,5 +460,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+  },
+  iosRightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iosMenuCircleTrigger: {
+    width: FLOATING_BAR_HEIGHT,
+    height: FLOATING_BAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iosMenuCircleGlass: {
+    width: FLOATING_BAR_HEIGHT,
+    height: FLOATING_BAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   Platform,
   PlatformColor,
@@ -14,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { Palettes, usePalette, fontFamily } from '../theme';
 import { useI18n } from '../i18n';
 import { useSettingsStore, useUiStore } from '../store';
@@ -383,26 +383,9 @@ export function UserProfileSheet({
               </Text>
             ) : null}
           </View>
-          <ScalePressable
-            onPress={onClose}
-            pressedScale={0.92}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel={t('关闭')}
-            style={[styles.iosCloseBtn, { backgroundColor: iosSubtleFill }]}
-          >
-            <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
-          </ScalePressable>
+          <LiquidGlassCloseButton onPress={onClose} iconColor={iosGlassInk} />
         </View>
 
-        {card?.loading ? (
-          <View style={styles.status}>
-            <ActivityIndicator color={p.tint} />
-            <Text style={[styles.tip, styles.iosMetaText, { color: iosGlassInk }]}>
-              {t('正在加载用户资料…')}
-            </Text>
-          </View>
-        ) : null}
         {card?.error ? (
           <View style={[styles.notice, { backgroundColor: glassNoticeBg }]}>
             <Text style={[styles.tip, styles.iosMetaText, { color: iosGlassInk }]}>
@@ -440,6 +423,8 @@ export function UserProfileSheet({
                 { color: card?.following ? iosGlassInk : p.onTint },
               ]}
               numberOfLines={1}
+              ellipsizeMode="tail"
+              maxFontSizeMultiplier={1.15}
             >
               {card?.mutual ? t('互相关注') : card?.following ? t('已关注') : t('关注')}
             </Text>
@@ -457,7 +442,12 @@ export function UserProfileSheet({
               ]}
             >
               <MaterialCommunityIcons name="message-text-outline" size={17} color={p.onTint} />
-              <Text style={[styles.iosStackedBtnText, { color: p.onTint }]} numberOfLines={1}>
+              <Text
+                style={[styles.iosStackedBtnText, { color: p.onTint }]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                maxFontSizeMultiplier={1.15}
+              >
                 {t('私信')}
               </Text>
             </ScalePressable>
@@ -484,6 +474,8 @@ export function UserProfileSheet({
               <Text
                 style={[styles.iosStackedBtnText, { color: iosGlassInk }]}
                 numberOfLines={1}
+                ellipsizeMode="tail"
+                maxFontSizeMultiplier={1.15}
               >
                 {t('成员档案')}
               </Text>
@@ -576,14 +568,6 @@ export function UserProfileSheet({
               </ScalePressable>
             </View>
 
-            {card?.loading ? (
-              <View style={styles.status}>
-                <ActivityIndicator color={p.tint} />
-                <Text style={[styles.tip, { color: p.labelSecondary }]}>
-                  {t('正在加载用户资料…')}
-                </Text>
-              </View>
-            ) : null}
             {card?.error ? (
               <View style={[styles.notice, { backgroundColor: p.fill2 }]}>
                 <Text style={[styles.tip, { color: p.labelSecondary }]}>{card.error}</Text>
@@ -619,8 +603,8 @@ export function UserProfileSheet({
                 <Text
                   style={[styles.btnText, { color: card?.following ? p.labelSecondary : p.onTint }]}
                   numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
+                  ellipsizeMode="tail"
+                  maxFontSizeMultiplier={1.15}
                 >
                   {card?.mutual ? t('互相关注') : card?.following ? t('已关注') : t('关注')}
                 </Text>
@@ -636,8 +620,8 @@ export function UserProfileSheet({
                 <Text
                   style={[styles.btnText, { color: p.tint }]}
                   numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
+                  ellipsizeMode="tail"
+                  maxFontSizeMultiplier={1.15}
                 >
                   {t('私信')}
                 </Text>
@@ -664,8 +648,8 @@ export function UserProfileSheet({
                   <Text
                     style={[styles.btnText, { color: p.label }]}
                     numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.85}
+                    ellipsizeMode="tail"
+                    maxFontSizeMultiplier={1.15}
                   >
                     {t('成员档案')}
                   </Text>
@@ -680,14 +664,6 @@ export function UserProfileSheet({
 }
 
 const styles = StyleSheet.create({
-  iosCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   iosMetaText: {
     opacity: 0.82,
     fontWeight: '600',
@@ -743,7 +719,6 @@ const styles = StyleSheet.create({
   },
   name: { fontSize: 17, fontFamily: fontFamily.system, fontWeight: '800' },
   meta: { fontSize: 12, marginTop: 3 },
-  status: { alignItems: 'center', paddingVertical: 14, gap: 8 },
   notice: { marginTop: 12, padding: 10, borderRadius: 12, borderCurve: 'continuous' },
   tip: { fontSize: 12, fontFamily: fontFamily.system, lineHeight: 18 },
   actions: {

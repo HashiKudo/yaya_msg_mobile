@@ -2,8 +2,11 @@ import React from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassBackdropProvider } from './GlassBackdropContext';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from './DockPortal';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
+import { SquircleView } from './SquircleView';
 
 export type DialogButtonStyle = 'default' | 'cancel' | 'destructive';
 
@@ -40,6 +43,11 @@ export function hideDialog() {
 export function AppDialogHost() {
   const palette = usePalette();
   const { t } = useI18n();
+  const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const padLeft = Math.max(24, stageInsets.left + 16);
+  const padRight = Math.max(24, stageInsets.right + 16);
   const [state, setState] = React.useState<DialogState | null>(current);
 
   React.useEffect(() => {
@@ -87,7 +95,10 @@ export function AppDialogHost() {
               const isRow =
                 buttons.length === 2 && buttons.every((b) => (b.text || t('好的')).length <= 6);
               return (
-                <View style={styles.center} pointerEvents="box-none">
+                <View
+                  style={[styles.center, { paddingLeft: padLeft, paddingRight: padRight }]}
+                  pointerEvents="box-none"
+                >
                   {Platform.OS === 'ios' ? (
                     <View
                       style={[
@@ -103,17 +114,26 @@ export function AppDialogHost() {
                         style={styles.iosPanel}
                       >
                         <GlassBackdropProvider>
-                          <View style={styles.body}>
-                            <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
+                          <View style={[styles.body, styles.iosBody]}>
+                            <Text
+                              style={[styles.title, styles.iosTitleLeft, { color: palette.label }]}
+                              numberOfLines={2}
+                            >
                               {state.title}
                             </Text>
                             {state.message ? (
-                              <Text style={[styles.message, { color: palette.labelSecondary }]}>
+                              <Text
+                                style={[
+                                  styles.message,
+                                  styles.iosMessageLeft,
+                                  { color: palette.labelSecondary },
+                                ]}
+                              >
                                 {state.message}
                               </Text>
                             ) : null}
                           </View>
-                          <View style={styles.iosActions}>
+                          <View style={[styles.iosActions, isRow && styles.iosActionsRow]}>
                             {buttons.map((btn, i) => {
                               const danger = btn.style === 'destructive';
                               const cancel = btn.style === 'cancel';
@@ -123,7 +143,7 @@ export function AppDialogHost() {
                                 : primary
                                   ? palette.tint
                                   : palette.name === 'dark'
-                                    ? 'rgba(255,255,255,0.12)'
+                                    ? 'rgba(255,255,255,0.14)'
                                     : 'rgba(15,23,42,0.08)';
                               return (
                                 <Pressable
@@ -133,6 +153,7 @@ export function AppDialogHost() {
                                   accessibilityLabel={btn.text}
                                   style={({ pressed }) => [
                                     styles.iosFlatBtn,
+                                    isRow && styles.iosFlatBtnRow,
                                     { backgroundColor: btnBg },
                                     pressed && styles.iosFlatBtnPressed,
                                   ]}
@@ -160,80 +181,90 @@ export function AppDialogHost() {
                     <View
                       accessibilityViewIsModal
                       style={[
-                        styles.panel,
+                        styles.panelShadow,
                         {
-                          backgroundColor: palette.surfaceElevated,
-                          borderColor: palette.hairline,
                           shadowColor: '#000000',
                           shadowOpacity: palette.name === 'dark' ? 0.36 : 0.14,
                           shadowRadius: 20,
                           shadowOffset: { width: 0, height: 10 },
-                          elevation: 12,
                         },
                       ]}
                     >
-                      <View style={styles.body}>
-                        <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
-                          {state.title}
-                        </Text>
-                        {state.message ? (
-                          <Text style={[styles.message, { color: palette.labelSecondary }]}>
-                            {state.message}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <View
+                      <SquircleView
+                        radius={24}
+                        smoothCurve
                         style={[
-                          styles.actions,
-                          { borderTopColor: palette.hairline },
-                          isRow && styles.actionsRow,
+                          styles.panel,
+                          {
+                            backgroundColor: palette.surfaceElevated,
+                            borderColor: palette.hairline,
+                            elevation: 12,
+                          },
                         ]}
                       >
-                        {buttons.map((btn, i) => {
-                          const danger = btn.style === 'destructive';
-                          const cancel = btn.style === 'cancel';
-                          return (
-                            <TouchableOpacity
-                              key={`${btn.text}-${i}`}
-                              activeOpacity={0.75}
-                              onPress={() => close(btn)}
-                              style={[
-                                styles.btn,
-                                isRow && styles.btnRow,
-                                i > 0 &&
-                                  (isRow
-                                    ? {
-                                        borderLeftWidth: StyleSheet.hairlineWidth,
-                                        borderLeftColor: palette.hairline,
-                                      }
-                                    : {
-                                        borderTopWidth: StyleSheet.hairlineWidth,
-                                        borderTopColor: palette.hairline,
-                                      }),
-                              ]}
-                              accessibilityRole="button"
-                              accessibilityLabel={btn.text}
-                            >
-                              <Text
+                        <View style={styles.body}>
+                          <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
+                            {state.title}
+                          </Text>
+                          {state.message ? (
+                            <Text style={[styles.message, { color: palette.labelSecondary }]}>
+                              {state.message}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View
+                          style={[
+                            styles.actions,
+                            { borderTopColor: palette.hairline },
+                            isRow && styles.actionsRow,
+                          ]}
+                        >
+                          {buttons.map((btn, i) => {
+                            const danger = btn.style === 'destructive';
+                            const cancel = btn.style === 'cancel';
+                            return (
+                              <TouchableOpacity
+                                key={`${btn.text}-${i}`}
+                                activeOpacity={0.75}
+                                onPress={() => close(btn)}
                                 style={[
-                                  styles.btnText,
-                                  {
-                                    color: danger
-                                      ? palette.danger
-                                      : cancel
-                                        ? palette.labelSecondary
-                                        : palette.tint,
-                                  },
-                                  !cancel && !danger && styles.btnTextStrong,
+                                  styles.btn,
+                                  isRow && styles.btnRow,
+                                  i > 0 &&
+                                    (isRow
+                                      ? {
+                                          borderLeftWidth: StyleSheet.hairlineWidth,
+                                          borderLeftColor: palette.hairline,
+                                        }
+                                      : {
+                                          borderTopWidth: StyleSheet.hairlineWidth,
+                                          borderTopColor: palette.hairline,
+                                        }),
                                 ]}
-                                numberOfLines={1}
+                                accessibilityRole="button"
+                                accessibilityLabel={btn.text}
                               >
-                                {btn.text || t('好的')}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
+                                <Text
+                                  style={[
+                                    styles.btnText,
+                                    {
+                                      color: danger
+                                        ? palette.danger
+                                        : cancel
+                                          ? palette.labelSecondary
+                                          : palette.tint,
+                                    },
+                                    !cancel && !danger && styles.btnTextStrong,
+                                  ]}
+                                  numberOfLines={1}
+                                >
+                                  {btn.text || t('好的')}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      </SquircleView>
                     </View>
                   )}
                 </View>
@@ -271,6 +302,10 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     gap: 8,
   },
+  iosActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
   iosFlatBtn: {
     minHeight: 46,
     paddingVertical: 12,
@@ -280,13 +315,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  iosFlatBtnRow: {
+    flex: 1,
+  },
+  iosBody: {
+    paddingHorizontal: 22,
+    paddingTop: 22,
+    paddingBottom: 18,
+    alignItems: 'flex-start',
+  },
+  iosTitleLeft: {
+    textAlign: 'left',
+    fontSize: 18,
+    lineHeight: 24,
+  },
+  iosMessageLeft: {
+    textAlign: 'left',
+  },
   iosFlatBtnPressed: {
     opacity: 0.78,
   },
-  panel: {
+  panelShadow: {
     width: '100%',
     maxWidth: 360,
-    borderRadius: 22,
+    borderRadius: 24,
+    borderCurve: 'continuous',
+  },
+  panel: {
+    width: '100%',
+    borderRadius: 24,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',

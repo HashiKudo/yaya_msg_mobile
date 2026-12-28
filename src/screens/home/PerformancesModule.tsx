@@ -239,17 +239,14 @@ export default React.memo(function PerformancesModule({
                       t('房间号：{id}', { id: room.roomId })}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
-                    <View style={[styles.gongyanDotWrap, { backgroundColor: palette.successSoft }]}>
-                      <View style={[styles.gongyanDot, { backgroundColor: palette.success }]} />
-                    </View>
-                    <Text
-                      style={[
-                        styles.liveRowNick,
-                        { color: palette.success, marginTop: 0, marginLeft: 5 },
-                      ]}
-                    >
-                      {t('直播中')}
-                    </Text>
+                    <LiquidGlassBadge
+                      label={t('直播中')}
+                      live
+                      dotColor={palette.success}
+                      size="xs"
+                      tone="success"
+                      lightweight={false}
+                    />
                     {room.name ? (
                       <Text
                         style={[

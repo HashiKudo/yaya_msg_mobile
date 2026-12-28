@@ -956,7 +956,7 @@ function ZoomImageModal({
               const closeBtnNode = (
                 <TouchableOpacity
                   onPress={onClose}
-                  activeOpacity={0.82}
+                  activeOpacity={1}
                   accessibilityRole="button"
                   accessibilityLabel={t('关闭')}
                 >
@@ -974,7 +974,7 @@ function ZoomImageModal({
               const zoomResetBtnNode = isZoomed ? (
                 <TouchableOpacity
                   onPress={() => setResetZoomSeq((k) => k + 1)}
-                  activeOpacity={0.82}
+                  activeOpacity={1}
                   accessibilityRole="button"
                   accessibilityLabel={t('还原')}
                 >
@@ -994,38 +994,41 @@ function ZoomImageModal({
               const horizontalRight = Math.max(16, topBarInsets.right + 8);
               const unfoldedLeft = Math.max(24, topBarInsets.left + 8);
 
+              if (!chromeVisible) return null;
+
               if (isUnfoldedPortrait) {
                 // Inner screen portrait only: close button at top-left, zoom reset button
                 // directly to the left of the top horizontal status bar (old close spot).
+                // Never animate `opacity < 1` on ancestors of iOS LiquidGlassView.
                 return (
                   <>
-                    <Animated.View
+                    <View
                       style={[
                         styles.iosHorizontalControls,
-                        { top: horizontalTop, left: unfoldedLeft, opacity: chromeOpacity },
+                        { top: horizontalTop, left: unfoldedLeft },
                       ]}
-                      pointerEvents={chromeVisible ? 'box-none' : 'none'}
+                      pointerEvents="box-none"
                     >
                       {closeBtnNode}
-                    </Animated.View>
+                    </View>
                     {zoomResetBtnNode ? (
-                      <Animated.View
+                      <View
                         style={[
                           styles.iosHorizontalControls,
-                          { top: horizontalTop, right: horizontalRight, opacity: chromeOpacity },
+                          { top: horizontalTop, right: horizontalRight },
                         ]}
-                        pointerEvents={chromeVisible ? 'box-none' : 'none'}
+                        pointerEvents="box-none"
                       >
                         {zoomResetBtnNode}
-                      </Animated.View>
+                      </View>
                     ) : null}
                   </>
                 );
               }
 
               return (
-                <Animated.View
-                  style={[
+                <View
+                  style={
                     useIosVerticalRail
                       ? [
                           styles.iosVerticalControls,
@@ -1041,10 +1044,9 @@ function ZoomImageModal({
                             top: horizontalTop,
                             right: horizontalRight,
                           },
-                        ],
-                    { opacity: chromeOpacity },
-                  ]}
-                  pointerEvents={chromeVisible ? 'box-none' : 'none'}
+                        ]
+                  }
+                  pointerEvents="box-none"
                 >
                   {useIosVerticalRail ? (
                     <>
@@ -1057,7 +1059,7 @@ function ZoomImageModal({
                       {closeBtnNode}
                     </>
                   )}
-                </Animated.View>
+                </View>
               );
             })()
           ) : (
@@ -1103,11 +1105,17 @@ function ZoomImageModal({
             </Animated.View>
           )}
 
-          {isMulti || hasActions ? (
-            <Animated.View
+          {(isMulti || hasActions) && (Platform.OS !== 'ios' || chromeVisible) ? (
+            (() => {
+              const BottomHost = Platform.OS === 'ios' ? View : Animated.View;
+              return (
+            <BottomHost
               style={[
                 styles.bottomArea,
-                { bottom: Math.max(insets.bottom, 16) + 12, opacity: chromeOpacity },
+                {
+                  bottom: Math.max(insets.bottom, 16) + 12,
+                  ...(Platform.OS !== 'ios' ? { opacity: chromeOpacity } : null),
+                },
               ]}
               pointerEvents={chromeVisible ? 'box-none' : 'none'}
             >
@@ -1165,7 +1173,7 @@ function ZoomImageModal({
                       <TouchableOpacity
                         onPress={() => void handleDownloadPress()}
                         disabled={isDownloadingActive}
-                        activeOpacity={0.85}
+                        activeOpacity={1}
                         accessibilityRole="button"
                         accessibilityLabel={
                           isDownloadedActive
@@ -1208,7 +1216,7 @@ function ZoomImageModal({
                     {onShare ? (
                       <TouchableOpacity
                         onPress={() => onShare(activeUrl)}
-                        activeOpacity={0.85}
+                        activeOpacity={1}
                         accessibilityRole="button"
                         accessibilityLabel={t('分享')}
                       >
@@ -1230,7 +1238,7 @@ function ZoomImageModal({
                     {onDelete ? (
                       <TouchableOpacity
                         onPress={() => onDelete(activeUrl)}
-                        activeOpacity={0.85}
+                        activeOpacity={1}
                         accessibilityRole="button"
                         accessibilityLabel={t('删除')}
                       >
@@ -1331,7 +1339,9 @@ function ZoomImageModal({
                   </View>
                 )
               ) : null}
-            </Animated.View>
+            </BottomHost>
+              );
+            })()
           ) : null}
         </Animated.View>
         {gallery.length > 0 ? (

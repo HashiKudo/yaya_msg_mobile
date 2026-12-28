@@ -141,7 +141,7 @@ interface FloatingHeaderActionProps {
   accessibilityLabel: string;
   active?: boolean;
 
-  badge?: number | boolean;
+  badge?: number | string | boolean;
   iconColor?: string;
 
   avatarUri?: string;
@@ -162,7 +162,14 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
   useEffect(() => {
     setAvatarFailed(false);
   }, [avatarUri]);
-  const showNumber = typeof badge === 'number' && badge > 0;
+  const badgeText =
+    typeof badge === 'string' && badge.length > 0
+      ? badge
+      : typeof badge === 'number' && badge > 0
+        ? badge > 99
+          ? '99+'
+          : String(badge)
+        : '';
   const showDot = badge === true;
   const showAvatar = !!avatarUri && !avatarFailed;
   const inVerticalBar = verticalBarAction !== null;
@@ -201,7 +208,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
             color={active ? palette.tint : (iconColor ?? palette.label)}
           />
         )}
-        {showNumber ? (
+        {badgeText ? (
           <View style={[styles.badgePill, { backgroundColor: palette.danger }]}>
             <Text
               style={[
@@ -209,7 +216,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
                 { color: palette.name === 'dark' ? palette.onTint : '#FFFFFF' },
               ]}
             >
-              {badge > 99 ? '99+' : String(badge)}
+              {badgeText}
             </Text>
           </View>
         ) : showDot ? (
@@ -305,7 +312,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
           color={active ? palette.onTint : (iconColor ?? palette.label)}
         />
       )}
-      {showNumber ? (
+      {badgeText ? (
         <View style={[styles.badgePill, { backgroundColor: palette.danger }]}>
           <Text
             style={[
@@ -313,7 +320,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
               { color: palette.name === 'dark' ? palette.onTint : '#FFFFFF' },
             ]}
           >
-            {badge > 99 ? '99+' : String(badge)}
+            {badgeText}
           </Text>
         </View>
       ) : showDot ? (

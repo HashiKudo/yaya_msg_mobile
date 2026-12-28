@@ -35,16 +35,12 @@ import { PerfFlatList } from '../components/PerfFlatList';
 import { Chat } from '@kesha-antonov/react-native-chat';
 import { setLiveImmersiveMode } from '../native/LivePlayer';
 import { IosLiquidSheet, SheetBoundsProvider } from '../components/IosLiquidSheet';
+import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import { IosGlassActionMenu, type GlassActionItem } from '../components/IosGlassActionMenu';
 import { MemberDbFilterSheet } from '../components/MemberDbFilterSheet';
 import { LiveAnnouncementSheet } from '../components/LiveAnnouncementSheet';
 import { GlassBackdropProvider } from '../components/GlassBackdropContext';
-import {
-  LiquidGlassPopoverMenu,
-  measureAnchorRect,
-  type LiquidGlassPopoverMenuItem,
-  type PopoverAnchorRect,
-} from '../components/LiquidGlassPopoverMenu';
+import { NativeLiquidMenuTrigger, type NativeLiquidMenuItem } from '../components/NativeLiquidMenu';
 import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import {
   deleteRoomMessage,
@@ -134,7 +130,7 @@ import {
   stepRoomVideoIndex,
   type RoomVideoFeedItem,
 } from './followedRooms/roomVideoFeed';
-import { RoomVideoSwipeDeck } from './followedRooms/RoomVideoSwipeDeck';
+import { RoomVideoMetaPills, RoomVideoSwipeDeck } from './followedRooms/RoomVideoSwipeDeck';
 import { RoomFilterPanel } from './followedRooms/RoomFilterPanel';
 
 import {
@@ -154,7 +150,7 @@ import {
 } from 'react-native';
 import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
 import { BlurView } from 'expo-blur';
-import { LiquidGlassContainer, LiquidGlassView } from 'react-native-liquid-glassmorphism';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   lockLandscapeOrientation,
@@ -270,13 +266,28 @@ import {
   buildChatExportMarkdown,
   exportMarkdownFile,
 } from '../services/starredMessages';
-import { useRoomGroupsStore } from '../services/roomGroups';
+import {
+  canonicalMemberGroupId,
+  collectMemberCandidateIds,
+  memberMatchesGroupIds,
+  useRoomGroupsStore,
+} from '../services/roomGroups';
+import {
+  getMemberPushWatchState,
+  syncRealtimePushForegroundContext,
+  toggleMemberRoomPush,
+} from '../services/realtimePush';
 import { RoomGateCard } from '../components/RoomGateCard';
 import { RoomDateJumpModal } from '../components/RoomDateJumpModal';
 import { RoomFilterSheet } from '../components/RoomFilterSheet';
 import { enqueueDownload } from '../services/downloads';
 import { extractLiveIdFromReplayUrl, fetchReplayDanmakuItems } from '../services/replayDanmaku';
 import { buildMediaDownloadName } from '../utils/hlsParse';
+import {
+  extractRoomDeleteSpec,
+  formatDeleteSpecToken,
+  isSharePostRoomMessage,
+} from '../utils/roomShareCleanup';
 import { memberSearchText, isRoomMember, resolveOfficialTeamLogo } from '../utils/members';
 import {
   type CatalogMember,
@@ -347,6 +358,7 @@ import {
   stripPollutedSmallRoomMessages,
 } from '../utils/roomCacheLogic';
 import { markQChatCacheDeleted } from '../services/qchatRoomCache';
+import { subscribeGlobalFeedRoomCached } from '../services/globalFeedRoomCacher';
 import {
   isPollutedSmallPreview,
   isRoomChannelMissingError,
@@ -962,21 +974,40 @@ function computeRoomMedia(item: RoomMessageWire): RoomMedia | null {
       )
     : '';
 
-  const liveId =
-    firstTextFrom(
-      [item, ext, body, replyInfo],
-      [
-        'liveId',
-        'liveid',
-        'live_id',
-        'message.liveId',
-        'msg.liveId',
-        'content.liveId',
-        'data.liveId',
-      ],
-    ) ||
-    deepFindText([item, ext, body, replyInfo], ['liveId', 'liveid', 'live_id']) ||
-    extractLiveIdFromText([item, ext, body, replyInfo, text]);
+  const shareTypeUpper = String(body?.shareType || ext?.shareType || item?.shareType || '')
+    .trim()
+    .toUpperCase();
+  const jumpPathLower = String(body?.jumpPath || ext?.jumpPath || body?.shareInfo?.jumpPath || '')
+    .trim()
+    .toLowerCase();
+  const isNonLiveShare =
+    msgType === 'SHARE_POSTS' ||
+    msgType === 'POST' ||
+    msgType === 'VOTE' ||
+    msgType.includes('VOTE') ||
+    shareTypeUpper === 'SHARE_POSTS' ||
+    shareTypeUpper === 'POST' ||
+    shareTypeUpper === 'VOTE' ||
+    jumpPathLower.startsWith('post/') ||
+    jumpPathLower.startsWith('vote/') ||
+    jumpPathLower.startsWith('vote://');
+
+  const liveId = isNonLiveShare
+    ? ''
+    : firstTextFrom(
+        [item, ext, body, replyInfo],
+        [
+          'liveId',
+          'liveid',
+          'live_id',
+          'message.liveId',
+          'msg.liveId',
+          'content.liveId',
+          'data.liveId',
+        ],
+      ) ||
+      deepFindText([item, ext, body, replyInfo], ['liveId', 'liveid', 'live_id']) ||
+      extractLiveIdFromText([item, ext, body, replyInfo, text]);
 
   let url = '';
   let type: MediaType = 'link';
@@ -989,26 +1020,20 @@ function computeRoomMedia(item: RoomMessageWire): RoomMedia | null {
   if (!url) {
     const urls = pickPlayableUrls(
       [item, ext, body, replyInfo],
-      !!liveId || msgType.includes('LIVE'),
+      !!liveId || (!isNonLiveShare && msgType.includes('LIVE')),
     );
     url = urls[0] || '';
 
     if (!url && !liveId) {
-      const allUrls: string[] = [];
-      collectUrls(ext, allUrls);
-      collectUrls(body, allUrls);
-      if (replyInfo) collectUrls(replyInfo, allUrls);
-      url = allUrls.find((u) => u && /^https?:\/\//i.test(u)) || '';
-    }
-
-    if (!url && !liveId) {
-      const rawUrls: string[] = [];
-      collectUrls(ext, rawUrls);
-      collectUrls(body, rawUrls);
-      if (replyInfo) collectUrls(replyInfo, rawUrls);
-      const textMatch = String(text || '').match(/(https?:\/\/[^\s]+)/i);
-      if (textMatch) rawUrls.push(textMatch[1]);
-      url = rawUrls.find((u) => u && /^https?:\/\//i.test(u)) || '';
+      const collectedUrls: string[] = [];
+      collectUrls(ext, collectedUrls);
+      collectUrls(body, collectedUrls);
+      if (replyInfo) collectUrls(replyInfo, collectedUrls);
+      url = collectedUrls.find((u) => u && /^https?:\/\//i.test(u)) || '';
+      if (!url) {
+        const textMatch = String(text || '').match(/(https?:\/\/[^\s"'<>，。！？、]+)/i);
+        if (textMatch) url = textMatch[1];
+      }
     }
 
     if (!url && !liveId) {
@@ -1028,7 +1053,6 @@ function computeRoomMedia(item: RoomMessageWire): RoomMedia | null {
     if (url && senderTeamLogo && url === senderTeamLogo) return null;
     if (!url && !liveId) return null;
     type = liveId ? 'live' : classifyMedia(url, msgType, text, body);
-
     // Pocket48 / NetEase NIM NOS attachments frequently omit file extensions (e.g. nim-nosdn.netease.im)
     // and carry numeric body.name (like "899413") plus body.ext / body.w / body.h / numeric msgType.
     if (type === 'link' && url) {
@@ -1073,6 +1097,7 @@ function computeRoomMedia(item: RoomMessageWire): RoomMedia | null {
         type = 'audio';
       }
     }
+    if (isNonLiveShare && type === 'live') type = 'link';
   }
 
   const durationSec = [replyInfo, body?.voiceInfo, replyInfo?.voiceInfo, body, ext, item].reduce(
@@ -1602,7 +1627,7 @@ const RoomChatRow = React.memo(function RoomChatRow({
     extPayload?.replyInfo ||
     extPayload?.giftReplyInfo;
   const replyName = replyInfo?.replyName || '';
-  const replyQuoted = replyInfo?.replyText || '';
+  const replyQuoted = humanizeRawMessageText(String(replyInfo?.replyText || ''));
   const msgTypeUpper = String(
     item?.msgType || item?.extMsgType || payload?.msgType || payload?.messageType || '',
   ).toUpperCase();
@@ -1858,8 +1883,6 @@ const RoomChatRow = React.memo(function RoomChatRow({
                   position: 'relative',
                   overflow: 'visible',
                   alignSelf: mine ? 'flex-end' : 'flex-start',
-                  marginLeft: mine ? 0 : 6,
-                  marginRight: mine ? 6 : 0,
                   borderRadius: 14,
                   backgroundColor: bubbleBgColor,
                   borderWidth: mine || isHighlightSender ? 1.25 : 1,
@@ -2133,12 +2156,18 @@ const RoomChatRow = React.memo(function RoomChatRow({
                   activeOpacity={0.85}
                 >
                   <MaterialCommunityIcons
-                    name={isMediaPlaying ? 'pause' : 'play'}
+                    name={media.type === 'link' ? 'open-in-new' : isMediaPlaying ? 'pause' : 'play'}
                     size={14}
                     color={palette.onTint}
                   />
                   <Text style={[styles.mediaPlayText, { color: palette.onTint }]}>
-                    {isMediaPlaying ? t('暂停') : media.duration ? `${media.duration}s` : t('播放')}
+                    {media.type === 'link'
+                      ? t('打开')
+                      : isMediaPlaying
+                        ? t('暂停')
+                        : media.duration
+                          ? `${media.duration}s`
+                          : t('播放')}
                   </Text>
                 </TouchableOpacity>
               </TouchableOpacity>
@@ -2566,7 +2595,7 @@ const RoomComposerBar = React.memo(function RoomComposerBar({
         </GlassSurface>
       </View>
       {stickerOpen ? (
-        <View style={{ paddingBottom: stickerBottomInset }}>
+        <View style={{ paddingLeft, paddingRight, paddingBottom: stickerBottomInset }}>
           <RoomStickerPanel
             channelId={channelId}
             ownerId={memberId}
@@ -2636,9 +2665,6 @@ export default function FollowedRoomsScreen() {
   const roomBackPortalId = useId();
   const roomModePortalId = useId();
   const roomToolsPortalId = useId();
-  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const filterTriggerRef = useRef<View | null>(null);
-  const [filterMenuAnchor, setFilterMenuAnchor] = useState<PopoverAnchorRect | null>(null);
   const duo = useDuoLayout();
   const tabletop = useTabletopLayout();
   const sheetBottomPad = Math.max(10, insets.bottom);
@@ -3181,9 +3207,57 @@ export default function FollowedRoomsScreen() {
     visible: boolean;
     memberId?: string;
     memberName?: string;
+    memberAliasIds?: string[];
   }>({ visible: false });
   const [starredOpen, setStarredOpen] = useState(false);
   const roomGroups = useRoomGroupsStore((s) => s.groups);
+  const realtimePushEnabled = useSettingsStore((s) =>
+    Boolean(s.settings.yaya_realtime_push_enabled),
+  );
+  const realtimePushRoom = useSettingsStore((s) => Boolean(s.settings.yaya_realtime_push_room));
+  const realtimePushRoomIds = useSettingsStore((s) => s.settings.yaya_realtime_push_room_ids);
+  const realtimePushGroupIds = useSettingsStore((s) => s.settings.yaya_realtime_push_group_ids);
+  const selectedRoomPushState = useMemo(
+    () =>
+      getMemberPushWatchState(
+        selectedRoom,
+        {
+          yaya_realtime_push_enabled: realtimePushEnabled,
+          yaya_realtime_push_room: realtimePushRoom,
+          yaya_realtime_push_room_ids: realtimePushRoomIds,
+          yaya_realtime_push_group_ids: realtimePushGroupIds,
+        },
+        roomGroups,
+      ),
+    [
+      selectedRoom,
+      realtimePushEnabled,
+      realtimePushRoom,
+      realtimePushRoomIds,
+      realtimePushGroupIds,
+      roomGroups,
+    ],
+  );
+  const handleToggleMemberPush = useCallback(
+    async (target: Member) => {
+      const name = String(target.ownerName || shortName(target) || '该成员').trim();
+      const res = await toggleMemberRoomPush(target, { autoEnable: true });
+      if (res.action === 'enabled') {
+        showToast(
+          res.masterAutoEnabled
+            ? `已开启 ${name} 实时提醒（只推本人），可在「设置-使用偏好」完成后台白名单体检`
+            : `已开启 ${name} 实时提醒（只推本人）`,
+        );
+      } else if (res.action === 'disabled') {
+        showToast(`已关闭 ${name} 实时提醒`);
+      } else if (res.action === 'covered_by_group') {
+        showToast(`${name} 已包含在提醒分组「${res.groupName}」中，可在实时提醒页调整`);
+      } else if (res.action === 'permission_denied') {
+        showToast('请先允许系统通知权限后再开启实时提醒');
+      }
+    },
+    [showToast],
+  );
   const starredItems = useStarredMessagesStore((s) => s.items);
   const starredIdSet = useMemo(() => new Set(starredItems.map((it) => it.id)), [starredItems]);
   const asrTranscripts = useVoiceAsrStore((s) => s.transcriptsByUrl);
@@ -3343,6 +3417,18 @@ export default function FollowedRoomsScreen() {
   const roomListRef = useRef<any>(null);
   const pendingScrollMsgIdRef = useRef<string | null>(null);
   const pendingScrollMsgTimeRef = useRef<number | null>(null);
+  const roomScrollGuardUntilRef = useRef(0);
+  const scrollToIndexRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollToIndexRetryCountRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (scrollToIndexRetryTimerRef.current) {
+        clearTimeout(scrollToIndexRetryTimerRef.current);
+        scrollToIndexRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [roomMeta, setRoomMeta] = useState<RoomMeta>({ name: '', bg: '' });
   const roomMetaInflightRef = useRef<Map<string, Promise<{ meta: RoomMeta | null; ok: boolean }>>>(
@@ -4185,6 +4271,20 @@ export default function FollowedRoomsScreen() {
     setTabBarHidden(hideForRoom || !!roomPlayer);
   }, [isSplitPane, roomPlayer, selectedRoom, roomClosing, setTabBarHidden]);
 
+  useFocusEffect(
+    useCallback(() => {
+      syncRealtimePushForegroundContext(
+        true,
+        'Rooms',
+        String(selectedRoom?.id || selectedRoom?.userId || ''),
+        String(selectedRoom?.serverId || ''),
+      );
+      return () => {
+        syncRealtimePushForegroundContext(true, '', '', '');
+      };
+    }, [selectedRoom?.id, selectedRoom?.serverId, selectedRoom?.userId]),
+  );
+
   useEffect(() => {
     return () => {
       if (selectedRoomRef.current) {
@@ -4650,14 +4750,29 @@ export default function FollowedRoomsScreen() {
           throw new Error(t('缺少房间 serverId，无法发言'));
         }
         if (activeRoomRef.current.channelId !== channelId) return false;
+        const cleanReplyTarget = replyTarget
+          ? {
+              ...replyTarget,
+              replyText: humanizeRawMessageText(String(replyTarget.replyText || '')),
+            }
+          : null;
         const sentMsgId = await sendRoomTextMessage(
           { serverId, channelId, bubbleId: sendBubbleId },
           text,
-          replyTarget,
+          cleanReplyTarget,
         );
         if (activeRoomRef.current.channelId !== channelId) return false;
         const sentAt = Date.now();
         const selfId = Number(currentUserId) || 0;
+        const optimisticMsgType = cleanReplyTarget ? 'REPLY' : 'TEXT';
+        const optimisticReplyInfo = cleanReplyTarget
+          ? {
+              replyMessageId: String(cleanReplyTarget.replyMessageId),
+              replyName: String(cleanReplyTarget.replyName || ''),
+              replyText: String(cleanReplyTarget.replyText || ''),
+              text,
+            }
+          : null;
         const optimistic: RoomMessageWire = {
           uuid: sentMsgId,
           msgId: sentMsgId,
@@ -4665,14 +4780,15 @@ export default function FollowedRoomsScreen() {
           msgidClient: sentMsgId,
           msgTime: sentAt,
           time: sentAt,
-          msgType: 'TEXT',
+          msgType: optimisticMsgType,
           bodys: {
             text,
-            messageType: 'TEXT',
+            messageType: optimisticMsgType,
+            ...(optimisticReplyInfo ? { replyInfo: optimisticReplyInfo } : {}),
             user: { userId: selfId, nickName: selfName, avatar: selfAvatar },
           },
           extInfo: {
-            messageType: 'TEXT',
+            messageType: optimisticMsgType,
             user: { userId: selfId, nickName: selfName, avatar: selfAvatar },
           },
           fromUserId: selfId,
@@ -5993,6 +6109,16 @@ export default function FollowedRoomsScreen() {
           ? roomMessagesRef.current
           : [];
       const channelChanged = prevChannel !== channelId;
+      const scopeChanged = showFanMessagesRef.current !== includeFans;
+      if (scrollToIndexRetryTimerRef.current) {
+        clearTimeout(scrollToIndexRetryTimerRef.current);
+        scrollToIndexRetryTimerRef.current = null;
+      }
+      scrollToIndexRetryCountRef.current = 0;
+      if (channelChanged || scopeChanged || mode === 'internal') {
+        lastRoomScrollRef.current = { y: 0, contentH: 0, layoutH: 0 };
+        roomScrollGuardUntilRef.current = Date.now() + 500;
+      }
       if ((prevChannel || mode === 'enter') && channelChanged) {
         useVoicePlayerStore.getState().stop();
       }
@@ -6057,6 +6183,9 @@ export default function FollowedRoomsScreen() {
         pendingScrollMsgIdRef.current = null;
         pendingScrollMsgTimeRef.current = null;
         setRoomToolsSheetOpen(false);
+      } else if (scopeChanged && !targetMsg?.msgId && !targetMsg?.msgTime) {
+        pendingScrollMsgIdRef.current = null;
+        pendingScrollMsgTimeRef.current = null;
       }
       if (targetMsg?.msgId || targetMsg?.msgTime) {
         pendingScrollMsgIdRef.current = targetMsg.msgId ? String(targetMsg.msgId).trim() : null;
@@ -7147,6 +7276,7 @@ export default function FollowedRoomsScreen() {
       loadingMoreMessagesRef.current ||
       !hasMoreMessagesRef.current ||
       roomNextTimeRef.current <= 0 ||
+      now < roomScrollGuardUntilRef.current ||
       now - lastLoadMoreAtRef.current < ROOM_LOAD_MORE_COOLDOWN_MS
     ) {
       return;
@@ -7569,6 +7699,79 @@ export default function FollowedRoomsScreen() {
     };
   }, [nimEpoch, tokenTrimmed, recordRoomPreviewTime, rejoinActiveChannel, rememberDeletedMsgIds]);
 
+  useEffect(() => {
+    if (!tokenTrimmed) return;
+    return subscribeGlobalFeedRoomCached((ev) => {
+      if (String(ev.token || '').trim() !== tokenTrimmed) return;
+      const cid = String(ev.channelId || '').trim();
+      const latestMsg = ev.latestMsg;
+      if (!cid || !latestMsg) return;
+      const latestTs = getMessageTime(latestMsg);
+      if (latestTs <= 0) return;
+      const previewText = messagePreviewText(latestMsg);
+      const prevCachedTime = roomTimeCacheRef.current[cid]?.timeMs || 0;
+      if (latestTs >= prevCachedTime) {
+        recordRoomPreviewTime(cid, latestTs, previewText);
+      }
+
+      const evMemberId = String(ev.memberId || '').trim();
+      const evServerId = String(ev.serverId || '').trim();
+      setFollowed((prev) => {
+        let changed = false;
+        const next = prev.map((entry) => {
+          const bigCid = String(entry.member?.channelId || '').trim();
+          const smallCid = String(entry.member?.yklzId || '').trim();
+          const isBigMatch = Boolean(bigCid && bigCid === cid);
+          const isSmallMatch = Boolean(smallCid && smallCid !== '0' && smallCid === cid);
+          const isDiscoveredSmallMatch =
+            !isBigMatch &&
+            !isSmallMatch &&
+            Boolean(bigCid && bigCid !== '0' && bigCid !== cid) &&
+            ((evMemberId &&
+              (entry.memberId === evMemberId ||
+                String(entry.member?.id || '') === evMemberId ||
+                String(entry.member?.userId || '') === evMemberId ||
+                String(entry.member?.memberId || '') === evMemberId)) ||
+              (evServerId && String(entry.member?.serverId || '').trim() === evServerId));
+
+          if (!isBigMatch && !isSmallMatch && !isDiscoveredSmallMatch) return entry;
+
+          const safeMsg = sanitizeRoomPreview(latestMsg, entry.member);
+          if (!safeMsg) return entry;
+
+          if (isBigMatch) {
+            const prevTs = entry.lastMessage ? getMessageTime(entry.lastMessage) : 0;
+            if (!entry.lastMessage || latestTs >= prevTs) {
+              changed = true;
+              return {
+                ...entry,
+                lastMessage: safeMsg,
+              };
+            }
+            return entry;
+          }
+
+          const prevSmallTs = entry.lastSmallMessage ? getMessageTime(entry.lastSmallMessage) : 0;
+          if (!entry.lastSmallMessage || latestTs >= prevSmallTs) {
+            changed = true;
+            const patchedMember =
+              isDiscoveredSmallMatch && entry.member && String(entry.member.yklzId || '') !== cid
+                ? { ...entry.member, yklzId: cid }
+                : entry.member;
+            return {
+              ...entry,
+              member: patchedMember,
+              lastSmallMessage: safeMsg,
+            };
+          }
+          return entry;
+        });
+        if (changed) void writeFollowedRoomsSnapshot(tokenTrimmed, next);
+        return changed ? next : prev;
+      });
+    });
+  }, [tokenTrimmed, recordRoomPreviewTime]);
+
   const resolveLiveAndOpen = useCallback(
     async (media: RoomMedia) => {
       const key = String(media.liveId || media.url || 'live');
@@ -7714,6 +7917,52 @@ export default function FollowedRoomsScreen() {
       setRankStatus(
         rows.length ? t('已加载 {count} 位贡献用户', { count: rows.length }) : t('贡献榜为空'),
       );
+      if (rows.some((row) => Boolean(row.userId))) {
+        const enriched = await Promise.all(
+          rows.map(async (row) => {
+            if (!row.userId) return row;
+            try {
+              const pRes: any = await pocketApi.getUserProfile(String(row.userId));
+              const root = pRes?.content || pRes?.data?.content || pRes?.data || {};
+              const u = root?.userInfo || root?.user || root || {};
+              const base = u?.baseUserInfo || root?.baseUserInfo || u || {};
+              const fetchedAvatar = normalizeUrl(
+                String(
+                  base.avatar ||
+                    base.faceImage ||
+                    u.avatar ||
+                    u.headImg ||
+                    u.userAvatar ||
+                    '',
+                ),
+              );
+              const fetchedFrame = normalizeUrl(
+                String(
+                  u.pfUrl ||
+                    base.pfUrl ||
+                    u.headFrame ||
+                    u.avatarFrame ||
+                    u.frameUrl ||
+                    '',
+                ),
+              );
+              const rankRawAvatar = row.avatar || '';
+              const rawWasFrame = Boolean(
+                fetchedAvatar && rankRawAvatar && fetchedAvatar !== rankRawAvatar,
+              );
+              return {
+                ...row,
+                avatar: fetchedAvatar || rankRawAvatar,
+                frameUrl:
+                  row.frameUrl || fetchedFrame || (rawWasFrame ? rankRawAvatar : undefined),
+              };
+            } catch {
+              return row;
+            }
+          }),
+        );
+        setRankRows(enriched);
+      }
     } catch (error) {
       setRankRows([]);
       setRankStatus(t('贡献榜加载失败：{msg}', { msg: errorMessage(error) }));
@@ -7828,12 +8077,41 @@ export default function FollowedRoomsScreen() {
     [followed, liveMemberMap, effectiveLiveNow, onMicMap, voiceRooms],
   );
 
+  const visibleFollowedRooms = useMemo(
+    () =>
+      followed.filter((item) => {
+        const m = liveMemberMap.get(item.memberId) || item.member;
+        return !m || isRoomMember(m);
+      }),
+    [followed, liveMemberMap],
+  );
+
+  const followedMembers = useMemo(() => {
+    const out: Array<{
+      memberId: string;
+      name: string;
+      team: string;
+      aliasIds: string[];
+    }> = [];
+    const seen = new Set<string>();
+    for (const item of visibleFollowedRooms) {
+      const m = liveMemberMap.get(item.memberId) || item.member;
+      const cid = canonicalMemberGroupId(item.memberId, m);
+      if (!cid || seen.has(cid)) continue;
+      seen.add(cid);
+      out.push({
+        memberId: cid,
+        name: shortName(m, item.memberId),
+        team: m?.team || '',
+        aliasIds: collectMemberCandidateIds(item.memberId, m),
+      });
+    }
+    return out;
+  }, [visibleFollowedRooms, liveMemberMap]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    let list = followed.filter((item) => {
-      const m = liveMemberMap.get(item.memberId) || item.member;
-      return !m || isRoomMember(m);
-    });
+    let list = visibleFollowedRooms;
     const pinnedIds = new Set(pinned);
     if (q) {
       list = list.filter((item) => {
@@ -7853,8 +8131,13 @@ export default function FollowedRoomsScreen() {
     if (activeGroupId) {
       const grp = roomGroups.find((g) => g.id === activeGroupId);
       if (grp) {
-        const gSet = new Set(grp.memberIds);
-        list = list.filter((item) => gSet.has(item.memberId));
+        list = list.filter((item) =>
+          memberMatchesGroupIds(
+            grp.memberIds,
+            item.memberId,
+            liveMemberMap.get(item.memberId) || item.member,
+          ),
+        );
       }
     }
 
@@ -7867,7 +8150,7 @@ export default function FollowedRoomsScreen() {
       return 0;
     });
   }, [
-    followed,
+    visibleFollowedRooms,
     liveMemberMap,
     searchQuery,
     pinned,
@@ -7900,17 +8183,54 @@ export default function FollowedRoomsScreen() {
   }, [activeGroupId, roomFilter, selectedRoom, searchOpen, memberBrowseOpen]);
 
   const roomsGroupHeader = useMemo(() => {
-    if (!token || followed.length === 0 || roomGroups.length === 0) return null;
-    const followedSet = followedIds;
+    // On iOS, room groups are integrated directly into the single top header row + vertical action bar
+    // so header + groups never stack into 2–3 rows.
+    if (Platform.OS === 'ios') return null;
+    if (!token || visibleFollowedRooms.length === 0) return null;
+    if (roomGroups.length === 0) {
+      return (
+        <View style={styles.groupStripWrap}>
+          <ScalePressable
+            pressedScale={0.94}
+            onPress={() => setGroupsModalState({ visible: true })}
+            accessibilityRole="button"
+            accessibilityLabel={t('创建分组')}
+            hitSlop={6}
+          >
+            <GlassSurface
+              role="chip"
+              radius={17}
+              frostedOnly
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 5,
+                height: 34,
+                paddingHorizontal: 12,
+                borderColor:
+                  palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(18,22,36,0.07)',
+              }}
+            >
+              <MaterialCommunityIcons name="folder-plus-outline" size={16} color={palette.tint} />
+              <Text style={{ fontSize: 12, fontWeight: '600', color: palette.tint }}>
+                {t('分组')}
+              </Text>
+            </GlassSurface>
+          </ScalePressable>
+        </View>
+      );
+    }
     const groupOptions = [
       { key: '__all__', label: t('全部分组') },
       ...roomGroups.map((grp) => {
-        let groupFollowedCount = 0;
-        for (const mid of grp.memberIds) {
-          if (followedSet.has(mid)) groupFollowedCount += 1;
-        }
-        const displayCount = groupFollowedCount > 0 ? groupFollowedCount : grp.memberIds.length;
-        return { key: grp.id, label: `${grp.name} (${displayCount})` };
+        const activeCount = visibleFollowedRooms.filter((item) =>
+          memberMatchesGroupIds(
+            grp.memberIds,
+            item.memberId,
+            liveMemberMap.get(item.memberId) || item.member,
+          ),
+        ).length;
+        return { key: grp.id, label: `${grp.name} (${activeCount})` };
       }),
     ];
     return (
@@ -7953,8 +8273,8 @@ export default function FollowedRoomsScreen() {
     );
   }, [
     token,
-    followed.length,
-    followedIds,
+    visibleFollowedRooms,
+    liveMemberMap,
     activeGroupId,
     roomGroups,
     palette.name,
@@ -8003,62 +8323,280 @@ export default function FollowedRoomsScreen() {
 
   const roomsHeaderLeft = useMemo(() => {
     if (Platform.OS === 'ios') {
+      const filterItems: NativeLiquidMenuItem[] = [
+        {
+          key: 'all',
+          label: t('全部'),
+          icon: 'account-group-outline',
+          selected: roomFilter === 'all',
+          onPress: () => startTransition(() => setRoomFilter('all')),
+        },
+        {
+          key: 'pinned',
+          label: t('置顶'),
+          icon: 'pin-outline',
+          selected: roomFilter === 'pinned',
+          onPress: () => startTransition(() => setRoomFilter('pinned')),
+        },
+        {
+          key: 'live',
+          label: t('在播'),
+          icon: 'broadcast',
+          selected: roomFilter === 'live',
+          onPress: () => startTransition(() => setRoomFilter('live')),
+        },
+      ];
+      const showGroupControl = Boolean(token && visibleFollowedRooms.length > 0 && !memberBrowseOpen);
+      const activeGroupObj = activeGroupId
+        ? roomGroups.find((g) => g.id === activeGroupId) || null
+        : null;
+      const activeGroupLabel = activeGroupObj ? activeGroupObj.name : t('全部分组');
+      const groupMenuItems: NativeLiquidMenuItem[] = [
+        {
+          key: '__all__',
+          label: t('全部分组'),
+          icon: 'folder-outline',
+          selected: !activeGroupId,
+          section: 'groups',
+          onPress: () => startTransition(() => setActiveGroupId(null)),
+        },
+        ...roomGroups.map((grp) => {
+          const activeCount = visibleFollowedRooms.filter((item) =>
+            memberMatchesGroupIds(
+              grp.memberIds,
+              item.memberId,
+              liveMemberMap.get(item.memberId) || item.member,
+            ),
+          ).length;
+          return {
+            key: grp.id,
+            label: `${grp.name} (${activeCount})`,
+            icon: 'folder-account-outline',
+            selected: activeGroupId === grp.id,
+            section: 'groups',
+            onPress: () => startTransition(() => setActiveGroupId(grp.id)),
+          };
+        }),
+        {
+          key: '__manage__',
+          label: roomGroups.length > 0 ? t('管理分组') : t('创建分组'),
+          icon: 'folder-cog-outline',
+          section: 'manage',
+          onPress: () => setGroupsModalState({ visible: true }),
+        },
+      ];
       return (
-        <View ref={filterTriggerRef} collapsable={false}>
-          <ScalePressable
-            pressedScale={0.94}
-            accessibilityRole="button"
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <NativeLiquidMenuTrigger
+            nativeGlass={Platform.OS === 'ios'}
+            items={filterItems}
+            fallbackAlign="left"
+            fallbackWidth={176}
             accessibilityLabel={roomFilterLabel}
-            onPress={() => {
-              if (filterMenuOpen) {
-                setFilterMenuOpen(false);
-              } else {
-                measureAnchorRect(filterTriggerRef.current, (rect) => {
-                  setFilterMenuAnchor(rect);
-                  setFilterMenuOpen(true);
-                });
-              }
-            }}
           >
-            <GlassSurface
-              role="bar"
-              variant={roomsGlassVariant}
-              radius={FLOATING_BAR_HEIGHT / 2}
-              style={{
-                height: FLOATING_BAR_HEIGHT,
-                paddingHorizontal: 14,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 5,
-              }}
-            >
-              {liveOrMicCount > 0 && roomFilter !== 'live' ? (
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: palette.tint,
-                  }}
-                />
-              ) : null}
-              <Text
+            {Platform.OS === 'ios' ? (
+              <View
+                pointerEvents="none"
                 style={{
-                  fontSize: 14,
-                  fontFamily: fontFamily.system,
-                  fontWeight: '700',
-                  color: palette.label,
+                  height: FLOATING_BAR_HEIGHT,
+                  paddingHorizontal: 14,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
                 }}
               >
-                {roomFilterLabel}
-              </Text>
-              <MaterialCommunityIcons
-                name={filterMenuOpen ? 'chevron-up' : 'chevron-down'}
-                size={16}
-                color={palette.labelSecondary}
-              />
-            </GlassSurface>
-          </ScalePressable>
+                {liveOrMicCount > 0 && roomFilter !== 'live' ? (
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: palette.tint,
+                    }}
+                  />
+                ) : null}
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontFamily: fontFamily.system,
+                    fontWeight: '700',
+                    color: palette.label,
+                  }}
+                >
+                  {roomFilterLabel}
+                </Text>
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={16}
+                  color={palette.labelSecondary}
+                />
+              </View>
+            ) : (
+              <GlassSurface
+                role="bar"
+                variant={roomsGlassVariant}
+                radius={FLOATING_BAR_HEIGHT / 2}
+                style={{
+                  height: FLOATING_BAR_HEIGHT,
+                  paddingHorizontal: 14,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                {liveOrMicCount > 0 && roomFilter !== 'live' ? (
+                  <View
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor: palette.tint,
+                    }}
+                  />
+                ) : null}
+                <Text
+                  style={{
+                    fontSize: 14,
+                    fontFamily: fontFamily.system,
+                    fontWeight: '700',
+                    color: palette.label,
+                  }}
+                >
+                  {roomFilterLabel}
+                </Text>
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={16}
+                  color={palette.labelSecondary}
+                />
+              </GlassSurface>
+            )}
+          </NativeLiquidMenuTrigger>
+
+          {showGroupControl ? (
+            roomGroups.length > 0 ? (
+              <NativeLiquidMenuTrigger
+                nativeGlass={Platform.OS === 'ios'}
+                glassTintColor={activeGroupObj ? palette.tintSoft : undefined}
+                items={groupMenuItems}
+                fallbackAlign="left"
+                fallbackWidth={208}
+                accessibilityLabel={activeGroupLabel}
+              >
+                {Platform.OS === 'ios' ? (
+                  <View
+                    pointerEvents="none"
+                    style={{
+                      height: FLOATING_BAR_HEIGHT,
+                      maxWidth: 168,
+                      paddingHorizontal: 13,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name="folder-outline"
+                      size={15}
+                      color={activeGroupObj ? palette.tint : palette.labelSecondary}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 13.5,
+                        fontFamily: fontFamily.system,
+                        fontWeight: '700',
+                        color: activeGroupObj ? palette.tint : palette.label,
+                        flexShrink: 1,
+                      }}
+                    >
+                      {activeGroupLabel}
+                    </Text>
+                    <MaterialCommunityIcons
+                      name="chevron-down"
+                      size={15}
+                      color={activeGroupObj ? palette.tint : palette.labelSecondary}
+                    />
+                  </View>
+                ) : (
+                  <GlassSurface
+                    role="bar"
+                    variant={roomsGlassVariant}
+                    radius={FLOATING_BAR_HEIGHT / 2}
+                    tintColor={activeGroupObj ? palette.tintSoft : undefined}
+                    style={{
+                      height: FLOATING_BAR_HEIGHT,
+                      maxWidth: 168,
+                      paddingHorizontal: 13,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <MaterialCommunityIcons
+                      name="folder-outline"
+                      size={15}
+                      color={activeGroupObj ? palette.tint : palette.labelSecondary}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 13.5,
+                        fontFamily: fontFamily.system,
+                        fontWeight: '700',
+                        color: activeGroupObj ? palette.tint : palette.label,
+                        flexShrink: 1,
+                      }}
+                    >
+                      {activeGroupLabel}
+                    </Text>
+                    <MaterialCommunityIcons
+                      name="chevron-down"
+                      size={15}
+                      color={activeGroupObj ? palette.tint : palette.labelSecondary}
+                    />
+                  </GlassSurface>
+                )}
+              </NativeLiquidMenuTrigger>
+            ) : (
+              <ScalePressable
+                pressedScale={0.94}
+                onPress={() => setGroupsModalState({ visible: true })}
+                accessibilityRole="button"
+                accessibilityLabel={t('创建分组')}
+              >
+                <GlassSurface
+                  role="bar"
+                  variant={roomsGlassVariant}
+                  radius={FLOATING_BAR_HEIGHT / 2}
+                  style={{
+                    height: FLOATING_BAR_HEIGHT,
+                    paddingHorizontal: 13,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <MaterialCommunityIcons
+                    name="folder-plus-outline"
+                    size={15}
+                    color={palette.tint}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontSize: 13.5,
+                      fontFamily: fontFamily.system,
+                      fontWeight: '700',
+                      color: palette.label,
+                    }}
+                  >
+                    {t('分组')}
+                  </Text>
+                </GlassSurface>
+              </ScalePressable>
+            )
+          ) : null}
         </View>
       );
     }
@@ -8081,18 +8619,24 @@ export default function FollowedRoomsScreen() {
       />
     );
   }, [
-    filterMenuOpen,
+    activeGroupId,
     isSplitPane,
+    liveMemberMap,
     liveOrMicCount,
+    memberBrowseOpen,
     palette.label,
     palette.labelSecondary,
     palette.tint,
+    palette.tintSoft,
     roomClosing,
     roomFilter,
     roomFilterLabel,
+    roomGroups,
     roomsGlassVariant,
     selectedRoom,
     t,
+    token,
+    visibleFollowedRooms,
   ]);
 
   const openMemberDatabase = useCallback((initialQuery = '') => {
@@ -8129,8 +8673,76 @@ export default function FollowedRoomsScreen() {
     }
   }, [showToast, t]);
 
-  const roomsHeaderRight = useMemo(
-    () => (
+  const roomsHeaderRight = useMemo(() => {
+    const canManageGroups = Boolean(
+      Platform.OS === 'ios' && token && visibleFollowedRooms.length > 0 && !memberBrowseOpen,
+    );
+    const useCompactOverflow = Boolean(
+      Platform.OS === 'ios' && (isSplitPane || (duo.railPlacement === 'bottom' && duo.width < 430)),
+    );
+    if (useCompactOverflow && !memberBrowseOpen) {
+      const overflowItems: NativeLiquidMenuItem[] = [
+        {
+          key: 'member-db',
+          label: t('成员数据库'),
+          icon: 'account-plus-outline',
+          onPress: () => openMemberDatabase(''),
+        },
+        ...(canManageGroups
+          ? [
+              {
+                key: 'manage-groups',
+                label: t('管理分组'),
+                icon: 'folder-cog-outline',
+                selected: Boolean(activeGroupId),
+                onPress: () => setGroupsModalState({ visible: true }),
+              },
+            ]
+          : []),
+      ];
+      return (
+        <>
+          <FloatingHeaderAction
+            icon={searchOpen ? 'close' : 'magnify'}
+            active={searchOpen}
+            accessibilityLabel={searchOpen ? t('关闭搜索') : t('搜索')}
+            onPress={() => {
+              if (searchOpen) {
+                Keyboard.dismiss();
+                startTransition(() => {
+                  setSearchOpen(false);
+                  setSearchQuery('');
+                });
+              } else {
+                Keyboard.dismiss();
+                startTransition(() => {
+                  setMemberBrowseOpen(false);
+                  setDbQuery('');
+                  setSearchQuery('');
+                  setSearchOpen(true);
+                });
+              }
+            }}
+          />
+          <NativeLiquidMenuTrigger
+            items={overflowItems}
+            overflowLabel={t('更多')}
+            overflowIcon="dots-horizontal"
+            fallbackAlign="right"
+            fallbackWidth={196}
+            accessibilityLabel={t('更多')}
+          >
+            <FloatingHeaderAction
+              icon="dots-horizontal"
+              active={Boolean(activeGroupId)}
+              accessibilityLabel={t('更多')}
+              onPress={() => {}}
+            />
+          </NativeLiquidMenuTrigger>
+        </>
+      );
+    }
+    return (
       <>
         <FloatingHeaderAction
           icon={memberBrowseOpen ? 'close' : 'account-plus-outline'}
@@ -8170,22 +8782,28 @@ export default function FollowedRoomsScreen() {
             }
           }}
         />
-        <FloatingHeaderAction
-          icon="refresh"
-          accessibilityLabel={t('刷新')}
-          onPress={() => {
-            smallRoomProbedRef.current.clear();
-            inaccessibleSmallChannelsRef.current.clear();
-            loadFollowed();
-            if (memberBrowseOpen) {
-              void handleSyncMemberDb();
-            }
-          }}
-        />
+        {canManageGroups ? (
+          <FloatingHeaderAction
+            icon="folder-cog-outline"
+            active={Boolean(activeGroupId)}
+            accessibilityLabel={t('管理分组')}
+            onPress={() => setGroupsModalState({ visible: true })}
+          />
+        ) : null}
       </>
-    ),
-    [handleSyncMemberDb, loadFollowed, memberBrowseOpen, openMemberDatabase, searchOpen, t],
-  );
+    );
+  }, [
+    activeGroupId,
+    duo.railPlacement,
+    duo.width,
+    isSplitPane,
+    memberBrowseOpen,
+    openMemberDatabase,
+    searchOpen,
+    t,
+    token,
+    visibleFollowedRooms.length,
+  ]);
 
   // 数据库模式：所有统计与过滤均直接从实时 members store 派生，确保成员库更新后立即同步呈现。
   const dbScopeTotal = useMemo(
@@ -9035,7 +9653,12 @@ export default function FollowedRoomsScreen() {
 
   roomLatestImsRef.current = chatIms;
 
+  const handleRoomListScrollBeginDrag = useCallback(() => {
+    roomScrollGuardUntilRef.current = 0;
+  }, []);
+
   const handleRoomListScroll = useCallback((event: RoomChatListScrollEvent) => {
+    if (Date.now() < roomScrollGuardUntilRef.current) return;
     const src: any = 'nativeEvent' in event && event.nativeEvent ? event.nativeEvent : event;
     const y = Number(src?.contentOffset?.y) || 0;
     const contentH = Number(src?.contentSize?.height) || 0;
@@ -9156,11 +9779,32 @@ export default function FollowedRoomsScreen() {
 
   const handleRoomScrollToIndexFailed = useCallback(
     (info: { index: number; averageItemLength: number }) => {
+      if (scrollToIndexRetryTimerRef.current) {
+        clearTimeout(scrollToIndexRetryTimerRef.current);
+        scrollToIndexRetryTimerRef.current = null;
+      }
+      const listLen = roomListImsRef.current.length;
+      if (info.index < 0 || info.index >= listLen || scrollToIndexRetryCountRef.current >= 2) {
+        scrollToIndexRetryCountRef.current = 0;
+        return;
+      }
+      scrollToIndexRetryCountRef.current += 1;
+      const reqSeq = roomSeqRef.current;
+      const reqScope = showFanMessagesRef.current;
       const offset = Math.max(0, info.averageItemLength * info.index);
       try {
         roomListRef.current?.scrollToOffset?.({ offset, animated: false });
       } catch {}
-      setTimeout(() => {
+      scrollToIndexRetryTimerRef.current = setTimeout(() => {
+        scrollToIndexRetryTimerRef.current = null;
+        if (
+          reqSeq !== roomSeqRef.current ||
+          reqScope !== showFanMessagesRef.current ||
+          info.index >= roomListImsRef.current.length
+        ) {
+          scrollToIndexRetryCountRef.current = 0;
+          return;
+        }
         try {
           roomListRef.current?.scrollToIndex?.({
             index: info.index,
@@ -9186,6 +9830,7 @@ export default function FollowedRoomsScreen() {
       showsVerticalScrollIndicator: false,
       onEndReachedThreshold: 0.9,
       onScroll: handleRoomListScroll,
+      onScrollBeginDrag: handleRoomListScrollBeginDrag,
 
       onScrollEndDrag: handleRoomListScroll,
       onMomentumScrollEnd: handleRoomListScroll,
@@ -9200,6 +9845,7 @@ export default function FollowedRoomsScreen() {
     }),
     [
       handleRoomListScroll,
+      handleRoomListScrollBeginDrag,
       handleRoomScrollToIndexFailed,
       roomComposerFloatHeight,
       roomHeaderClearance,
@@ -9257,6 +9903,7 @@ export default function FollowedRoomsScreen() {
     if (idx < 0) return;
     pendingScrollMsgIdRef.current = null;
     pendingScrollMsgTimeRef.current = null;
+    scrollToIndexRetryCountRef.current = 0;
     const timer = setTimeout(() => {
       try {
         roomListRef.current?.scrollToIndex?.({
@@ -9457,6 +10104,7 @@ export default function FollowedRoomsScreen() {
       navigation.navigate('PrivateMessagesScreen', {
         targetUserId: id,
         targetName: card.name || '',
+        nonce: Date.now(),
       });
     },
     [navigation],
@@ -9527,14 +10175,37 @@ export default function FollowedRoomsScreen() {
       key: 'groups',
       icon: 'folder-multiple-outline',
       label: t('加入分组'),
-      onPress: run(() =>
+      onPress: run(() => {
+        const targetMember = liveMemberMap.get(item.memberId) || member;
         setGroupsModalState({
           visible: true,
-          memberId: item.memberId,
-          memberName: shortName(member, item.memberId),
-        }),
-      ),
+          memberId: canonicalMemberGroupId(item.memberId, targetMember),
+          memberName: shortName(targetMember, item.memberId),
+          memberAliasIds: collectMemberCandidateIds(item.memberId, targetMember),
+        });
+      }),
     });
+    if (Platform.OS === 'android' && member) {
+      const pushState = getMemberPushWatchState(
+        member,
+        {
+          yaya_realtime_push_enabled: realtimePushEnabled,
+          yaya_realtime_push_room: realtimePushRoom,
+          yaya_realtime_push_room_ids: realtimePushRoomIds,
+          yaya_realtime_push_group_ids: realtimePushGroupIds,
+        },
+        roomGroups,
+      );
+      const pushActive = pushState.isActive;
+      rows.push({
+        key: 'realtime-push',
+        icon: pushActive ? 'bell-off-outline' : 'bell-ring-outline',
+        label: pushActive ? '关闭实时发言提醒' : '开启实时发言提醒（只推本人）',
+        onPress: run(() => {
+          void handleToggleMemberPush(member);
+        }),
+      });
+    }
     rows.push({
       key: 'follow',
       icon: isFollowing ? 'account-remove-outline' : 'account-plus-outline',
@@ -9572,6 +10243,7 @@ export default function FollowedRoomsScreen() {
     return rows;
   }, [
     roomMenu,
+    liveMemberMap,
     pinned,
     followedIds,
     openRoom,
@@ -9582,6 +10254,12 @@ export default function FollowedRoomsScreen() {
     togglePin,
     movePin,
     toggleFollow,
+    realtimePushEnabled,
+    realtimePushRoom,
+    realtimePushRoomIds,
+    realtimePushGroupIds,
+    roomGroups,
+    handleToggleMemberPush,
   ]);
 
   const confirmDeleteMessage = useCallback(
@@ -9651,10 +10329,13 @@ export default function FollowedRoomsScreen() {
 
   const openMessageActions = useCallback(
     (item: RoomMessageWire, mine: boolean, senderName: string, media?: RoomMedia | null) => {
-      const text = humanizeRawMessageText(String(messageText(item) || '').trim());
+      const payload = messagePayload(item);
+      const replyInfo = payload?.replyInfo || payload?.giftReplyInfo;
+      const rawCandidate = String(replyInfo?.text || messageText(item) || '').trim();
+      const text = humanizeRawMessageText(rawCandidate);
       const replyMessageId = String(item?.msgIdClient || item?.uuid || item?.msgId || '');
       const isMedia = !!media;
-      if (!isMedia && !text) {
+      if (!isMedia && !text && !mine && !isSharePostRoomMessage(item)) {
         showToast(t('该消息暂不支持操作'));
         return;
       }
@@ -9669,10 +10350,11 @@ export default function FollowedRoomsScreen() {
     const meta = msgReplyRef.current;
     setMsgMenu(null);
     if (!meta) return;
+    const cleanQuoted = humanizeRawMessageText(String(meta.text || '').trim());
     setReplyTarget({
       replyMessageId: meta.replyMessageId,
       replyName: meta.senderName,
-      replyText: meta.text || t('媒体消息'),
+      replyText: cleanQuoted || t('媒体消息'),
     });
   }, [t]);
 
@@ -10898,10 +11580,25 @@ export default function FollowedRoomsScreen() {
                     inPip={inRoomSystemPip}
                     topInset={Platform.OS === 'ios' ? duoTopBarInsets.top : insets.top}
                     bottomInset={insets.bottom}
+                    deferMetaToChrome
                     onStep={stepRoomVideo}
                     onBoundary={handleRoomVideoBoundary}
                   >
                     <PlayerScreen
+                      bottomMetaSlot={
+                        isRoomShortVideoActive &&
+                        activeRoomVideoIndex >= 0 &&
+                        activeRoomVideoItem &&
+                        !playerStoreFullscreen &&
+                        !inRoomSystemPip ? (
+                          <RoomVideoMetaPills
+                            currentIndex={activeRoomVideoIndex}
+                            totalCount={roomVideoFeed.length}
+                            timeMs={activeRoomVideoItem.timeMs}
+                            caption={activeRoomVideoItem.caption}
+                          />
+                        ) : undefined
+                      }
                       source={{
                         kind: roomPlayer.isLive ? 'live' : 'vod',
                         url: roomPlayer.url,
@@ -11076,7 +11773,7 @@ export default function FollowedRoomsScreen() {
                         danmaku: isRoomLiveStream,
                         kernelSwitch: true,
                         resume: !roomPlayer.isLive,
-                        autoLandscape: isRoomLiveStream,
+                        autoLandscape: false,
                       }}
                       chromeHidden={inRoomSystemPip}
                       dualPane={dual && isRoomLiveStream}
@@ -11281,32 +11978,10 @@ export default function FollowedRoomsScreen() {
                           <Text style={[styles.roomRankTitle, { color: iosSheetInk }]}>
                             {t('贡献榜')}
                           </Text>
-                          <ScalePressable
+                          <LiquidGlassCloseButton
                             onPress={() => setRankVisible(false)}
-                            pressedScale={0.92}
-                            activeOpacity={0.8}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                          >
-                            <View
-                              style={[
-                                styles.roomRankClose,
-                                Platform.OS === 'ios'
-                                  ? {
-                                      width: 34,
-                                      height: 34,
-                                      borderRadius: 17,
-                                      backgroundColor: palette.fill2,
-                                    }
-                                  : { backgroundColor: palette.fill2 },
-                              ]}
-                            >
-                              <MaterialCommunityIcons
-                                name="close"
-                                color={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
-                                size={18}
-                              />
-                            </View>
-                          </ScalePressable>
+                            iconColor={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
+                          />
                         </View>
                         <Text
                           style={[
@@ -11371,7 +12046,10 @@ export default function FollowedRoomsScreen() {
                                           borderBottomWidth: 0,
                                           borderRadius: 16,
                                           borderCurve: 'continuous',
-                                          backgroundColor: palette.fill2,
+                                          backgroundColor:
+                                            palette.name === 'dark'
+                                              ? 'rgba(255,255,255,0.14)'
+                                              : 'rgba(255,255,255,0.72)',
                                           paddingHorizontal: 12,
                                           paddingVertical: 10,
                                           marginBottom: 8,
@@ -11391,23 +12069,45 @@ export default function FollowedRoomsScreen() {
                                       >
                                         {rankNum}
                                       </Text>
-                                      {row.avatar ? (
-                                        <NetworkImage
-                                          source={{ uri: row.avatar }}
-                                          style={[
-                                            styles.roomRankAvatar,
-                                            { backgroundColor: palette.fill3 },
-                                          ]}
-                                          thumbnail={180}
-                                        />
-                                      ) : (
-                                        <View
-                                          style={[
-                                            styles.roomRankAvatar,
-                                            { backgroundColor: palette.fill3 },
-                                          ]}
-                                        />
-                                      )}
+                                      <View
+                                        style={{
+                                          width: 38,
+                                          height: 38,
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          overflow: 'visible',
+                                        }}
+                                      >
+                                        {row.avatar ? (
+                                          <NetworkImage
+                                            source={{ uri: row.avatar }}
+                                            style={[
+                                              styles.roomRankAvatar,
+                                              { backgroundColor: palette.fill3 },
+                                            ]}
+                                            thumbnail={180}
+                                          />
+                                        ) : (
+                                          <View
+                                            style={[
+                                              styles.roomRankAvatar,
+                                              { backgroundColor: palette.fill3 },
+                                            ]}
+                                          />
+                                        )}
+                                        {row.frameUrl ? (
+                                          <NetworkImage
+                                            source={{ uri: row.frameUrl }}
+                                            style={{
+                                              position: 'absolute',
+                                              width: 48,
+                                              height: 48,
+                                            }}
+                                            resizeMode="contain"
+                                            fallback={false}
+                                          />
+                                        ) : null}
+                                      </View>
                                       <View style={styles.roomRankInfo}>
                                         <Text
                                           style={[styles.roomRankName, { color: iosSheetInk }]}
@@ -11466,23 +12166,47 @@ export default function FollowedRoomsScreen() {
                                     >
                                       {rankNum}
                                     </Text>
-                                    {row.avatar ? (
-                                      <NetworkImage
-                                        source={{ uri: row.avatar }}
-                                        style={[
-                                          styles.roomRankAvatar,
-                                          { backgroundColor: palette.fill3 },
-                                        ]}
-                                        thumbnail={180}
-                                      />
-                                    ) : (
-                                      <View
-                                        style={[
-                                          styles.roomRankAvatar,
-                                          { backgroundColor: palette.fill3 },
-                                        ]}
-                                      />
-                                    )}
+                                    <View
+                                      style={{
+                                        width: 34,
+                                        height: 34,
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        overflow: 'visible',
+                                      }}
+                                    >
+                                      {row.avatar ? (
+                                        <NetworkImage
+                                          source={{ uri: row.avatar }}
+                                          style={[
+                                            styles.roomRankAvatar,
+                                            { backgroundColor: palette.fill3 },
+                                          ]}
+                                          thumbnail={180}
+                                        />
+                                      ) : (
+                                        <View
+                                          style={[
+                                            styles.roomRankAvatar,
+                                            { backgroundColor: palette.fill3 },
+                                          ]}
+                                        />
+                                      )}
+                                      {row.frameUrl ? (
+                                        <NetworkImage
+                                          source={{ uri: row.frameUrl }}
+                                          style={{
+                                            position: 'absolute',
+                                            width: 48,
+                                            height: 48,
+                                            left: -7,
+                                            top: -7,
+                                          }}
+                                          resizeMode="contain"
+                                          fallback={false}
+                                        />
+                                      ) : null}
+                                    </View>
                                     <View style={styles.roomRankInfo}>
                                       <Text
                                         style={[styles.roomRankName, { color: palette.label }]}
@@ -11531,6 +12255,11 @@ export default function FollowedRoomsScreen() {
                         <LiquidGlassView
                           variant="regular"
                           borderRadius={28}
+                          tintColor={
+                            palette.name === 'dark'
+                              ? 'rgba(20,22,30,0.52)'
+                              : 'rgba(255,255,255,0.62)'
+                          }
                           style={{
                             maxHeight: '82%',
                             padding: 14,
@@ -11591,7 +12320,12 @@ export default function FollowedRoomsScreen() {
                     const iosSheetInk = (
                       Platform.OS === 'ios' ? PlatformColor('label') : palette.label
                     ) as unknown as string;
-                    const iosPriceTint = Platform.OS === 'ios' ? '#FF7EA0' : palette.tint;
+                    const iosPriceTint =
+                      Platform.OS === 'ios'
+                        ? palette.name === 'dark'
+                          ? '#FF8FAB'
+                          : '#D93B6B'
+                        : palette.tint;
                     const giftContent = (
                       <>
                         <View style={styles.roomRankHandleWrap}>
@@ -11613,34 +12347,10 @@ export default function FollowedRoomsScreen() {
                               </Text>
                             ) : null}
                           </View>
-                          <ScalePressable
+                          <LiquidGlassCloseButton
                             onPress={() => setGiftVisible(false)}
-                            pressedScale={0.92}
-                            activeOpacity={0.8}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('关闭')}
-                          >
-                            <View
-                              style={[
-                                styles.roomRankClose,
-                                Platform.OS === 'ios'
-                                  ? {
-                                      width: 34,
-                                      height: 34,
-                                      borderRadius: 17,
-                                      backgroundColor: palette.fill2,
-                                    }
-                                  : { backgroundColor: palette.fill2 },
-                              ]}
-                            >
-                              <MaterialCommunityIcons
-                                name="close"
-                                color={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
-                                size={18}
-                              />
-                            </View>
-                          </ScalePressable>
+                            iconColor={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
+                          />
                         </View>
                         {(giftMode === 'room' && giftTarget?.memberName) ||
                         (giftStatus && !giftList.length) ? (
@@ -11908,6 +12618,11 @@ export default function FollowedRoomsScreen() {
                         <LiquidGlassView
                           variant="regular"
                           borderRadius={28}
+                          tintColor={
+                            palette.name === 'dark'
+                              ? 'rgba(20,22,30,0.52)'
+                              : 'rgba(255,255,255,0.62)'
+                          }
                           style={{
                             maxHeight: '82%',
                             padding: 14,
@@ -11950,48 +12665,101 @@ export default function FollowedRoomsScreen() {
             ) : null}
             {liveResolve ? (
               <View style={[styles.roomPlayerPage, { backgroundColor: '#000' }]}>
-                <TouchableOpacity
-                  style={styles.liveResolveClose}
+                <LiquidGlassCloseButton
                   onPress={cancelLiveResolve}
-                  activeOpacity={0.8}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  iconColor="#fff"
+                  style={[
+                    styles.liveResolveClose,
+                    {
+                      top: Math.max(duoTopBarInsets.top + 8, insets.top + 10),
+                      right: Math.max(duoStageInsets.right + 16, duoTopBarInsets.right + 16, 16),
+                    },
+                  ]}
+                />
+                <View
+                  style={[
+                    styles.liveResolveWrap,
+                    {
+                      paddingLeft: Math.max(24, duoStageInsets.left + 16),
+                      paddingRight: Math.max(24, duoStageInsets.right + 16),
+                    },
+                  ]}
                 >
-                  <View style={styles.liveResolveCloseBtn}>
-                    <MaterialCommunityIcons name="close" color="#fff" size={20} />
-                  </View>
-                </TouchableOpacity>
-                <View style={styles.liveResolveWrap}>
                   {liveResolve.error ? (
-                    <>
-                      <MaterialCommunityIcons
-                        name="alert-decagram-outline"
-                        color={palette.tint}
-                        size={46}
-                      />
-                      <Text style={styles.liveResolveTitle}>{t('直播地址解析失败')}</Text>
-                      <Text style={styles.liveResolveText}>{liveResolve.error}</Text>
-                      <View style={styles.liveResolveBtns}>
-                        <ScalePressable
-                          style={[styles.liveResolveBtn, { backgroundColor: palette.tint }]}
-                          pressedScale={0.96}
-                          activeOpacity={0.85}
-                          onPress={() => resolveLiveAndOpen(liveResolve.media)}
+                    (() => {
+                      const errBody = (
+                        <>
+                          <View style={styles.liveResolveHead}>
+                            <View
+                              style={[
+                                styles.liveResolveIconBadge,
+                                { backgroundColor: 'rgba(255,94,153,0.18)' },
+                              ]}
+                            >
+                              <MaterialCommunityIcons
+                                name="alert-decagram-outline"
+                                color={palette.tint}
+                                size={22}
+                              />
+                            </View>
+                            <View style={styles.liveResolveHeadText}>
+                              <Text style={styles.liveResolveTitle}>{t('直播地址解析失败')}</Text>
+                              <Text style={styles.liveResolveText}>{liveResolve.error}</Text>
+                            </View>
+                          </View>
+                          <View style={styles.liveResolveBtns}>
+                            <ScalePressable
+                              style={[
+                                styles.liveResolveBtnGhost,
+                                {
+                                  backgroundColor: 'rgba(255,255,255,0.14)',
+                                  borderColor: 'rgba(255,255,255,0.22)',
+                                },
+                              ]}
+                              pressedScale={0.96}
+                              activeOpacity={0.85}
+                              onPress={cancelLiveResolve}
+                            >
+                              <Text style={styles.liveResolveBtnGhostText}>{t('关闭')}</Text>
+                            </ScalePressable>
+                            <ScalePressable
+                              style={[styles.liveResolveBtn, { backgroundColor: palette.tint }]}
+                              pressedScale={0.96}
+                              activeOpacity={0.85}
+                              onPress={() => resolveLiveAndOpen(liveResolve.media)}
+                            >
+                              <Text style={styles.liveResolveBtnText}>{t('重试')}</Text>
+                            </ScalePressable>
+                          </View>
+                        </>
+                      );
+                      return Platform.OS === 'ios' ? (
+                        <LiquidGlassView
+                          variant="regular"
+                          interactive={false}
+                          borderRadius={26}
+                          tintColor="rgba(22,24,32,0.56)"
+                          style={styles.liveResolveCard}
                         >
-                          <Text style={styles.liveResolveBtnText}>{t('重试')}</Text>
-                        </ScalePressable>
-                        <ScalePressable
-                          style={[
-                            styles.liveResolveBtnGhost,
-                            { borderColor: 'rgba(255,255,255,0.35)' },
-                          ]}
-                          pressedScale={0.96}
-                          activeOpacity={0.85}
-                          onPress={cancelLiveResolve}
-                        >
-                          <Text style={styles.liveResolveBtnGhostText}>{t('关闭')}</Text>
-                        </ScalePressable>
-                      </View>
-                    </>
+                          <GlassBackdropProvider>{errBody}</GlassBackdropProvider>
+                        </LiquidGlassView>
+                      ) : (
+                        <View style={[styles.liveResolveCard, styles.liveResolveCardAndroid]}>
+                          {errBody}
+                        </View>
+                      );
+                    })()
+                  ) : Platform.OS === 'ios' ? (
+                    <LiquidGlassView
+                      variant="regular"
+                      interactive={false}
+                      borderRadius={24}
+                      tintColor="rgba(22,24,32,0.48)"
+                      style={styles.liveResolveLoadingPill}
+                    >
+                      <ActivityIndicator color={palette.tint} size="small" />
+                      <Text style={styles.liveResolveLoadingText}>{t('加载中…')}</Text>
+                    </LiquidGlassView>
                   ) : (
                     <ActivityIndicator color={palette.tint} size="large" />
                   )}
@@ -12104,25 +12872,8 @@ export default function FollowedRoomsScreen() {
                             </>
                           );
                         })()}
-                        <ScalePressable
-                          onPress={() => setUserCard(null)}
-                          pressedScale={0.92}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          accessibilityRole="button"
-                          accessibilityLabel={t('关闭')}
-                          style={[styles.iosUserCardCloseBtn, { backgroundColor: palette.fill2 }]}
-                        >
-                          <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                        </ScalePressable>
+                        <LiquidGlassCloseButton onPress={() => setUserCard(null)} />
                       </View>
-                      {userCard?.loading ? (
-                        <View style={styles.userCardStatus}>
-                          <ActivityIndicator color={palette.tint} />
-                          <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
-                            {t('正在加载用户资料…')}
-                          </Text>
-                        </View>
-                      ) : null}
                       {userCard?.error ? (
                         <View style={[styles.userCardNotice, { backgroundColor: cardNoticeBg }]}>
                           <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
@@ -12375,14 +13126,6 @@ export default function FollowedRoomsScreen() {
                             />
                           </ScalePressable>
                         </View>
-                        {userCard?.loading ? (
-                          <View style={styles.userCardStatus}>
-                            <ActivityIndicator color={palette.tint} />
-                            <Text style={[styles.userCardTip, { color: palette.labelSecondary }]}>
-                              {t('正在加载用户资料…')}
-                            </Text>
-                          </View>
-                        ) : null}
                         {userCard?.error ? (
                           <View
                             style={[styles.userCardNotice, { backgroundColor: palette.fill2 }]}
@@ -12489,135 +13232,7 @@ export default function FollowedRoomsScreen() {
               )
             ) : null}
 
-            {Platform.OS === 'ios' ? (
-              <LiquidGlassPopoverMenu
-                visible={roomToolsSheetOpen}
-                onClose={() => setRoomToolsSheetOpen(false)}
-                title={t('房间工具')}
-                width={256}
-                maxHeight={480}
-                items={((): LiquidGlassPopoverMenuItem[] => {
-                  const list: LiquidGlassPopoverMenuItem[] = [];
-                  if (fid) {
-                    list.push({
-                      key: 'follow',
-                      icon: isFollowingRoom ? 'heart' : 'heart-outline',
-                      label: isFollowingRoom ? t('取消关注') : t('关注成员'),
-                      tint: !isFollowingRoom,
-                      disabled: followBusyRoom,
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        handleListFollowPress(selectedRoom, fid, isFollowingRoom);
-                      },
-                    });
-                  }
-                  if (hasActiveRoomOnMic) {
-                    list.push({
-                      key: 'onmic',
-                      icon: 'microphone',
-                      label: t('收听房间连麦'),
-                      tint: true,
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        void playRoomRadioInline();
-                      },
-                    });
-                  }
-                  list.push(
-                    {
-                      key: 'essence',
-                      icon: 'star-outline',
-                      label:
-                        roomEssences.length > 0
-                          ? `${t('精华消息')} (${roomEssences.length})`
-                          : t('精华消息'),
-                      tint: roomEssences.length > 0,
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        setEssenceSheetOpen(true);
-                        void loadRoomEssences(essenceChannelId);
-                      },
-                    },
-                    {
-                      key: 'album',
-                      icon: 'image-multiple-outline',
-                      label: t('房间相册'),
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        openSelectedRoomAlbum();
-                      },
-                    },
-                    {
-                      key: 'batch-asr',
-                      icon: 'text-to-speech',
-                      label: t('批量转写本房语音'),
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        handleStartBatchAsr();
-                      },
-                    },
-                    {
-                      key: 'export',
-                      icon: 'file-export-outline',
-                      label: t('导出本房记录'),
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        handleExportRoomHistory();
-                      },
-                    },
-                    {
-                      key: 'starred',
-                      icon: 'star-outline',
-                      label: t('收藏夹'),
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        setStarredOpen(true);
-                      },
-                    },
-                    {
-                      key: 'filter',
-                      icon: 'filter-variant',
-                      label: roomFilterOpen ? t('收起消息筛选') : t('按类型筛选消息'),
-                      selected: roomFilterOpen,
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        setRoomFilterOpen((v) => !v);
-                      },
-                    },
-                    {
-                      key: 'refresh',
-                      icon: 'refresh',
-                      label: t('刷新本房消息'),
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        if (roomGate) {
-                          void openRoom(selectedRoom, roomMode, showFanMessages, 'internal');
-                        } else {
-                          void refreshRoomMessages();
-                        }
-                      },
-                    },
-                    {
-                      key: 'clear-cache',
-                      icon: 'broom',
-                      label: t('清除本房本地缓存'),
-                      onPress: () => {
-                        setRoomToolsSheetOpen(false);
-                        const cid = activeChannelRef.current;
-                        if (token && cid) {
-                          delete lastPersistedCacheSigRef.current[`${cid}_all`];
-                          delete lastPersistedCacheSigRef.current[`${cid}_idol`];
-                          void clearRoomCache(token, cid).then(() => {
-                            showToast(t('已清除本房本地缓存'));
-                          });
-                        }
-                      },
-                    },
-                  );
-                  return list;
-                })()}
-              />
-            ) : roomToolsSheetOpen ? (
+            {Platform.OS !== 'ios' && roomToolsSheetOpen ? (
               <Modal
                 visible
                 transparent
@@ -12795,6 +13410,26 @@ export default function FollowedRoomsScreen() {
                         </Text>
                       </TouchableOpacity>
 
+                      {Platform.OS === 'android' ? (
+                        <TouchableOpacity
+                          style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                          onPress={() => {
+                            setRoomToolsSheetOpen(false);
+                            (navigation as any).navigate('RealtimeNotifyScreen');
+                          }}
+                          activeOpacity={0.85}
+                        >
+                          <MaterialCommunityIcons
+                            name="bell-ring-outline"
+                            size={18}
+                            color={palette.label}
+                          />
+                          <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
+                            {t('实时提醒管理')}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+
                       <TouchableOpacity
                         style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
                         onPress={() => {
@@ -12879,23 +13514,7 @@ export default function FollowedRoomsScreen() {
                         </View>
                       ) : null}
                     </View>
-                    <ScalePressable
-                      onPress={() => setEssenceSheetOpen(false)}
-                      pressedScale={0.92}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('关闭')}
-                      style={[
-                        styles.essenceCloseGlass,
-                        {
-                          borderRadius: 18,
-                          borderCurve: 'continuous',
-                          backgroundColor: palette.fill2,
-                        },
-                      ]}
-                    >
-                      <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                    </ScalePressable>
+                    <LiquidGlassCloseButton onPress={() => setEssenceSheetOpen(false)} />
                   </View>
                   {roomEssences.length === 0 ? (
                     <Text style={[styles.essenceEmpty, { color: palette.labelSecondary }]}>
@@ -13230,6 +13849,40 @@ export default function FollowedRoomsScreen() {
                           </ScalePressable>
                         ) : null}
 
+                        {Platform.OS === 'android' ? (
+                          <ScalePressable
+                            onPress={() => void handleToggleMemberPush(selectedRoom)}
+                            onLongPress={() => (navigation as any).navigate('RealtimeNotifyScreen')}
+                            delayLongPress={380}
+                            pressedScale={0.94}
+                            accessibilityRole="button"
+                            accessibilityLabel={
+                              selectedRoomPushState.isActive
+                                ? '关闭实时发言提醒'
+                                : '开启实时发言提醒（只推本人）'
+                            }
+                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          >
+                            <GlassSurface
+                              role="bar"
+                              radius={17}
+                              frostedOnly
+                              tintColor={selectedRoomPushState.isActive ? palette.tint : undefined}
+                              style={styles.roomMoreBtn}
+                            >
+                              <MaterialCommunityIcons
+                                name={selectedRoomPushState.isActive ? 'bell-ring' : 'bell-outline'}
+                                size={17}
+                                color={
+                                  selectedRoomPushState.isActive
+                                    ? palette.onTint
+                                    : palette.labelSecondary
+                                }
+                              />
+                            </GlassSurface>
+                          </ScalePressable>
+                        ) : null}
+
                         <ScalePressable
                           onPress={() => handleListFollowPress(selectedRoom, fid, isFollowingRoom)}
                           disabled={followBusyRoom}
@@ -13328,119 +13981,31 @@ export default function FollowedRoomsScreen() {
                       }}
                     >
                       {roomSearchOpen ? (
-                        <LiquidGlassContainer
-                          spacing={8}
-                          style={{
-                            flex: 1,
-                            minWidth: 0,
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            gap: 8,
+                        <SearchBar
+                          inputRef={roomSearchInputRef}
+                          value={roomSearchQuery}
+                          onChangeText={setRoomSearchQuery}
+                          placeholder={t('搜索聊天记录...')}
+                          autoFocus
+                          style={{ flex: 1, minWidth: 0 }}
+                          onClear={() => {
+                            setDebouncedRoomSearch('');
+                            if (
+                              roomMsgTypeFiltersRef.current.length === 0 &&
+                              roomDateFilterRef.current === 'all'
+                            ) {
+                              searchScanSeqRef.current += 1;
+                              searchPausedByUserRef.current = false;
+                              setSearchScanState({
+                                scanning: false,
+                                scannedCount: 0,
+                                pausedAtLimit: false,
+                                pausedByUser: false,
+                              });
+                            }
                           }}
-                        >
-                          <LiquidGlassView
-                            variant="regular"
-                            interactive={false}
-                            borderRadius={22}
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              height: 44,
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              gap: 8,
-                              paddingHorizontal: 14,
-                              overflow: 'visible',
-                            }}
-                          >
-                            <MaterialCommunityIcons
-                              name="magnify"
-                              size={18}
-                              color={
-                                resolvedTheme === 'dark'
-                                  ? 'rgba(255,255,255,0.72)'
-                                  : 'rgba(15,23,42,0.64)'
-                              }
-                            />
-                            <TextInput
-                              ref={roomSearchInputRef}
-                              style={{
-                                flex: 1,
-                                fontSize: 14,
-                                fontFamily: fontFamily.system,
-                                color: palette.label,
-                                padding: 0,
-                                height: 36,
-                                alignSelf: 'center',
-                              }}
-                              placeholder={t('搜索聊天记录...')}
-                              placeholderTextColor={
-                                resolvedTheme === 'dark'
-                                  ? 'rgba(255,255,255,0.68)'
-                                  : 'rgba(15,23,42,0.58)'
-                              }
-                              value={roomSearchQuery}
-                              onChangeText={setRoomSearchQuery}
-                              autoFocus
-                              returnKeyType="search"
-                            />
-                            {!!roomSearchQuery ? (
-                              <TouchableOpacity
-                                onPress={() => {
-                                  setRoomSearchQuery('');
-                                  setDebouncedRoomSearch('');
-                                  if (
-                                    roomMsgTypeFiltersRef.current.length === 0 &&
-                                    roomDateFilterRef.current === 'all'
-                                  ) {
-                                    searchScanSeqRef.current += 1;
-                                    searchPausedByUserRef.current = false;
-                                    setSearchScanState({
-                                      scanning: false,
-                                      scannedCount: 0,
-                                      pausedAtLimit: false,
-                                      pausedByUser: false,
-                                    });
-                                  }
-                                }}
-                                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                                activeOpacity={0.7}
-                              >
-                                <MaterialCommunityIcons
-                                  name="close-circle"
-                                  size={17}
-                                  color={palette.labelTertiary}
-                                />
-                              </TouchableOpacity>
-                            ) : null}
-                          </LiquidGlassView>
-                          <ScalePressable
-                            onPress={toggleRoomSearchFromBar}
-                            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                            pressedScale={0.92}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('关闭搜索')}
-                          >
-                            <LiquidGlassView
-                              variant="regular"
-                              interactive
-                              borderRadius={22}
-                              style={{
-                                width: 44,
-                                height: 44,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                overflow: 'visible',
-                              }}
-                            >
-                              <MaterialCommunityIcons
-                                name="close"
-                                size={20}
-                                color={palette.label}
-                              />
-                            </LiquidGlassView>
-                          </ScalePressable>
-                        </LiquidGlassContainer>
+                          onClose={toggleRoomSearchFromBar}
+                        />
                       ) : null}
                       {isInlineRoomBar && !roomPlayer && !roomClosing
                         ? iosPortraitSideToolPill
@@ -13598,8 +14163,7 @@ export default function FollowedRoomsScreen() {
                                   />
                                   <Text
                                     numberOfLines={1}
-                                    adjustsFontSizeToFit
-                                    minimumFontScale={0.82}
+                                    ellipsizeMode="tail"
                                     maxFontSizeMultiplier={1.15}
                                     style={[
                                       styles.chatPerspectivePillText,
@@ -13912,6 +14476,7 @@ export default function FollowedRoomsScreen() {
               </View>
 
               <RoomChatListPane
+                key={`${String(selectedRoom.id || '')}:${roomMode}:${showFanMessages ? 'all' : 'idol'}`}
                 messages={roomListIms}
                 listRef={roomListRef}
                 listProps={roomChatListProps}
@@ -14012,7 +14577,13 @@ export default function FollowedRoomsScreen() {
                   paddingRight={
                     isDualRoomLiveIos ? 12 : Platform.OS === 'ios' ? composerRightInset : 12
                   }
-                  stickerBottomInset={Math.max(8, roomNavigationInset)}
+                  stickerBottomInset={
+                    isSplitPane && duo.railPlacement === 'bottom'
+                      ? 8
+                      : Platform.OS === 'ios'
+                        ? Math.max(12, insets.bottom > 0 ? insets.bottom + 4 : 12, roomNavigationInset)
+                        : Math.max(8, roomNavigationInset)
+                  }
                   resolvedTheme={resolvedTheme}
                   palette={palette}
                   t={t}
@@ -14062,12 +14633,16 @@ export default function FollowedRoomsScreen() {
                               label: t('回复'),
                               onPress: msgMenuReply,
                             },
-                            {
-                              key: 'copy',
-                              icon: 'content-copy',
-                              label: t('复制'),
-                              onPress: msgMenuCopy,
-                            },
+                            ...(msgMenu.text
+                              ? [
+                                  {
+                                    key: 'copy',
+                                    icon: 'content-copy',
+                                    label: t('复制'),
+                                    onPress: msgMenuCopy,
+                                  },
+                                ]
+                              : []),
                           ]),
                       {
                         key: 'star',
@@ -14075,6 +14650,32 @@ export default function FollowedRoomsScreen() {
                         label: isMsgStarred ? t('取消收藏') : t('收藏'),
                         onPress: handleToggleStarRoomMsg,
                       },
+                      ...(msgMenu.item && isSharePostRoomMessage(msgMenu.item)
+                        ? [
+                            {
+                              key: 'copy-delete-spec',
+                              icon: 'link-variant',
+                              label: t('复制删帖参数'),
+                              tint: true,
+                              onPress: () => {
+                                const it = msgMenu.item;
+                                setMsgMenu(null);
+                                const spec = extractRoomDeleteSpec(
+                                  it,
+                                  String(activeChannelRef.current || ''),
+                                );
+                                if (!spec) {
+                                  showToast(t('该消息不支持撤回'));
+                                  return;
+                                }
+                                Clipboard.setString(formatDeleteSpecToken(spec));
+                                showToast(
+                                  t('已复制删帖参数，可切回原号到成长与资产中心粘贴直删'),
+                                );
+                              },
+                            },
+                          ]
+                        : []),
                       ...(msgMenu.mine
                         ? [
                             {
@@ -14188,20 +14789,22 @@ export default function FollowedRoomsScreen() {
                                   {t('回复')}
                                 </Text>
                               </TouchableOpacity>
-                              <TouchableOpacity
-                                style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
-                                onPress={msgMenuCopy}
-                                activeOpacity={0.85}
-                              >
-                                <MaterialCommunityIcons
-                                  name="content-copy"
-                                  size={18}
-                                  color={palette.label}
-                                />
-                                <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
-                                  {t('复制')}
-                                </Text>
-                              </TouchableOpacity>
+                              {msgMenu?.text ? (
+                                <TouchableOpacity
+                                  style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                                  onPress={msgMenuCopy}
+                                  activeOpacity={0.85}
+                                >
+                                  <MaterialCommunityIcons
+                                    name="content-copy"
+                                    size={18}
+                                    color={palette.label}
+                                  />
+                                  <Text style={[styles.roomMenuItemText, { color: palette.label }]}>
+                                    {t('复制')}
+                                  </Text>
+                                </TouchableOpacity>
+                              ) : null}
                             </>
                           )}
                           <TouchableOpacity
@@ -14223,6 +14826,37 @@ export default function FollowedRoomsScreen() {
                               {isMsgStarred ? t('取消收藏') : t('收藏')}
                             </Text>
                           </TouchableOpacity>
+                          {msgMenu?.item && isSharePostRoomMessage(msgMenu.item) ? (
+                            <TouchableOpacity
+                              style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
+                              onPress={() => {
+                                const it = msgMenu?.item;
+                                setMsgMenu(null);
+                                const spec = extractRoomDeleteSpec(
+                                  it,
+                                  String(activeChannelRef.current || ''),
+                                );
+                                if (!spec) {
+                                  showToast(t('该消息不支持撤回'));
+                                  return;
+                                }
+                                Clipboard.setString(formatDeleteSpecToken(spec));
+                                showToast(
+                                  t('已复制删帖参数，可切回原号到成长与资产中心粘贴直删'),
+                                );
+                              }}
+                              activeOpacity={0.85}
+                            >
+                              <MaterialCommunityIcons
+                                name="link-variant"
+                                size={18}
+                                color={palette.tint}
+                              />
+                              <Text style={[styles.roomMenuItemText, { color: palette.tint }]}>
+                                {t('复制删帖参数')}
+                              </Text>
+                            </TouchableOpacity>
+                          ) : null}
                           {msgMenu?.mine ? (
                             <TouchableOpacity
                               style={[styles.roomMenuItem, { borderTopColor: palette.hairline }]}
@@ -14374,49 +15008,6 @@ export default function FollowedRoomsScreen() {
             {roomsHeaderRight}
           </GlassSurface>
         </View>
-      ) : null}
-
-      {Platform.OS === 'ios' ? (
-        <LiquidGlassPopoverMenu
-          visible={filterMenuOpen}
-          onClose={() => setFilterMenuOpen(false)}
-          anchor={filterMenuAnchor}
-          align="left"
-          width={176}
-          items={[
-            {
-              key: 'all',
-              label: t('全部'),
-              icon: 'account-group-outline',
-              selected: roomFilter === 'all',
-              onPress: () => {
-                setFilterMenuOpen(false);
-                startTransition(() => setRoomFilter('all'));
-              },
-            },
-            {
-              key: 'pinned',
-              label: t('置顶'),
-              icon: 'pin-outline',
-              selected: roomFilter === 'pinned',
-              onPress: () => {
-                setFilterMenuOpen(false);
-                startTransition(() => setRoomFilter('pinned'));
-              },
-            },
-            {
-              key: 'live',
-              label: t('在播'),
-              icon: 'broadcast',
-              selected: roomFilter === 'live',
-              tint: liveOrMicCount > 0 && roomFilter !== 'live',
-              onPress: () => {
-                setFilterMenuOpen(false);
-                startTransition(() => setRoomFilter('live'));
-              },
-            },
-          ]}
-        />
       ) : null}
 
         {roomMenu ? (
@@ -14715,6 +15306,10 @@ export default function FollowedRoomsScreen() {
               placeholder={t('搜索已关注房间或成员…')}
               autoFocus
               onClear={() => Keyboard.dismiss()}
+              onClose={() => {
+                setSearchOpen(false);
+                setSearchQuery('');
+              }}
             />
           </View>
         ) : null}
@@ -14744,6 +15339,14 @@ export default function FollowedRoomsScreen() {
                 extraData={roomsExtraData}
                 keyExtractor={dbMemberKeyExtractor}
                 contentContainerStyle={styles.memberHitsListContent}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={dbSyncing}
+                    onRefresh={() => void handleSyncMemberDb()}
+                    colors={[palette.tint]}
+                    tintColor={palette.tint}
+                  />
+                }
                 ListFooterComponent={ROOMS_LIST_FOOTER}
                 showsVerticalScrollIndicator={false}
                 keyboardDismissMode="on-drag"
@@ -14952,6 +15555,8 @@ export default function FollowedRoomsScreen() {
         visible={groupsModalState.visible}
         memberId={groupsModalState.memberId}
         memberName={groupsModalState.memberName}
+        memberAliasIds={groupsModalState.memberAliasIds}
+        followedMembers={followedMembers}
         onGroupDeleted={(gid) => {
           setActiveGroupId((prev) => (prev === gid ? null : prev));
         }}
@@ -15223,7 +15828,7 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
                     : 'rgba(255,255,255,0.52)'
                 : isSelected
                   ? palette.tintSoft
-                  : palette.surfaceGlassStrong,
+                  : palette.surface,
               borderColor: isSelected
                 ? palette.tint
                 : glassSidebar

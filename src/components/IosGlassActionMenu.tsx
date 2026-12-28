@@ -11,9 +11,8 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { fontFamily, usePalette } from '../theme';
-import { useI18n } from '../i18n';
-import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import {
   LiquidGlassPopoverMenu,
   type PopoverAnchorRect,
@@ -59,12 +58,13 @@ export const IosGlassActionMenu = React.memo(function IosGlassActionMenu({
   anchor,
 }: IosGlassActionMenuProps) {
   const palette = usePalette();
-  const { t } = useI18n();
   const isDark = palette.name === 'dark';
 
   if (Platform.OS !== 'ios') return null;
 
-  const useContextMenu = compact ?? items.length <= 3;
+  // Use the unified floating Liquid Glass morphing popover menu for all dropdown/action menus
+  // unless a caller explicitly opts into the bottom sheet layout (`compact={false}`).
+  const useContextMenu = compact ?? true;
 
   if (useContextMenu) {
     return (
@@ -94,7 +94,6 @@ export const IosGlassActionMenu = React.memo(function IosGlassActionMenu({
 
   const iosInk = PlatformColor('label') as unknown as string;
   const flatRowBg = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.065)';
-  const flatCloseBg = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.08)';
 
   return (
     <IosLiquidSheet
@@ -117,16 +116,7 @@ export const IosGlassActionMenu = React.memo(function IosGlassActionMenu({
             </Text>
           ) : null}
         </View>
-        <ScalePressable
-          onPress={onClose}
-          pressedScale={0.92}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel={t('关闭')}
-          style={[styles.sheetCloseFlat, { backgroundColor: flatCloseBg }]}
-        >
-          <MaterialCommunityIcons name="close" size={18} color={iosInk} />
-        </ScalePressable>
+        <LiquidGlassCloseButton onPress={onClose} size={36} iconColor={iosInk} />
       </View>
 
       {header ? <View style={styles.sheetCustomHeader}>{header}</View> : null}
@@ -205,14 +195,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     opacity: 0.7,
     marginTop: 2,
-  },
-  sheetCloseFlat: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   sheetCustomHeader: {
     marginBottom: 10,

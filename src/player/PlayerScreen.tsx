@@ -22,7 +22,7 @@ import { PlayerChrome } from './chrome/PlayerChrome';
 import { TabletopDeck } from './chrome/TabletopDeck';
 import { FullscreenManager } from './chrome/FullscreenManager';
 import { PlayerScreenProps } from './types';
-import { useTabletopLayout } from '../hooks/useDuoLayout';
+import { useDuoLayout, useTabletopLayout } from '../hooks/useDuoLayout';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { logInfo } from '../utils/runtimeLog';
@@ -45,6 +45,8 @@ interface Props extends PlayerScreenProps {
   onRetry?: () => void;
 
   barrageInput?: ReactNode;
+
+  bottomMetaSlot?: ReactNode;
 }
 
 export function PlayerScreen({
@@ -62,6 +64,7 @@ export function PlayerScreen({
   resumeAt,
   onRetry,
   barrageInput,
+  bottomMetaSlot,
   chromeHidden = false,
   liveTransitionKey = 0,
   dualPane = false,
@@ -146,6 +149,7 @@ export function PlayerScreen({
 
   const rotateDeg = usePlayerStore((s) => s.rotateDeg);
   const win = useWindowDimensions();
+  const duo = useDuoLayout();
   const tabletop = useTabletopLayout();
   const safeInsets = useSafeAreaInsets();
   const kbHeight = useKeyboardHeight(true);
@@ -179,7 +183,7 @@ export function PlayerScreen({
     if (Platform.OS === 'ios' || dualPane) return;
     if (!sourceUrl || !detectedLandscape) return;
     if (inline || source.kind === 'audio' || source.audioOnly || inPip) return;
-    if (features.autoLandscape === false) return;
+    if (features.autoLandscape !== true) return;
     if (autoLandscapeRef.current === sourceUrl) return;
     autoLandscapeRef.current = sourceUrl;
     const st = usePlayerStore.getState();
@@ -217,6 +221,32 @@ export function PlayerScreen({
   const stageW = stageLayout.width > 0 ? stageLayout.width : win.width;
   const stageH = stageLayout.height > 0 ? stageLayout.height : win.height;
   const rotatedBox = computeRotatedMediaBox(stageW, stageH, rotateDeg);
+  const portraitLandscapeBox =
+    !inline &&
+    !fullscreen &&
+    !inPip &&
+    !tabletopActive &&
+    !dualPane &&
+    !duo.isUnfolded &&
+    source.kind !== 'audio' &&
+    !source.audioOnly &&
+    detectedLandscape &&
+    !rotatedBox.swapped &&
+    stageW > 0 &&
+    stageH > stageW
+      ? (() => {
+          const topBase =
+            Platform.OS === 'ios' ? Math.max(safeInsets.top, duo.topBarInsets.top) : safeInsets.top;
+          const topOffset = Math.round(topBase + (pocket ? 56 : 58));
+          const aspect =
+            detectedAspect && detectedAspect.w > 0 && detectedAspect.h > 0
+              ? detectedAspect.h / detectedAspect.w
+              : 9 / 16;
+          const availH = Math.max(120, stageH - topOffset);
+          const height = Math.max(120, Math.min(availH, Math.round(stageW * aspect)));
+          return { left: 0, top: topOffset, width: stageW, height };
+        })()
+      : null;
   const mediaTransform: any = [];
   if (mirrorMode === 'horizontal') mediaTransform.push({ scaleX: -1 });
   if (mirrorMode === 'vertical') mediaTransform.push({ scaleY: -1 });
@@ -230,7 +260,16 @@ export function PlayerScreen({
         top: rotatedBox.top,
         transform: mediaTransform,
       }
-    : [StyleSheet.absoluteFill, { transform: mediaTransform }];
+    : portraitLandscapeBox
+      ? {
+          position: 'absolute' as const,
+          left: portraitLandscapeBox.left,
+          top: portraitLandscapeBox.top,
+          width: portraitLandscapeBox.width,
+          height: portraitLandscapeBox.height,
+          transform: mediaTransform,
+        }
+      : [StyleSheet.absoluteFill, { transform: mediaTransform }];
 
   useEffect(() => {
     if (openedFor.current === sourceUrl) return;
@@ -366,7 +405,7 @@ export function PlayerScreen({
                     Keyboard.dismiss();
                     giftAction.onPress();
                   }}
-                  activeOpacity={0.85}
+                  activeOpacity={Platform.OS === 'ios' ? 1 : 0.85}
                   accessibilityLabel={giftAction.label || 'Gift'}
                 >
                   {Platform.OS === 'ios' ? (
@@ -444,8 +483,14 @@ export function PlayerScreen({
             onTogglePaneFullscreen={onTogglePaneFullscreen}
             onRetry={onRetry}
             barrageInput={barrageInput}
+            bottomMetaSlot={bottomMetaSlot}
             getCaptureViewTag={getCaptureViewTag}
             onTrimAbLoop={onTrimAbLoop}
+            dockedVideoBottom={
+              portraitLandscapeBox
+                ? portraitLandscapeBox.top + portraitLandscapeBox.height
+                : undefined
+            }
           />
         )}
       </View>
@@ -461,6 +506,7 @@ export function PlayerScreen({
           animationType="fade"
           statusBarTranslucent
           navigationBarTranslucent
+          supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
           onRequestClose={() => usePlayerStore.getState().setFullscreen(false)}
         >
           <View style={styles.container}>{content}</View>

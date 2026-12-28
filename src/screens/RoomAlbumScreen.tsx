@@ -34,7 +34,8 @@ import {
   type RoomGateInfo,
 } from '../utils/roomGate';
 import { usePalette, radiiAlias, fontFamily } from '../theme';
-import { useDuoLayout } from '../hooks/useDuoLayout';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
+import { useBottomDockVisible } from '../components/DockPortal';
 import { typography } from '../theme/typography';
 import type { Member } from '../types';
 import { useDockInset } from '../hooks/useDockInset';
@@ -268,6 +269,12 @@ function nextCursor(res: any, list: AlbumItem[]): number {
 export default function RoomAlbumScreen() {
   const route = useRoute<RouteProp<RootStackParamList, 'RoomAlbumScreen'>>();
   const duo = useDuoLayout();
+  const dockVisible = useBottomDockVisible();
+  const stageInsets = useMemo(() => computeDuoStageInsets(duo, dockVisible), [duo, dockVisible]);
+  const memberBleedInsets = useMemo(
+    () => ({ left: stageInsets.left, right: stageInsets.right, sidePad: 16 }),
+    [stageInsets.left, stageInsets.right],
+  );
   const columns = duo.isUnfolded ? (duo.isLandscape ? 5 : 4) : duo.isLandscape ? 4 : 3;
   const cellWidthPct = `${100 / columns}%` as const;
   const palette = usePalette();
@@ -842,26 +849,16 @@ export default function RoomAlbumScreen() {
         title={headerTitle}
         separateRightActions
         right={
-          member ? (
-            <>
-              {items.length > 0 ? (
-                <HeaderAction
-                  icon={selectMode ? 'close' : 'checkbox-multiple-marked-outline'}
-                  label={selectMode ? t('取消') : t('多选')}
-                  active={selectMode}
-                  onPress={() => {
-                    if (selectMode) exitSelectMode();
-                    else setSelectMode(true);
-                  }}
-                />
-              ) : null}
-              <HeaderAction
-                icon="refresh"
-                label={t('刷新')}
-                onPress={refresh}
-                loading={refreshing}
-              />
-            </>
+          member && items.length > 0 ? (
+            <HeaderAction
+              icon={selectMode ? 'close' : 'checkbox-multiple-marked-outline'}
+              label={selectMode ? t('取消') : t('多选')}
+              active={selectMode}
+              onPress={() => {
+                if (selectMode) exitSelectMode();
+                else setSelectMode(true);
+              }}
+            />
           ) : undefined
         }
       />
@@ -875,6 +872,7 @@ export default function RoomAlbumScreen() {
               selectedMember={member}
               onSelect={pickMember}
               placeholder={t('输入成员名搜索，如“柏欣妤”')}
+              bleedInsets={memberBleedInsets}
             />
           ) : null}
           {member?.yklzId || mode === 'small' ? (
@@ -1057,8 +1055,8 @@ function SkeletonGrid({ columns }: { columns: number }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: 'transparent' },
-  top: { paddingHorizontal: 16, gap: 10, paddingBottom: 12 },
+  container: { flex: 1, backgroundColor: 'transparent', overflow: 'visible' },
+  top: { paddingHorizontal: 16, gap: 10, paddingBottom: 12, overflow: 'visible' },
 
   grid: { paddingHorizontal: 11, paddingTop: 2 },
 

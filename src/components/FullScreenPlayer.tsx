@@ -29,11 +29,8 @@ import { MusicEngine, MUSIC_HTTP_HEADERS, getTrackPlayableUrlSync } from '../ser
 import { lyricIndexAt, lyricTimeForIndex } from '../utils/lyrics';
 import CoverArt from './CoverArt';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import {
-  LiquidGlassPopoverMenu,
-  measureAnchorRect,
-  type PopoverAnchorRect,
-} from './LiquidGlassPopoverMenu';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
+import { NativeLiquidMenuTrigger } from './NativeLiquidMenu';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
 import { usePalette, radii, spacing, motion, fontFamily } from '../theme';
@@ -620,9 +617,6 @@ function FullScreenPlayerInner({
   showLyricsRef.current = showLyrics;
   const [lyricSize, setLyricSize] = useState(18);
   const [showQueue, setShowQueue] = useState(initialSheet === 'queue');
-  const [showSleepSheet, setShowSleepSheet] = useState(false);
-  const [sleepAnchor, setSleepAnchor] = useState<PopoverAnchorRect | null>(null);
-  const sleepBtnRef = useRef<View | null>(null);
   const queueListRef = useRef<FlatList<any>>(null);
   const slideAnim = useRef(new Animated.Value(0)).current;
   const coverScale = useRef(new Animated.Value(isPlaying ? 1 : 0.94)).current;
@@ -642,10 +636,6 @@ function FullScreenPlayerInner({
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (showSleepSheet) {
-        setShowSleepSheet(false);
-        return true;
-      }
       if (showQueue) {
         setShowQueue(false);
         return true;
@@ -654,7 +644,7 @@ function FullScreenPlayerInner({
       return true;
     });
     return () => sub.remove();
-  }, [showQueue, showSleepSheet, onClose]);
+  }, [showQueue, onClose]);
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -1031,17 +1021,48 @@ function FullScreenPlayerInner({
               </Text>
             </ScalePressable>
 
-            <View ref={sleepBtnRef} collapsable={false}>
-              <ScalePressable
-                onPress={() => {
-                  measureAnchorRect(sleepBtnRef.current, (rect) => {
-                    setSleepAnchor(rect);
-                    setShowSleepSheet(true);
-                  });
-                }}
-                pressedScale={0.94}
-                style={[styles.utilPill, hasSleep && styles.utilPillActive]}
-              >
+            <NativeLiquidMenuTrigger
+              menuTitle={t('定时关闭')}
+              fallbackAlign="center"
+              fallbackPlacement="above"
+              fallbackWidth={228}
+              accessibilityLabel={t('定时关闭')}
+              items={[
+                {
+                  key: 'off',
+                  label: t('关闭定时'),
+                  icon: 'timer-off-outline',
+                  selected: !hasSleep,
+                  onPress: () => useMusicPlayerStore.getState().clearSleepTimer(),
+                },
+                {
+                  key: 'after-track',
+                  label: t('播完本首后暂停'),
+                  icon: 'music-note-outline',
+                  selected: sleepAfterTrack,
+                  onPress: () => useMusicPlayerStore.getState().setSleepAfterTrack(true),
+                },
+                {
+                  key: '15m',
+                  label: t('{min} 分钟后', { min: 15 }),
+                  icon: 'timer-outline',
+                  onPress: () => useMusicPlayerStore.getState().setSleepTimer(15),
+                },
+                {
+                  key: '30m',
+                  label: t('{min} 分钟后', { min: 30 }),
+                  icon: 'timer-outline',
+                  onPress: () => useMusicPlayerStore.getState().setSleepTimer(30),
+                },
+                {
+                  key: '60m',
+                  label: t('{min} 分钟后', { min: 60 }),
+                  icon: 'timer-outline',
+                  onPress: () => useMusicPlayerStore.getState().setSleepTimer(60),
+                },
+              ]}
+            >
+              <View style={[styles.utilPill, hasSleep && styles.utilPillActive]}>
                 <Icon
                   name="timer-outline"
                   size={15}
@@ -1051,8 +1072,8 @@ function FullScreenPlayerInner({
                   sleepTimerEndAt={sleepTimerEndAt}
                   sleepAfterTrack={sleepAfterTrack}
                 />
-              </ScalePressable>
-            </View>
+              </View>
+            </NativeLiquidMenuTrigger>
 
             {Platform.OS === 'android' ? (
               <ScalePressable
@@ -1184,20 +1205,7 @@ function FullScreenPlayerInner({
               >
                 <Icon name="trash-can-outline" size={17} color={palette.labelSecondary} />
               </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => setShowQueue(false)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                activeOpacity={0.6}
-                style={[
-                  styles.queueActionBtn,
-                  {
-                    backgroundColor:
-                      palette.name === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)',
-                  },
-                ]}
-              >
-                <Icon name="close" size={17} color={palette.labelSecondary} />
-              </TouchableOpacity>
+              <LiquidGlassCloseButton onPress={() => setShowQueue(false)} size={32} iconSize={17} />
             </View>
           </View>
           <FlatList
@@ -1464,65 +1472,6 @@ function FullScreenPlayerInner({
           </TouchableOpacity>
         </Modal>
       )}
-
-      <LiquidGlassPopoverMenu
-        visible={showSleepSheet}
-        onClose={() => setShowSleepSheet(false)}
-        anchor={sleepAnchor}
-        title={t('定时关闭')}
-        align="center"
-        placement="above"
-        width={228}
-        items={[
-          {
-            key: 'off',
-            label: t('关闭定时'),
-            icon: 'timer-off-outline',
-            selected: !hasSleep,
-            onPress: () => {
-              useMusicPlayerStore.getState().clearSleepTimer();
-              setShowSleepSheet(false);
-            },
-          },
-          {
-            key: 'after-track',
-            label: t('播完本首后暂停'),
-            icon: 'music-note-off-outline',
-            selected: sleepAfterTrack,
-            onPress: () => {
-              useMusicPlayerStore.getState().setSleepAfterTrack(true);
-              setShowSleepSheet(false);
-            },
-          },
-          {
-            key: '15m',
-            label: t('{min} 分钟后', { min: 15 }),
-            icon: 'timer-outline',
-            onPress: () => {
-              useMusicPlayerStore.getState().setSleepTimer(15);
-              setShowSleepSheet(false);
-            },
-          },
-          {
-            key: '30m',
-            label: t('{min} 分钟后', { min: 30 }),
-            icon: 'timer-outline',
-            onPress: () => {
-              useMusicPlayerStore.getState().setSleepTimer(30);
-              setShowSleepSheet(false);
-            },
-          },
-          {
-            key: '60m',
-            label: t('{min} 分钟后', { min: 60 }),
-            icon: 'timer-outline',
-            onPress: () => {
-              useMusicPlayerStore.getState().setSleepTimer(60);
-              setShowSleepSheet(false);
-            },
-          },
-        ]}
-      />
     </View>
   );
 }

@@ -52,6 +52,7 @@ export interface IosLiquidSheetProps {
   contentStyle?: StyleProp<ViewStyle>;
   scrollable?: boolean;
   paneBounds?: SheetBounds | null;
+  tintColor?: string;
 }
 
 const DISMISS_DISTANCE = 72;
@@ -76,6 +77,7 @@ export const IosLiquidSheet = React.memo(function IosLiquidSheet({
   contentStyle,
   scrollable = true,
   paneBounds,
+  tintColor,
 }: IosLiquidSheetProps) {
   const palette = usePalette();
   const isDark = palette.name === 'dark';
@@ -184,6 +186,7 @@ export const IosLiquidSheet = React.memo(function IosLiquidSheet({
               variant="regular"
               interactive={false}
               borderRadius={28}
+              tintColor={tintColor}
               style={[
                 styles.glassCard,
                 {

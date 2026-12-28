@@ -231,15 +231,6 @@ export const styles = StyleSheet.create({
     overflow: 'visible',
   },
 
-  gongyanDotWrap: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gongyanDot: { width: 8, height: 8, borderRadius: 4, borderCurve: 'continuous' },
   liveStateCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -258,10 +249,10 @@ export const styles = StyleSheet.create({
     borderRadius: 18,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    height: 74,
+    minHeight: 74,
     paddingHorizontal: 6,
-    paddingVertical: 10,
-    gap: 6,
+    paddingVertical: 8,
+    gap: 5,
   },
 
   quickRow: { flexDirection: 'row', gap: 8, overflow: 'visible' },
@@ -313,10 +304,10 @@ export const styles = StyleSheet.create({
     borderRadius: 18,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
-    height: 74,
+    minHeight: 74,
     paddingHorizontal: 6,
-    paddingVertical: 10,
-    gap: 6,
+    paddingVertical: 8,
+    gap: 5,
   },
   toolTileIcon: {
     width: 34,

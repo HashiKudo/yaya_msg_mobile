@@ -25,11 +25,11 @@ import { SearchBar } from '../components/SearchBar';
 import { useSettingsStore, useUiStore } from '../store';
 import { ScalePressable } from '../components/Motion';
 import ScreenHeader from '../components/ScreenHeader';
-import { HeaderAction } from '../components/HeaderAction';
 import { Skeleton } from '../components/Skeleton';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { GlassBackdropProvider } from '../components/GlassBackdropContext';
 import { GlassSurface } from '../components/GlassSurface';
+import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import pocketApi from '../api/pocket48';
 import { translate, useI18n } from '../i18n';
 import {
@@ -840,14 +840,6 @@ export default function OpenLiveScreen() {
     >
       <ScreenHeader
         title={t('公演记录')}
-        right={
-          <HeaderAction
-            label={t('刷新')}
-            disabled={!member || loading}
-            loading={loading}
-            onPress={handleRefresh}
-          />
-        }
       />
 
       <View style={styles.body}>
@@ -948,24 +940,7 @@ export default function OpenLiveScreen() {
                         {participantsLabel}
                       </Text>
                     </View>
-                    <ScalePressable
-                      pressedScale={0.88}
-                      hitSlop={6}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('关闭')}
-                      onPress={closeParticipants}
-                      style={[
-                        styles.closeBtn,
-                        {
-                          backgroundColor:
-                            palette.name === 'dark'
-                              ? 'rgba(255,255,255,0.12)'
-                              : 'rgba(15,23,42,0.08)',
-                        },
-                      ]}
-                    >
-                      <MaterialCommunityIcons name="close" size={20} color={palette.label} />
-                    </ScalePressable>
+                    <LiquidGlassCloseButton onPress={closeParticipants} />
                   </View>
                   {participants?.loading ? (
                     <ActivityIndicator color={palette.tint} style={styles.participantsSpinner} />

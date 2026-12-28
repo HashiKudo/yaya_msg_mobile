@@ -5,12 +5,12 @@ import {
   Platform,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useI18n } from '../i18n';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
@@ -25,7 +25,9 @@ import { useUiStore } from '../store';
 import { fontFamily, usePalette } from '../theme';
 import { formatTimestamp } from '../utils/format';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
+import { SearchBar } from './SearchBar';
 
 export function StarredMessagesModal({
   visible,
@@ -110,35 +112,46 @@ export function StarredMessagesModal({
       <View style={styles.header}>
         <Text style={[styles.title, { color: palette.label }]}>{t('收藏夹')}</Text>
         <View style={styles.headerRight}>
-          <ScalePressable
-            pressedScale={0.95}
-            onPress={handleExportAll}
-            style={[styles.exportBtn, { backgroundColor: palette.tintSoft }]}
-          >
-            <MaterialCommunityIcons name="export-variant" size={14} color={palette.tint} />
-            <Text style={[styles.exportBtnText, { color: palette.tint }]}>{t('导出全部')}</Text>
-          </ScalePressable>
-          <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
-          </TouchableOpacity>
+          {isIos ? (
+            <ScalePressable
+              pressedScale={0.95}
+              onPress={handleExportAll}
+              accessibilityRole="button"
+              accessibilityLabel={t('导出全部')}
+              style={styles.exportGlassShadow}
+            >
+              <LiquidGlassView
+                variant="regular"
+                interactive
+                borderRadius={17}
+                tintColor={palette.tintSoft}
+                style={styles.exportBtnIos}
+              >
+                <MaterialCommunityIcons name="export-variant" size={15} color={palette.tint} />
+                <Text style={[styles.exportBtnText, { color: palette.tint }]}>{t('导出全部')}</Text>
+              </LiquidGlassView>
+            </ScalePressable>
+          ) : (
+            <ScalePressable
+              pressedScale={0.95}
+              onPress={handleExportAll}
+              style={[styles.exportBtn, { backgroundColor: palette.tintSoft }]}
+            >
+              <MaterialCommunityIcons name="export-variant" size={15} color={palette.tint} />
+              <Text style={[styles.exportBtnText, { color: palette.tint }]}>{t('导出全部')}</Text>
+            </ScalePressable>
+          )}
+          <LiquidGlassCloseButton onPress={onClose} />
         </View>
       </View>
 
-      <View style={[styles.searchBox, { backgroundColor: fieldBg }]}>
-        <MaterialCommunityIcons name="magnify" size={17} color={palette.labelTertiary} />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder={t('搜索收藏、成员或语音转写…')}
-          placeholderTextColor={palette.labelTertiary}
-          style={[styles.searchInput, { color: palette.label }]}
-        />
-        {query ? (
-          <TouchableOpacity onPress={() => setQuery('')}>
-            <MaterialCommunityIcons name="close-circle" size={16} color={palette.labelTertiary} />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+      <SearchBar
+        value={query}
+        onChangeText={setQuery}
+        placeholder={t('搜索收藏、成员或语音转写…')}
+        forceGlass
+        style={{ marginBottom: 12 }}
+      />
 
       <View style={styles.filterRow}>
         {(
@@ -361,51 +374,55 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  exportGlassShadow: {
+    borderRadius: 17,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+  },
+  exportBtnIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    height: 34,
+    paddingHorizontal: 13,
+    overflow: 'visible',
+  },
   exportBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
+    justifyContent: 'center',
+    gap: 5,
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 17,
     borderCurve: 'continuous',
   },
   exportBtnText: {
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    fontWeight: '600',
-  },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 38,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderCurve: 'continuous',
-    marginBottom: 10,
-  },
-  searchInput: {
-    flex: 1,
     fontSize: 13,
     fontFamily: fontFamily.system,
-    paddingVertical: 0,
+    fontWeight: '700',
   },
   filterRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 10,
+    gap: 10,
+    marginBottom: 12,
   },
   filterChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 999,
+    height: 36,
+    paddingHorizontal: 18,
+    borderRadius: 18,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   filterChipText: {
-    fontSize: 12,
+    fontSize: 13.5,
     fontFamily: fontFamily.system,
     fontWeight: '600',
   },

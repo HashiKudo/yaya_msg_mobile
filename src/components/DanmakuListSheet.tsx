@@ -21,6 +21,8 @@ import { fontFamily, usePalette } from '../theme';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { GlassSegmented } from './GlassSegmented';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
+import { SearchBar } from './SearchBar';
 import { findMemberBySender } from '../utils/members';
 
 export interface DanmakuListEntry {
@@ -586,16 +588,7 @@ export function DanmakuListSheet({
               </Text>
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity
-            onPress={onClose}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={t('关闭')}
-            style={[styles.iosCloseBtn, { backgroundColor: iosSubtleFill }]}
-          >
-            <MaterialCommunityIcons name="close" size={18} color={iosGlassInk} />
-          </TouchableOpacity>
+          <LiquidGlassCloseButton onPress={onClose} iconColor={iosGlassInk} />
         </View>
 
         <GlassSegmented
@@ -612,37 +605,12 @@ export function DanmakuListSheet({
 
         {tab === 'list' ? (
           <View style={{ height: listHeight, position: 'relative' }}>
-            <View style={[styles.iosSearchBar, { backgroundColor: iosSubtleFill }]}>
-              <MaterialCommunityIcons
-                name="magnify"
-                size={17}
-                color={iosGlassInk}
-                style={{ opacity: 0.7 }}
-              />
-              <TextInput
-                style={[styles.iosSearchInput, { color: iosGlassInk }]}
-                value={query}
-                onChangeText={setQuery}
-                placeholder={t('搜索内容 / 发送者')}
-                placeholderTextColor={
-                  palette.name === 'dark' ? 'rgba(255,255,255,0.62)' : 'rgba(15,23,42,0.52)'
-                }
-                returnKeyType="search"
-              />
-              {query ? (
-                <TouchableOpacity
-                  onPress={() => setQuery('')}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <MaterialCommunityIcons
-                    name="close-circle"
-                    size={16}
-                    color={iosGlassInk}
-                    style={{ opacity: 0.65 }}
-                  />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+            <SearchBar
+              value={query}
+              onChangeText={setQuery}
+              placeholder={t('搜索内容 / 发送者')}
+              style={{ marginBottom: 10 }}
+            />
             <View style={styles.iosFilterRow}>
               <TouchableOpacity
                 onPress={() => setOnlyMembers((prev) => !prev)}
@@ -1192,14 +1160,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },
-  iosCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   iosTabSeg: {
     marginBottom: 10,
   },
@@ -1231,21 +1191,6 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.48)',
     marginLeft: 8,
     fontVariant: ['tabular-nums'],
-  },
-  iosSearchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-  },
-  iosSearchInput: {
-    flex: 1,
-    fontSize: 14,
-    fontFamily: fontFamily.system,
-    padding: 0,
   },
   iosFilterRow: {
     flexDirection: 'row',

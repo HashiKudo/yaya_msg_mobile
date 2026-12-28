@@ -2,6 +2,7 @@ import { normalizeUrl, pickText, unwrapList } from '../../utils/data';
 import { formatTimestamp } from '../../utils/format';
 import { translate } from '../../i18n';
 import type { VODItem } from '../../types';
+import type { MediaDateRange } from '../../utils/mediaCalendar';
 import pocketApi from '../../api/pocket48';
 import { logInfo } from '../../utils/runtimeLog';
 
@@ -140,6 +141,34 @@ export function dateDayStartMs(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
+function isDateObject(value: Date | MediaDateRange): value is Date {
+  return (
+    value instanceof Date ||
+    (typeof (value as any)?.getTime === 'function' && !('start' in (value as any)))
+  );
+}
+
+export function matchesMediaDateFilter(
+  startTime: unknown,
+  dateFilter: Date | MediaDateRange | null,
+): boolean {
+  if (!dateFilter) return true;
+  const ms = mediaStartTimeMs(startTime);
+  if (!ms) return false;
+  const startDate = isDateObject(dateFilter) ? dateFilter : dateFilter.start;
+  const endDate = isDateObject(dateFilter) ? dateFilter : dateFilter.end;
+  const startMs = dateDayStartMs(startDate);
+  const endMs = dateDayStartMs(endDate);
+  const rangeStart = Math.min(startMs, endMs);
+  const rangeEndDate = new Date(Math.max(startMs, endMs));
+  const rangeEndExclusive = new Date(
+    rangeEndDate.getFullYear(),
+    rangeEndDate.getMonth(),
+    rangeEndDate.getDate() + 1,
+  ).getTime();
+  return ms >= rangeStart && ms < rangeEndExclusive;
+}
+
 export function normalizeMediaMemberName(value: string): string {
   return String(value || '')
     .trim()
@@ -188,7 +217,7 @@ export function shouldAutoPaginateMedia(params: {
   hasMore: boolean;
   loading: boolean;
   search: string;
-  dateFilter: Date | null;
+  dateFilter: Date | MediaDateRange | null;
   selectedMember: boolean;
   groupId: number;
   followReadyForCursor: boolean;
@@ -211,10 +240,13 @@ export function shouldAutoPaginateMedia(params: {
   } = params;
   if (loading || !hasMore || tab !== 'vod') return false;
   if (scannedPages >= maxPages) return false;
+  if (groupId === -1 && !selectedMember && !followReadyForCursor) return false;
 
   if (dateFilter) {
     if (!items.length) return true;
-    const targetDayStart = dateDayStartMs(dateFilter);
+    const startDate = isDateObject(dateFilter) ? dateFilter : dateFilter.start;
+    const endDate = isDateObject(dateFilter) ? dateFilter : dateFilter.end;
+    const targetDayStart = Math.min(dateDayStartMs(startDate), dateDayStartMs(endDate));
     let oldestMs = Infinity;
     for (const item of items) {
       const ms = mediaStartTimeMs(item?.startTime ?? item?.ctime);
@@ -364,50 +396,59 @@ export function normalizeLiveList(res: any): VODItem[] {
     'data',
   ]);
 
-  return source.map((raw: any, index: number) => ({
-    ...raw,
-    liveId: String(pickText(raw, ['liveId', 'id', 'live_id', 'roomId'], String(index))),
-    title: pickText(
-      raw,
-      ['title', 'liveTitle', 'liveRoomTitle', 'roomName', 'subject'],
-      translate('无标题'),
-    ),
-    liveRoomTitle: pickText(raw, ['liveRoomTitle', 'title', 'liveTitle']),
-    nickname: pickText(raw, [
-      'nickname',
-      'nickName',
-      'userInfo.nickname',
-      'userInfo.nickName',
-      'ownerName',
-    ]),
-    startTime:
+  return source.map((raw: any, index: number) => {
+    const startTime =
       raw.startTime ||
       raw.stime ||
       raw.start_time ||
       raw.ctime ||
       raw.liveStartTime ||
-      raw.beginTime,
-    endTime: raw.endTime || raw.etime || raw.end_time || raw.liveEndTime,
-    liveCover: normalizeUrl(
-      pickText(raw, [
-        'liveCover',
-        'coverPath',
-        'cover',
-        'coverUrl',
-        'picPath',
-        'picturePath',
-        'imageUrl',
-        'poster',
-        'thumb',
-        'userInfo.avatar',
-      ]),
-    ),
-    coverPath: normalizeUrl(pickText(raw, ['coverPath', 'cover', 'coverUrl'])),
-    playUrl: pickPlayableUrl(raw),
-    playPath: normalizeUrl(pickText(raw, ['playPath', 'playUrl', 'url'])),
-    liveType: Number(pickText(raw, ['liveType', 'type', 'mediaType'], '1')),
-    screenDirection: Number(pickText(raw, ['screenDirection', 'orientation'], '0')),
-  })) as VODItem[];
+      raw.beginTime;
+    const title = pickText(raw, ['title', 'liveTitle', 'liveRoomTitle', 'roomName', 'subject'], '');
+    const nickname = pickText(raw, [
+      'nickname',
+      'nickName',
+      'userInfo.nickname',
+      'userInfo.nickName',
+      'ownerName',
+    ]);
+    const ownerKey = pickText(raw, ['userId', 'ownerId', 'memberId', 'userInfo.userId'], nickname);
+    const rawPlayPath = normalizeUrl(
+      pickText(raw, ['playStreamPath', 'playPath', 'playUrl', 'url'], ''),
+    );
+    const fallbackLiveId =
+      [String(startTime || ''), ownerKey, title, rawPlayPath].filter(Boolean).join(':') ||
+      `row-${index}`;
+
+    return {
+      ...raw,
+      liveId: String(pickText(raw, ['liveId', 'id', 'live_id', 'roomId'], fallbackLiveId)),
+      title: title || translate('无标题'),
+      liveRoomTitle: pickText(raw, ['liveRoomTitle', 'title', 'liveTitle']),
+      nickname,
+      startTime,
+      endTime: raw.endTime || raw.etime || raw.end_time || raw.liveEndTime,
+      liveCover: normalizeUrl(
+        pickText(raw, [
+          'liveCover',
+          'coverPath',
+          'cover',
+          'coverUrl',
+          'picPath',
+          'picturePath',
+          'imageUrl',
+          'poster',
+          'thumb',
+          'userInfo.avatar',
+        ]),
+      ),
+      coverPath: normalizeUrl(pickText(raw, ['coverPath', 'cover', 'coverUrl'])),
+      playUrl: pickPlayableUrl(raw),
+      playPath: normalizeUrl(pickText(raw, ['playPath', 'playUrl', 'url'])),
+      liveType: Number(pickText(raw, ['liveType', 'type', 'mediaType'], '1')),
+      screenDirection: Number(pickText(raw, ['screenDirection', 'orientation'], '0')),
+    };
+  }) as VODItem[];
 }
 
 export async function findLiveItemInLists(liveId: string, record: boolean) {
@@ -510,73 +551,112 @@ export function normalizeLiveRank(res: any): any[] {
       list = found;
     }
   }
-  return list.map((item: any, index: number) => ({
-    ...item,
-    userId: pickText(item, [
-      'userId',
-      'uid',
-      'id',
-      'account',
-      'userInfo.userId',
-      'userInfo.id',
-      'user.userId',
-      'user.id',
-      'user.userIdStr',
-      'user.userAccount',
-      'memberInfo.userId',
-      'memberInfo.id',
-    ]),
-    rank: Number(item.rank || item.no || item.index || index + 1),
-    name: pickText(
-      item,
-      [
-        'nickName',
-        'nickname',
-        'userName',
-        'name',
-        'senderName',
-        'userInfo.nickName',
-        'userInfo.nickname',
-        'userInfo.name',
-        'user.nickName',
-        'user.nickname',
-        'user.userName',
-        'user.name',
-        'memberInfo.nickName',
-        'memberInfo.nickname',
-      ],
-      '\u7528\u6237 ' + (index + 1),
-    ),
-    avatar: normalizeUrl(
+  const isLikelyFrame = (url: string) =>
+    Boolean(
+      url &&
+        (/avatar[_-]?frame|head[_-]?frame|picture[_-]?frame|\/pf\/|\/decoration|\/pendant|frame\d*\.(png|webp|gif)/i.test(
+          url,
+        ) ||
+          (/\/mediasource\/(?!avatar\/)/i.test(url) && /\.(png|webp|gif)(\?|$)/i.test(url))),
+    );
+  return list.map((item: any, index: number) => {
+    const primaryAvatar = normalizeUrl(
       pickText(item, [
-        'avatar',
-        'headImg',
-        'picPath',
         'userInfo.avatar',
         'userInfo.headImg',
         'user.avatar',
         'user.headImg',
         'user.userAvatar',
         'memberInfo.avatar',
+        'avatar',
+        'headImg',
       ]),
-    ),
-    value: pickText(
-      item,
-      [
-        'score',
-        'total',
-        'cost',
-        'money',
-        'giftValue',
-        'value',
-        'amount',
-        'contribution',
-        'count',
-        'giftNum',
-      ],
-      '',
-    ),
-  }));
+    );
+    const picPathUrl = normalizeUrl(pickText(item, ['picPath', 'userInfo.picPath']));
+    const explicitFrame = normalizeUrl(
+      pickText(item, [
+        'pfUrl',
+        'userInfo.pfUrl',
+        'user.pfUrl',
+        'headFrame',
+        'userInfo.headFrame',
+        'pictureFrame',
+        'userInfo.pictureFrame',
+        'frameUrl',
+        'userInfo.frameUrl',
+        'avatarFrame',
+        'userInfo.avatarFrame',
+      ]),
+    );
+    const avatar =
+      primaryAvatar && !isLikelyFrame(primaryAvatar)
+        ? primaryAvatar
+        : picPathUrl && !isLikelyFrame(picPathUrl)
+          ? picPathUrl
+          : primaryAvatar && !explicitFrame
+            ? ''
+            : primaryAvatar;
+    const frameUrl =
+      explicitFrame ||
+      (primaryAvatar && isLikelyFrame(primaryAvatar) ? primaryAvatar : '') ||
+      (picPathUrl && picPathUrl !== avatar ? picPathUrl : '');
+    return {
+      ...item,
+      userId: pickText(item, [
+        'userId',
+        'uid',
+        'id',
+        'account',
+        'userInfo.userId',
+        'userInfo.id',
+        'user.userId',
+        'user.id',
+        'user.userIdStr',
+        'user.userAccount',
+        'memberInfo.userId',
+        'memberInfo.id',
+      ]),
+      rank: Number(item.rank || item.no || item.index || index + 1),
+      name: pickText(
+        item,
+        [
+          'nickName',
+          'nickname',
+          'userName',
+          'name',
+          'senderName',
+          'userInfo.nickName',
+          'userInfo.nickname',
+          'userInfo.name',
+          'user.nickName',
+          'user.nickname',
+          'user.userName',
+          'user.name',
+          'memberInfo.nickName',
+          'memberInfo.nickname',
+        ],
+        '\u7528\u6237 ' + (index + 1),
+      ),
+      avatar,
+      frameUrl: frameUrl || undefined,
+      value: pickText(
+        item,
+        [
+          'score',
+          'total',
+          'cost',
+          'money',
+          'giftValue',
+          'value',
+          'amount',
+          'contribution',
+          'count',
+          'giftNum',
+        ],
+        '',
+      ),
+    };
+  });
 }
 
 export function rankNameIsFallback(row: any, index: number) {
@@ -589,17 +669,43 @@ export function rankNameIsFallback(row: any, index: number) {
   );
 }
 export function profileFromUserRes(res: any) {
-  const info =
-    res?.content?.userInfo ||
-    res?.content?.user ||
-    res?.content ||
-    res?.data?.userInfo ||
-    res?.data?.user ||
-    res?.data ||
-    res ||
-    {};
+  const root = res?.content || res?.data?.content || res?.data || res || {};
+  const userInfo = root?.userInfo || root?.user || root?.profile || root || {};
+  const base = userInfo?.baseUserInfo || root?.baseUserInfo || userInfo?.baseInfo || userInfo || {};
+  const pickFrom = (keys: string[]) =>
+    pickText(base, keys) || pickText(userInfo, keys) || pickText(root, keys);
+  const avatar = normalizeUrl(
+    pickFrom([
+      'avatar',
+      'avatarUrl',
+      'faceImage',
+      'headImg',
+      'headUrl',
+      'userAvatar',
+      'starAvatar',
+      'profile.avatar',
+      'profile.headImg',
+      'userInfo.avatar',
+      'userInfo.headImg',
+      'user.avatar',
+      'user.headImg',
+      'user.userAvatar',
+    ]),
+  );
+  const frameUrl = normalizeUrl(
+    pickFrom([
+      'pfUrl',
+      'headFrame',
+      'avatarFrame',
+      'pictureFrame',
+      'frameUrl',
+      'userInfo.pfUrl',
+      'userInfo.headFrame',
+      'user.pfUrl',
+    ]),
+  );
   return {
-    name: pickText(info, [
+    name: pickFrom([
       'nickName',
       'nickname',
       'userName',
@@ -612,21 +718,8 @@ export function profileFromUserRes(res: any) {
       'user.nickname',
       'user.userName',
     ]),
-    avatar: normalizeUrl(
-      pickText(info, [
-        'avatar',
-        'headImg',
-        'headUrl',
-        'picPath',
-        'profile.avatar',
-        'profile.headImg',
-        'userInfo.avatar',
-        'userInfo.headImg',
-        'user.avatar',
-        'user.headImg',
-        'user.userAvatar',
-      ]),
-    ),
+    avatar,
+    frameUrl: frameUrl || undefined,
   };
 }
 

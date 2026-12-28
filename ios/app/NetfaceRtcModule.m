@@ -243,7 +243,7 @@ RCT_EXPORT_VIEW_PROPERTY(viewMode, NSString)
 RCT_EXPORT_VIEW_PROPERTY(active, BOOL)
 @end
 
-@interface NetfaceRtc : RCTEventEmitter <RCTBridgeModule, ZegoEventHandler>
+@interface NetfaceRtc : RCTEventEmitter <RCTBridgeModule, ZegoEventHandler, AVAudioPlayerDelegate>
 @end
 
 @implementation NetfaceRtc {
@@ -251,6 +251,10 @@ RCT_EXPORT_VIEW_PROPERTY(active, BOOL)
   ZegoExpressEngine *_engine;
   NSString *_activeRoomId;
   NSMutableSet<NSString *> *_activePlayingStreams;
+  AVAudioRecorder *_micTestRecorder;
+  AVAudioPlayer *_micTestPlayer;
+  NSTimer *_micTestPlaybackTimer;
+  NSURL *_micTestFileUrl;
 }
 
 RCT_EXPORT_MODULE(NetfaceRtc)
@@ -280,6 +284,7 @@ RCT_EXPORT_MODULE(NetfaceRtc)
     @"NetfaceRtc:playerFirstFrame",
     @"NetfaceRtc:videoSizeChanged",
     @"NetfaceRtc:localDeviceException",
+    @"NetfaceRtc:micPlaybackState",
   ];
 }
 
@@ -664,15 +669,117 @@ RCT_EXPORT_METHOD(getAudioRoute:(RCTPromiseResolveBlock)resolve rejecter:(RCTPro
   });
 }
 
+- (void)stopZegoMicTestPlayback {
+  if (_micTestPlaybackTimer) {
+    [_micTestPlaybackTimer invalidate];
+    _micTestPlaybackTimer = nil;
+  }
+  if (_micTestPlayer) {
+    BOOL wasPlaying = _micTestPlayer.isPlaying;
+    _micTestPlayer.delegate = nil;
+    [_micTestPlayer stop];
+    _micTestPlayer = nil;
+    if (wasPlaying) {
+      [self emit:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
+      [self emit:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+    }
+  }
+}
+
+- (void)stopZegoMicTestRecorder {
+  if (_micTestRecorder) {
+    [_micTestRecorder stop];
+    _micTestRecorder = nil;
+  }
+}
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self->_micTestPlaybackTimer) {
+      [self->_micTestPlaybackTimer invalidate];
+      self->_micTestPlaybackTimer = nil;
+    }
+    self->_micTestPlayer = nil;
+    [self emit:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
+    [self emit:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+  });
+}
+
 RCT_EXPORT_METHOD(startSoundLevelMonitor:(NSInteger)intervalMs) {
   dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopZegoMicTestPlayback];
+    [self stopZegoMicTestRecorder];
     unsigned int safeMs = (unsigned int)MAX(100, MIN(3000, intervalMs));
     [self->_engine startSoundLevelMonitor:safeMs];
+    if (self->_activeRoomId.length == 0) {
+      NSURL *fileUrl = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"yaya_netface_mictest.m4a"]];
+      [[NSFileManager defaultManager] removeItemAtURL:fileUrl error:nil];
+      NSDictionary *settings = @{
+        AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: @(24000.0),
+        AVNumberOfChannelsKey: @(1),
+        AVEncoderAudioQualityKey: @(AVAudioQualityMedium),
+      };
+      AVAudioRecorder *rec = [[AVAudioRecorder alloc] initWithURL:fileUrl settings:settings error:nil];
+      if (rec && [rec record]) {
+        self->_micTestFileUrl = fileUrl;
+        self->_micTestRecorder = rec;
+      }
+    }
   });
 }
 
 RCT_EXPORT_METHOD(stopSoundLevelMonitor) {
-  dispatch_async(dispatch_get_main_queue(), ^{ [self->_engine stopSoundLevelMonitor]; });
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopZegoMicTestRecorder];
+    [self->_engine stopSoundLevelMonitor];
+  });
+}
+
+RCT_EXPORT_METHOD(playMicTestRecording:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopZegoMicTestRecorder];
+    [self stopZegoMicTestPlayback];
+    NSURL *fileUrl = self->_micTestFileUrl;
+    if (!fileUrl || ![[NSFileManager defaultManager] fileExistsAtPath:fileUrl.path]) {
+      resolve(@(NO));
+      return;
+    }
+    NSError *err = nil;
+    AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileUrl error:&err];
+    if (!player || err || player.duration < 0.08) {
+      resolve(@(NO));
+      return;
+    }
+    player.delegate = self;
+    player.meteringEnabled = YES;
+    [player prepareToPlay];
+    if (![player play]) {
+      resolve(@(NO));
+      return;
+    }
+    self->_micTestPlayer = player;
+    [self emit:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
+    __weak NetfaceRtc *weakSelf = self;
+    self->_micTestPlaybackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
+                                                                  repeats:YES
+                                                                    block:^(__unused NSTimer *timer) {
+      NetfaceRtc *strongSelf = weakSelf;
+      if (!strongSelf || !strongSelf->_micTestPlayer || !strongSelf->_micTestPlayer.isPlaying) return;
+      [strongSelf->_micTestPlayer updateMeters];
+      float power = [strongSelf->_micTestPlayer averagePowerForChannel:0];
+      float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
+      double level = round((double)(powf(norm, 1.3f) * 100.0f));
+      [strongSelf emit:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
+    }];
+    resolve(@(YES));
+  });
+}
+
+RCT_EXPORT_METHOD(stopMicTestPlayback) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopZegoMicTestPlayback];
+  });
 }
 
 RCT_EXPORT_METHOD(setKeepScreenOn:(BOOL)enable) {
@@ -682,6 +789,256 @@ RCT_EXPORT_METHOD(setKeepScreenOn:(BOOL)enable) {
 }
 @end
 #else
+
+static NSString *YayaFallbackAudioRouteFromSession(void) {
+  AVAudioSessionRouteDescription *route = [AVAudioSession sharedInstance].currentRoute;
+  for (AVAudioSessionPortDescription *outPort in route.outputs) {
+    AVAudioSessionPort type = outPort.portType;
+    if ([type isEqualToString:AVAudioSessionPortBuiltInSpeaker]) return @"speaker";
+    if ([type isEqualToString:AVAudioSessionPortBuiltInReceiver]) return @"receiver";
+    if ([type isEqualToString:AVAudioSessionPortBluetoothA2DP] ||
+        [type isEqualToString:AVAudioSessionPortBluetoothHFP] ||
+        [type isEqualToString:AVAudioSessionPortBluetoothLE]) {
+      return @"bluetooth";
+    }
+    if ([type isEqualToString:AVAudioSessionPortHeadphones]) return @"headphone";
+    if ([type isEqualToString:AVAudioSessionPortUSBAudio]) return @"usb";
+    if ([type isEqualToString:AVAudioSessionPortAirPlay]) return @"airplay";
+  }
+  return @"unknown";
+}
+
+@interface YayaLocalPreviewController : NSObject
++ (instancetype)shared;
+- (void)attachLocalView:(UIView *)view viewMode:(NSString *)viewMode;
+- (void)detachLocalView:(UIView *)view;
+- (void)updateLocalViewMode:(NSString *)viewMode;
+- (void)layoutPreviewLayerForView:(UIView *)view;
+- (void)startPreviewWithMirror:(BOOL)mirror firstFrameCallback:(nullable void (^)(void))onFirstFrame;
+- (void)stopPreview;
+- (void)setCameraEnabled:(BOOL)enabled;
+- (void)setFrontCamera:(BOOL)front;
+@end
+
+@implementation YayaLocalPreviewController {
+  dispatch_queue_t _sessionQueue;
+  AVCaptureSession *_session;
+  AVCaptureDeviceInput *_videoInput;
+  AVCaptureVideoPreviewLayer *_previewLayer;
+  __weak UIView *_localView;
+  NSString *_viewMode;
+  BOOL _previewWanted;
+  BOOL _cameraEnabled;
+  BOOL _frontCamera;
+  BOOL _mirror;
+  NSUInteger _sessionGen;
+  void (^_firstFrameCallback)(void);
+}
+
++ (instancetype)shared {
+  static YayaLocalPreviewController *inst;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    inst = [[YayaLocalPreviewController alloc] init];
+  });
+  return inst;
+}
+
+- (instancetype)init {
+  if (self = [super init]) {
+    _sessionQueue = dispatch_queue_create("com.yaya.netface.localPreview", DISPATCH_QUEUE_SERIAL);
+    _viewMode = @"fit";
+    _cameraEnabled = YES;
+    _frontCamera = YES;
+    _mirror = YES;
+  }
+  return self;
+}
+
+- (AVCaptureDevice *)cameraForFront:(BOOL)front {
+  AVCaptureDevicePosition pos = front ? AVCaptureDevicePositionFront : AVCaptureDevicePositionBack;
+  AVCaptureDeviceDiscoverySession *discovery = [AVCaptureDeviceDiscoverySession
+      discoverySessionWithDeviceTypes:@[ AVCaptureDeviceTypeBuiltInWideAngleCamera ]
+                            mediaType:AVMediaTypeVideo
+                             position:pos];
+  return discovery.devices.firstObject;
+}
+
+- (void)applyLayerConfigOnMain {
+  if (!_previewLayer) return;
+  _previewLayer.videoGravity = [_viewMode isEqualToString:@"fill"]
+      ? AVLayerVideoGravityResizeAspectFill
+      : AVLayerVideoGravityResizeAspect;
+  AVCaptureConnection *conn = _previewLayer.connection;
+  if (conn && conn.isVideoMirroringSupported) {
+    conn.automaticallyAdjustsVideoMirroring = NO;
+    conn.videoMirrored = (_frontCamera && _mirror);
+  }
+  UIView *host = _localView;
+  if (host) {
+    _previewLayer.frame = host.bounds;
+    if (_previewLayer.superlayer != host.layer) {
+      [_previewLayer removeFromSuperlayer];
+      [host.layer insertSublayer:_previewLayer atIndex:0];
+    }
+  }
+}
+
+- (void)attachLocalView:(UIView *)view viewMode:(NSString *)viewMode {
+  __weak UIView *weakView = view;
+  NSString *modeCopy = viewMode.length ? [viewMode copy] : @"fit";
+  void (^work)(void) = ^{
+    UIView *strongView = weakView;
+    if (!strongView) return;
+    self->_localView = strongView;
+    self->_viewMode = modeCopy;
+    if (self->_previewLayer) {
+      [self applyLayerConfigOnMain];
+    }
+  };
+  if ([NSThread isMainThread]) work();
+  else dispatch_async(dispatch_get_main_queue(), work);
+}
+
+- (void)detachLocalView:(UIView *)view {
+  __weak UIView *weakView = view;
+  void (^work)(void) = ^{
+    UIView *strongView = weakView;
+    if (!strongView || self->_localView == strongView) {
+      if (strongView && self->_previewLayer.superlayer == strongView.layer) {
+        [self->_previewLayer removeFromSuperlayer];
+      } else if (!strongView && self->_localView == nil && self->_previewLayer.superlayer) {
+        [self->_previewLayer removeFromSuperlayer];
+      }
+      if (!strongView || self->_localView == strongView) {
+        self->_localView = nil;
+      }
+    }
+  };
+  if ([NSThread isMainThread]) work();
+  else dispatch_async(dispatch_get_main_queue(), work);
+}
+
+- (void)updateLocalViewMode:(NSString *)viewMode {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    self->_viewMode = viewMode.length ? [viewMode copy] : @"fit";
+    [self applyLayerConfigOnMain];
+  });
+}
+
+- (void)layoutPreviewLayerForView:(UIView *)view {
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self layoutPreviewLayerForView:view];
+    });
+    return;
+  }
+  if (_localView == view && _previewLayer) {
+    _previewLayer.frame = view.bounds;
+  }
+}
+
+- (void)configureSessionInputLocked {
+  if (!_session) return;
+  [_session beginConfiguration];
+  if (_videoInput) {
+    [_session removeInput:_videoInput];
+    _videoInput = nil;
+  }
+  if (_cameraEnabled) {
+    AVCaptureDevice *device = [self cameraForFront:_frontCamera] ?: [self cameraForFront:!_frontCamera];
+    if (device) {
+      NSError *err = nil;
+      AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&err];
+      if (input && [_session canAddInput:input]) {
+        [_session addInput:input];
+        _videoInput = input;
+      }
+    }
+  }
+  [_session commitConfiguration];
+}
+
+- (void)startPreviewWithMirror:(BOOL)mirror firstFrameCallback:(nullable void (^)(void))onFirstFrame {
+  dispatch_async(_sessionQueue, ^{
+    self->_sessionGen += 1;
+    NSUInteger gen = self->_sessionGen;
+    self->_mirror = mirror;
+    self->_previewWanted = YES;
+    self->_firstFrameCallback = [onFirstFrame copy];
+    if (!self->_session) {
+      self->_session = [[AVCaptureSession alloc] init];
+      self->_session.sessionPreset = AVCaptureSessionPresetHigh;
+    }
+    [self configureSessionInputLocked];
+    if (self->_cameraEnabled && !self->_session.isRunning) {
+      [self->_session startRunning];
+    }
+    AVCaptureSession *sessionRef = self->_session;
+    BOOL running = self->_session.isRunning;
+    void (^cb)(void) = self->_firstFrameCallback;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self->_sessionGen != gen || !self->_previewWanted) return;
+      if (!self->_previewLayer || self->_previewLayer.session != sessionRef) {
+        [self->_previewLayer removeFromSuperlayer];
+        self->_previewLayer = [AVCaptureVideoPreviewLayer layerWithSession:sessionRef];
+      }
+      self->_previewLayer.hidden = !self->_cameraEnabled;
+      [self applyLayerConfigOnMain];
+      if (running && cb) {
+        cb();
+      }
+    });
+  });
+}
+
+- (void)stopPreview {
+  dispatch_async(_sessionQueue, ^{
+    self->_sessionGen += 1;
+    self->_previewWanted = NO;
+    self->_firstFrameCallback = nil;
+    if (self->_session.isRunning) {
+      [self->_session stopRunning];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (self->_previewWanted) return;
+      [self->_previewLayer removeFromSuperlayer];
+      self->_previewLayer = nil;
+    });
+  });
+}
+
+- (void)setCameraEnabled:(BOOL)enabled {
+  dispatch_async(_sessionQueue, ^{
+    self->_cameraEnabled = enabled;
+    if (!self->_session) return;
+    [self configureSessionInputLocked];
+    if (enabled && self->_previewWanted) {
+      if (!self->_session.isRunning) [self->_session startRunning];
+    } else if (!enabled && self->_session.isRunning) {
+      [self->_session stopRunning];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      self->_previewLayer.hidden = !enabled;
+      [self applyLayerConfigOnMain];
+    });
+  });
+}
+
+- (void)setFrontCamera:(BOOL)front {
+  dispatch_async(_sessionQueue, ^{
+    if (self->_frontCamera == front) return;
+    self->_frontCamera = front;
+    if (self->_session && self->_previewWanted && self->_cameraEnabled) {
+      [self configureSessionInputLocked];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self applyLayerConfigOnMain];
+      });
+    }
+  });
+}
+
+@end
 
 @interface NetfaceVideoView : UIView
 @property (nonatomic, copy) NSString *streamRole;
@@ -694,12 +1051,50 @@ RCT_EXPORT_METHOD(setKeepScreenOn:(BOOL)enable) {
 - (instancetype)initWithFrame:(CGRect)frame {
   if (self = [super initWithFrame:frame]) {
     self.backgroundColor = [UIColor blackColor];
+    self.clipsToBounds = YES;
     _streamRole = @"remote";
     _streamId = @"";
     _viewMode = @"fit";
     _active = YES;
   }
   return self;
+}
+
+- (void)syncLocalBinding {
+  if (_active && [_streamRole isEqualToString:@"local"] && self.window != nil) {
+    [[YayaLocalPreviewController shared] attachLocalView:self viewMode:_viewMode];
+  } else {
+    [[YayaLocalPreviewController shared] detachLocalView:self];
+  }
+}
+
+- (void)setStreamRole:(NSString *)streamRole {
+  _streamRole = [streamRole copy] ?: @"remote";
+  [self syncLocalBinding];
+}
+
+- (void)setViewMode:(NSString *)viewMode {
+  _viewMode = [viewMode copy] ?: @"fit";
+  if ([_streamRole isEqualToString:@"local"]) {
+    [[YayaLocalPreviewController shared] updateLocalViewMode:_viewMode];
+  }
+}
+
+- (void)setActive:(BOOL)active {
+  _active = active;
+  [self syncLocalBinding];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [self syncLocalBinding];
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  if ([_streamRole isEqualToString:@"local"]) {
+    [[YayaLocalPreviewController shared] layoutPreviewLayerForView:self];
+  }
 }
 @end
 
@@ -723,15 +1118,114 @@ RCT_EXPORT_VIEW_PROPERTY(viewMode, NSString)
 RCT_EXPORT_VIEW_PROPERTY(active, BOOL)
 @end
 
-@interface NetfaceRtc : RCTEventEmitter <RCTBridgeModule>
+@interface NetfaceRtc : RCTEventEmitter <RCTBridgeModule, AVAudioPlayerDelegate>
 @end
 
-@implementation NetfaceRtc
+@implementation NetfaceRtc {
+  BOOL _hasListeners;
+  BOOL _micMuted;
+  BOOL _speakerRouteOn;
+  BOOL _observingAudioRoute;
+  AVAudioRecorder *_levelRecorder;
+  NSTimer *_levelTimer;
+  AVAudioPlayer *_playbackPlayer;
+  NSTimer *_playbackTimer;
+  NSURL *_micTestFileUrl;
+}
 
 RCT_EXPORT_MODULE(NetfaceRtc)
 
 + (BOOL)requiresMainQueueSetup {
   return YES;
+}
+
+- (instancetype)init {
+  if (self = [super init]) {
+    _speakerRouteOn = YES;
+  }
+  return self;
+}
+
+- (void)startObserving {
+  _hasListeners = YES;
+}
+
+- (void)stopObserving {
+  _hasListeners = NO;
+}
+
+- (void)emitFallbackEvent:(NSString *)name body:(NSDictionary *)body {
+  if (!_hasListeners) return;
+  [self sendEventWithName:name body:body ?: @{}];
+}
+
+- (void)handleAudioRouteChange:(NSNotification *)note {
+  NSString *route = YayaFallbackAudioRouteFromSession();
+  [self emitFallbackEvent:@"NetfaceRtc:audioRouteChange" body:@{ @"route": route }];
+}
+
+- (void)stopFallbackSoundMonitor {
+  if (_levelTimer) {
+    [_levelTimer invalidate];
+    _levelTimer = nil;
+  }
+  if (_levelRecorder) {
+    [_levelRecorder stop];
+    _levelRecorder = nil;
+  }
+}
+
+- (void)stopFallbackMicPlayback {
+  if (_playbackTimer) {
+    [_playbackTimer invalidate];
+    _playbackTimer = nil;
+  }
+  if (_playbackPlayer) {
+    BOOL wasPlaying = _playbackPlayer.isPlaying;
+    _playbackPlayer.delegate = nil;
+    [_playbackPlayer stop];
+    _playbackPlayer = nil;
+    if (wasPlaying) {
+      [self emitFallbackEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
+      [self emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+    }
+  }
+}
+
+- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (self->_playbackTimer) {
+      [self->_playbackTimer invalidate];
+      self->_playbackTimer = nil;
+    }
+    self->_playbackPlayer = nil;
+    [self emitFallbackEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
+    [self emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+  });
+}
+
+- (void)dealloc {
+  if (_observingAudioRoute) {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    _observingAudioRoute = NO;
+  }
+  if (_levelTimer) {
+    [_levelTimer invalidate];
+    _levelTimer = nil;
+  }
+  if (_levelRecorder) {
+    [_levelRecorder stop];
+    _levelRecorder = nil;
+  }
+  if (_playbackTimer) {
+    [_playbackTimer invalidate];
+    _playbackTimer = nil;
+  }
+  if (_playbackPlayer) {
+    _playbackPlayer.delegate = nil;
+    [_playbackPlayer stop];
+    _playbackPlayer = nil;
+  }
 }
 
 - (NSArray<NSString *> *)supportedEvents {
@@ -747,6 +1241,7 @@ RCT_EXPORT_MODULE(NetfaceRtc)
     @"NetfaceRtc:playerFirstFrame",
     @"NetfaceRtc:videoSizeChanged",
     @"NetfaceRtc:localDeviceException",
+    @"NetfaceRtc:micPlaybackState",
   ];
 }
 
@@ -772,26 +1267,63 @@ RCT_EXPORT_METHOD(requestPermissions:(RCTPromiseResolveBlock)resolve rejecter:(R
 }
 
 RCT_EXPORT_METHOD(createEngine:(double)appId appSign:(NSString *)appSign scenario:(NSInteger)scenario resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK", nil);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *err = nil;
+    [session setCategory:AVAudioSessionCategoryPlayAndRecord
+             withOptions:AVAudioSessionCategoryOptionDefaultToSpeaker |
+                         AVAudioSessionCategoryOptionAllowBluetoothHFP |
+                         AVAudioSessionCategoryOptionAllowBluetoothA2DP
+                   error:&err];
+    [session setMode:AVAudioSessionModeVideoChat error:nil];
+    [session setActive:YES error:nil];
+    if (!self->_observingAudioRoute) {
+      [[NSNotificationCenter defaultCenter] addObserver:self
+                                               selector:@selector(handleAudioRouteChange:)
+                                                   name:AVAudioSessionRouteChangeNotification
+                                                 object:session];
+      self->_observingAudioRoute = YES;
+    }
+    resolve(@(YES));
+  });
 }
 
 RCT_EXPORT_METHOD(destroyEngine:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopFallbackMicPlayback];
+    [self stopFallbackSoundMonitor];
+    if (self->_micTestFileUrl) {
+      [[NSFileManager defaultManager] removeItemAtURL:self->_micTestFileUrl error:nil];
+      self->_micTestFileUrl = nil;
+    }
+    [[YayaLocalPreviewController shared] stopPreview];
+    if (self->_observingAudioRoute) {
+      [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                      name:AVAudioSessionRouteChangeNotification
+                                                    object:nil];
+      self->_observingAudioRoute = NO;
+    }
     [UIApplication sharedApplication].idleTimerDisabled = NO;
     resolve(@(YES));
   });
 }
 
 RCT_EXPORT_METHOD(startPreview:(BOOL)mirror resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK", nil);
+  __weak NetfaceRtc *weakSelf = self;
+  [[YayaLocalPreviewController shared] startPreviewWithMirror:mirror
+                                           firstFrameCallback:^{
+    [weakSelf emitFallbackEvent:@"NetfaceRtc:publisherFirstFrame" body:@{}];
+  }];
+  resolve(@(YES));
 }
 
 RCT_EXPORT_METHOD(stopPreview:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  [[YayaLocalPreviewController shared] stopPreview];
   resolve(@(YES));
 }
 
 RCT_EXPORT_METHOD(loginRoom:(NSString *)roomId userId:(NSString *)userId userName:(NSString *)userName resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK", nil);
+  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK，请在 ios 目录执行 pod install 后重新构建", nil);
 }
 
 RCT_EXPORT_METHOD(logoutRoom:(NSString *)roomId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
@@ -799,7 +1331,7 @@ RCT_EXPORT_METHOD(logoutRoom:(NSString *)roomId resolver:(RCTPromiseResolveBlock
 }
 
 RCT_EXPORT_METHOD(startPublishingStream:(NSString *)streamId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK", nil);
+  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK，请在 ios 目录执行 pod install 后重新构建", nil);
 }
 
 RCT_EXPORT_METHOD(stopPublishingStream:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
@@ -807,25 +1339,146 @@ RCT_EXPORT_METHOD(stopPublishingStream:(RCTPromiseResolveBlock)resolve rejecter:
 }
 
 RCT_EXPORT_METHOD(startPlayingStream:(NSString *)streamId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK", nil);
+  reject(@"E_ZEGO_UNAVAILABLE", @"当前 iOS 构建未集成 ZegoExpressEngine SDK，请在 ios 目录执行 pod install 后重新构建", nil);
 }
 
 RCT_EXPORT_METHOD(stopPlayingStream:(NSString *)streamId resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   resolve(@(YES));
 }
 
-RCT_EXPORT_METHOD(muteMicrophone:(BOOL)mute) {}
-RCT_EXPORT_METHOD(mutePlayStreamAudio:(NSString *)streamId mute:(BOOL)mute) {}
-RCT_EXPORT_METHOD(enableCamera:(BOOL)enable) {}
-RCT_EXPORT_METHOD(useFrontCamera:(BOOL)front) {}
-RCT_EXPORT_METHOD(setAudioRouteToSpeaker:(BOOL)speaker) {}
-
-RCT_EXPORT_METHOD(getAudioRoute:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  resolve(@"unknown");
+RCT_EXPORT_METHOD(muteMicrophone:(BOOL)mute) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    self->_micMuted = mute;
+    if (mute) {
+      [self emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+    }
+  });
 }
 
-RCT_EXPORT_METHOD(startSoundLevelMonitor:(NSInteger)intervalMs) {}
-RCT_EXPORT_METHOD(stopSoundLevelMonitor) {}
+RCT_EXPORT_METHOD(mutePlayStreamAudio:(NSString *)streamId mute:(BOOL)mute) {}
+
+RCT_EXPORT_METHOD(enableCamera:(BOOL)enable) {
+  [[YayaLocalPreviewController shared] setCameraEnabled:enable];
+}
+
+RCT_EXPORT_METHOD(useFrontCamera:(BOOL)front) {
+  [[YayaLocalPreviewController shared] setFrontCamera:front];
+}
+
+RCT_EXPORT_METHOD(setAudioRouteToSpeaker:(BOOL)speaker) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    self->_speakerRouteOn = speaker;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    AVAudioSessionPortOverride portOverride =
+        speaker ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone;
+    [session overrideOutputAudioPort:portOverride error:nil];
+    NSString *route = YayaFallbackAudioRouteFromSession();
+    [self emitFallbackEvent:@"NetfaceRtc:audioRouteChange" body:@{ @"route": route }];
+  });
+}
+
+RCT_EXPORT_METHOD(getAudioRoute:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    resolve(YayaFallbackAudioRouteFromSession());
+  });
+}
+
+RCT_EXPORT_METHOD(startSoundLevelMonitor:(NSInteger)intervalMs) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopFallbackMicPlayback];
+    [self stopFallbackSoundMonitor];
+    NSURL *fileUrl = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"yaya_netface_mictest.m4a"]];
+    [[NSFileManager defaultManager] removeItemAtURL:fileUrl error:nil];
+    NSDictionary *settings = @{
+      AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+      AVSampleRateKey: @(24000.0),
+      AVNumberOfChannelsKey: @(1),
+      AVEncoderAudioQualityKey: @(AVAudioQualityMedium),
+    };
+    NSError *err = nil;
+    AVAudioRecorder *recorder = [[AVAudioRecorder alloc] initWithURL:fileUrl settings:settings error:&err];
+    if (!recorder || err) return;
+    recorder.meteringEnabled = YES;
+    if (![recorder record]) return;
+    self->_micTestFileUrl = fileUrl;
+    self->_levelRecorder = recorder;
+    NSTimeInterval interval = MAX(0.05, MIN(0.5, (double)intervalMs / 1000.0));
+    __weak NetfaceRtc *weakSelf = self;
+    self->_levelTimer = [NSTimer scheduledTimerWithTimeInterval:interval
+                                                        repeats:YES
+                                                          block:^(__unused NSTimer *timer) {
+      NetfaceRtc *strongSelf = weakSelf;
+      if (!strongSelf || !strongSelf->_levelRecorder) return;
+      if (strongSelf->_micMuted) {
+        [strongSelf emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+        return;
+      }
+      [strongSelf->_levelRecorder updateMeters];
+      float power = [strongSelf->_levelRecorder averagePowerForChannel:0];
+      float norm = (power + 60.0f) / 60.0f;
+      if (norm < 0.0f) norm = 0.0f;
+      if (norm > 1.0f) norm = 1.0f;
+      double level = round((double)(powf(norm, 1.35f) * 100.0f));
+      [strongSelf emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
+    }];
+  });
+}
+
+RCT_EXPORT_METHOD(stopSoundLevelMonitor) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopFallbackSoundMonitor];
+  });
+}
+
+RCT_EXPORT_METHOD(playMicTestRecording:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopFallbackSoundMonitor];
+    [self stopFallbackMicPlayback];
+    NSURL *fileUrl = self->_micTestFileUrl;
+    if (!fileUrl || ![[NSFileManager defaultManager] fileExistsAtPath:fileUrl.path]) {
+      resolve(@(NO));
+      return;
+    }
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    AVAudioSessionPortOverride portOverride =
+        self->_speakerRouteOn ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone;
+    [session overrideOutputAudioPort:portOverride error:nil];
+    NSError *err = nil;
+    AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileUrl error:&err];
+    if (!player || err || player.duration < 0.08) {
+      resolve(@(NO));
+      return;
+    }
+    player.delegate = self;
+    player.meteringEnabled = YES;
+    [player prepareToPlay];
+    if (![player play]) {
+      resolve(@(NO));
+      return;
+    }
+    self->_playbackPlayer = player;
+    [self emitFallbackEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
+    __weak NetfaceRtc *weakSelf = self;
+    self->_playbackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
+                                                           repeats:YES
+                                                             block:^(__unused NSTimer *timer) {
+      NetfaceRtc *strongSelf = weakSelf;
+      if (!strongSelf || !strongSelf->_playbackPlayer || !strongSelf->_playbackPlayer.isPlaying) return;
+      [strongSelf->_playbackPlayer updateMeters];
+      float power = [strongSelf->_playbackPlayer averagePowerForChannel:0];
+      float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
+      double level = round((double)(powf(norm, 1.3f) * 100.0f));
+      [strongSelf emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
+    }];
+    resolve(@(YES));
+  });
+}
+
+RCT_EXPORT_METHOD(stopMicTestPlayback) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self stopFallbackMicPlayback];
+  });
+}
 
 RCT_EXPORT_METHOD(setKeepScreenOn:(BOOL)enable) {
   dispatch_async(dispatch_get_main_queue(), ^{

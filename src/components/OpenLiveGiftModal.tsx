@@ -9,7 +9,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -27,6 +26,8 @@ import { normalizePocketToken } from '../utils/pocketToken';
 import { NetworkImage } from './NetworkImage';
 import { Button } from './Button';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
+import { SearchBar } from './SearchBar';
 
 export interface OpenLiveGiftModalProps {
   visible: boolean;
@@ -481,16 +482,7 @@ export default function OpenLiveGiftModal({
             </Text>
           </TouchableOpacity>
         ) : null}
-        <TouchableOpacity
-          onPress={onClose}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          activeOpacity={0.7}
-          style={[styles.closeBtn, { backgroundColor: palette.fill2 }]}
-          accessibilityRole="button"
-          accessibilityLabel={t('关闭')}
-        >
-          <MaterialCommunityIcons name="close" size={18} color={palette.labelSecondary} />
-        </TouchableOpacity>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       {!token ? (
@@ -522,35 +514,12 @@ export default function OpenLiveGiftModal({
               },
             ]}
           >
-            <View
-              style={[
-                styles.searchWrap,
-                styles.searchWrapLandscape,
-                { backgroundColor: palette.fill2, borderColor: palette.hairline },
-              ]}
-            >
-              <MaterialCommunityIcons name="magnify" size={15} color={palette.labelTertiary} />
-              <TextInput
-                style={[styles.searchInput, { color: palette.label }]}
-                value={memberQuery}
-                onChangeText={setMemberQuery}
-                placeholder={t('搜索演出成员或队伍')}
-                placeholderTextColor={palette.labelTertiary}
-                returnKeyType="search"
-              />
-              {memberQuery ? (
-                <TouchableOpacity
-                  onPress={() => setMemberQuery('')}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                >
-                  <MaterialCommunityIcons
-                    name="close-circle"
-                    size={15}
-                    color={palette.labelTertiary}
-                  />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+            <SearchBar
+              value={memberQuery}
+              onChangeText={setMemberQuery}
+              placeholder={t('搜索演出成员或队伍')}
+              style={{ marginBottom: 8 }}
+            />
 
             {membersLoading ? (
               <View style={styles.inlineLoading}>
@@ -681,34 +650,12 @@ export default function OpenLiveGiftModal({
               ) : null}
             </View>
 
-            <View
-              style={[
-                styles.searchWrap,
-                { backgroundColor: palette.fill2, borderColor: palette.hairline },
-              ]}
-            >
-              <MaterialCommunityIcons name="magnify" size={16} color={palette.labelTertiary} />
-              <TextInput
-                style={[styles.searchInput, { color: palette.label }]}
-                value={memberQuery}
-                onChangeText={setMemberQuery}
-                placeholder={t('搜索演出成员或队伍')}
-                placeholderTextColor={palette.labelTertiary}
-                returnKeyType="search"
-              />
-              {memberQuery ? (
-                <TouchableOpacity
-                  onPress={() => setMemberQuery('')}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                >
-                  <MaterialCommunityIcons
-                    name="close-circle"
-                    size={15}
-                    color={palette.labelTertiary}
-                  />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+            <SearchBar
+              value={memberQuery}
+              onChangeText={setMemberQuery}
+              placeholder={t('搜索演出成员或队伍')}
+              style={{ marginBottom: 10 }}
+            />
 
             {membersLoading ? (
               <View style={styles.inlineLoading}>
@@ -969,13 +916,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '700',
   },
-  closeBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   emptyBox: {
     alignItems: 'center',
     paddingVertical: 28,
@@ -1027,23 +967,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '600',
     flexShrink: 1,
-  },
-  searchWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    height: 34,
-    borderRadius: 10,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    marginBottom: 8,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    fontFamily: fontFamily.system,
-    paddingVertical: 0,
   },
   inlineLoading: {
     flexDirection: 'row',
@@ -1124,10 +1047,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: fontFamily.system,
     marginTop: 1,
-  },
-  searchWrapLandscape: {
-    height: 30,
-    marginBottom: 6,
   },
   landscapeBody: {
     flex: 1,
@@ -1237,6 +1156,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     paddingHorizontal: 4,
     borderRadius: 12,
+    borderCurve: 'continuous',
   },
   bagBadge: {
     position: 'absolute',
@@ -1245,6 +1165,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 6,
+    borderCurve: 'continuous',
   },
   bagBadgeText: {
     fontSize: 9.5,
@@ -1255,6 +1176,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 8,
+    borderCurve: 'continuous',
     marginBottom: 5,
   },
   giftImgLandscape: {

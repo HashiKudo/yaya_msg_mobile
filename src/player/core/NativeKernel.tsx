@@ -18,8 +18,12 @@ import { registerIosPipController } from '../../utils/pip';
 function formatNativeVideoError(event: any): string {
   const err = event?.error || event;
   if (!err || typeof err === 'string') return String(err || 'playback error').slice(0, 240);
-  const code = err?.errorCode ? `[${String(err.errorCode)}] ` : '';
-  const summary = String(err?.errorString || '').trim();
+  const code = err?.errorCode
+    ? `[${String(err.errorCode)}] `
+    : typeof err?.code === 'number'
+      ? `[${String(err.code)}] `
+      : '';
+  const summary = String(err?.errorString || err?.localizedDescription || '').trim();
   const stack = String(err?.errorStackTrace || '');
   const causedMatches = stack.match(/Caused by:\s*[^\r\n]+/g);
   const deepestCause = causedMatches?.length

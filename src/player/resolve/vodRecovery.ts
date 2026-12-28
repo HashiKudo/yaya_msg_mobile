@@ -161,7 +161,7 @@ export function classifyVodError(rawDetail: string, url: string): VodDiagnosis {
     };
   }
   if (
-    /UnknownHost|SocketTimeout|ConnectException|NetworkError|Unable to resolve host|timeout|timed out|网络/i.test(
+    /UnknownHost|SocketTimeout|ConnectException|NetworkError|Unable to resolve host|timeout|timed out|NSURLErrorDomain|无法连接服务器|网络/i.test(
       rawDetail,
     )
   ) {
@@ -526,7 +526,35 @@ export async function probeVodRecovery(params: {
     return { action: 'diagnose', diagnosis: classifyVodError(params.errorDetail, targetUrl) };
   }
 
-  // Non-HLS direct video (.mp4 / direct stream)
+  // Non-HLS direct video/audio (.mp4 / .aac / .mp3 / direct stream)
+  const buildDirectMediaMirrors = (src: string): string[] => {
+    const out: string[] = [];
+    const push = (u: string) => {
+      if (u && u !== src && !out.includes(u)) out.push(u);
+    };
+    const m = /^(https?):\/\/([^/]+)(\/.*)$/i.exec(src);
+    if (!m) return out;
+    const proto = m[1].toLowerCase();
+    const host = m[2].toLowerCase();
+    const path = m[3];
+    if (host === 'mp4.48.cn') {
+      if (proto === 'https') push(`http://mp4.48.cn${path}`);
+      push(`https://source.48.cn${path}`);
+      push(`https://source1.48.cn${path}`);
+      push(`http://source.48.cn${path}`);
+    } else if (host === 'source.48.cn') {
+      push(`https://source1.48.cn${path}`);
+      push(`https://mp4.48.cn${path}`);
+      push(`http://mp4.48.cn${path}`);
+      if (proto === 'https') push(`http://source.48.cn${path}`);
+    } else if (host === 'source1.48.cn') {
+      push(`https://source.48.cn${path}`);
+      push(`https://mp4.48.cn${path}`);
+      push(`http://mp4.48.cn${path}`);
+    }
+    return out;
+  };
+
   if (headers && Object.keys(headers).length > 0) {
     const errStatus = extractHttpStatusFromError(params.errorDetail);
     const directStatus = errStatus ?? (await probeResourceStatus(fetchImpl, targetUrl, headers));
@@ -553,6 +581,29 @@ export async function probeVodRecovery(params: {
         headers,
         reason: 'sibling-host',
       };
+    }
+  }
+
+  for (const mirrorUrl of buildDirectMediaMirrors(targetUrl)) {
+    const withHeadersStatus = await probeResourceStatus(fetchImpl, mirrorUrl, headers);
+    if (isOkMediaStatus(withHeadersStatus)) {
+      return {
+        action: 'switch_url',
+        url: mirrorUrl,
+        headers,
+        reason: 'mirror-host',
+      };
+    }
+    if (headers && Object.keys(headers).length > 0) {
+      const bareStatus = await probeResourceStatus(fetchImpl, mirrorUrl);
+      if (isOkMediaStatus(bareStatus)) {
+        return {
+          action: 'switch_url',
+          url: mirrorUrl,
+          headers: {},
+          reason: 'mirror-host-headerless',
+        };
+      }
     }
   }
 

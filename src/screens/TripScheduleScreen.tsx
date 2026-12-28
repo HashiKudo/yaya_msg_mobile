@@ -23,7 +23,8 @@ import { SearchBar } from '../components/SearchBar';
 import { Skeleton } from '../components/Skeleton';
 import { PerfFlatList } from '../components/PerfFlatList';
 import { GlassSurface } from '../components/GlassSurface';
-import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegmented';
+import { GlassSegmented } from '../components/GlassSegmented';
+import { NativeLiquidMenuTrigger } from '../components/NativeLiquidMenu';
 import { ScalePressable } from '../components/Motion';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { useDockInset } from '../hooks/useDockInset';
@@ -52,12 +53,14 @@ function ScheduleSkeletonList() {
     <View style={styles.skeletonWrap}>
       {[0, 1, 2, 3].map((idx) => (
         <GlassSurface key={idx} radius={radii.lg} role="card" frostedOnly style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Skeleton width="66%" height={16} radius={8} />
-            <Skeleton width={76} height={28} radius={14} />
+          <View style={styles.cardRow}>
+            <View style={styles.cardMainCol}>
+              <Skeleton width="80%" height={16} radius={8} />
+              <Skeleton width="52%" height={12} radius={6} />
+              <Skeleton width="68%" height={12} radius={6} />
+            </View>
+            <Skeleton width={76} height={30} radius={15} />
           </View>
-          <Skeleton width="44%" height={12} radius={6} />
-          <Skeleton width="58%" height={12} radius={6} />
         </GlassSurface>
       ))}
     </View>
@@ -67,8 +70,11 @@ function ScheduleSkeletonList() {
 export default function TripScheduleScreen() {
   const navigation = useNavigation();
   const palette = usePalette();
+  const isDark = palette.name === 'dark';
+  const isIos = Platform.OS === 'ios';
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
+  const stagePadStyle = styles.pagePad;
   const bottomInset = useDockInset(24, true, 'TripScheduleScreen');
   const showToast = useUiStore((s) => s.showToast);
   const p48Token = useSettingsStore((s) => s.settings.p48Token);
@@ -77,6 +83,7 @@ export default function TripScheduleScreen() {
   const [tab, setTab] = useState<ScheduleTab>('trip');
   const [groupId, setGroupId] = useState<string>('0');
   const [query, setQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [onlyFollowed, setOnlyFollowed] = useState(false);
   const [followedSet, setFollowedSet] = useState<Set<string>>(() =>
     peekFollowedIdsShared(p48Token),
@@ -289,80 +296,110 @@ export default function TripScheduleScreen() {
             },
           ]}
         >
-          <View style={styles.cardHeader}>
-            <Text style={[styles.cardTitle, { color: palette.label }]} numberOfLines={2}>
-              {title}
-            </Text>
-            {hasValidTime ? (
-              <ScalePressable
-                pressedScale={0.93}
-                onPress={() => void handleAddToCalendar(item)}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                accessibilityRole="button"
-                accessibilityLabel={t('加入日历')}
-                style={[styles.calendarBtn, { backgroundColor: palette.tintSoft }]}
-              >
-                <MaterialCommunityIcons name="calendar-plus" size={14} color={palette.tint} />
-                <Text style={[styles.calendarBtnText, { color: palette.tint }]}>
-                  {t('加入日历')}
+          <View style={styles.cardRow}>
+            <View style={styles.cardMainCol}>
+              <Text style={[styles.cardTitle, { color: palette.label }]} numberOfLines={2}>
+                {title}
+              </Text>
+              {when ? (
+                <View style={styles.metaRow}>
+                  <MaterialCommunityIcons
+                    name="clock-outline"
+                    size={13}
+                    color={palette.labelSecondary}
+                  />
+                  <Text style={[styles.metaText, { color: palette.labelSecondary }]} numberOfLines={1}>
+                    {when}
+                  </Text>
+                </View>
+              ) : null}
+              {location ? (
+                <View style={styles.metaRow}>
+                  <MaterialCommunityIcons
+                    name="map-marker-outline"
+                    size={13}
+                    color={palette.labelSecondary}
+                  />
+                  <Text style={[styles.metaText, { color: palette.labelSecondary }]} numberOfLines={1}>
+                    {location}
+                  </Text>
+                </View>
+              ) : null}
+              {members.length > 0 ? (
+                <Text style={[styles.membersText, { color: palette.labelSecondary }]} numberOfLines={2}>
+                  {t('参与成员')}：{members.join('、')}
                 </Text>
-              </ScalePressable>
+              ) : null}
+              {subtitle && subtitle !== title ? (
+                <Text style={[styles.subText, { color: palette.labelTertiary }]} numberOfLines={3}>
+                  {subtitle}
+                </Text>
+              ) : null}
+              {ticketUrl && /^https?:\/\//i.test(ticketUrl) ? (
+                <ScalePressable
+                  pressedScale={0.96}
+                  onPress={() => void Linking.openURL(ticketUrl).catch(() => {})}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 8 }}
+                  accessibilityRole="link"
+                  accessibilityLabel={t('查看详情 / 购票')}
+                  style={styles.linkBtn}
+                >
+                  <Text style={[styles.linkText, { color: palette.tint }]} numberOfLines={1}>
+                    {t('查看详情 / 购票')}
+                  </Text>
+                  <MaterialCommunityIcons name="open-in-new" size={13} color={palette.tint} />
+                </ScalePressable>
+              ) : null}
+            </View>
+            {hasValidTime ? (
+              isIos ? (
+                <ScalePressable
+                  onPress={() => void handleAddToCalendar(item)}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('加入日历')}
+                  style={styles.calendarGlassWrap}
+                >
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={16}
+                    tintColor={isDark ? 'rgba(255,143,168,0.24)' : 'rgba(255,111,145,0.18)'}
+                    style={styles.calendarBtnGlass}
+                  >
+                    <MaterialCommunityIcons name="calendar-plus" size={14} color={palette.tint} />
+                    <Text style={[styles.calendarBtnText, { color: palette.tint }]}>
+                      {t('加入日历')}
+                    </Text>
+                  </LiquidGlassView>
+                </ScalePressable>
+              ) : (
+                <ScalePressable
+                  pressedScale={0.93}
+                  onPress={() => void handleAddToCalendar(item)}
+                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('加入日历')}
+                  style={[styles.calendarBtn, { backgroundColor: palette.tintSoft }]}
+                >
+                  <MaterialCommunityIcons name="calendar-plus" size={14} color={palette.tint} />
+                  <Text style={[styles.calendarBtnText, { color: palette.tint }]}>
+                    {t('加入日历')}
+                  </Text>
+                </ScalePressable>
+              )
             ) : null}
           </View>
-          {when ? (
-            <View style={styles.metaRow}>
-              <MaterialCommunityIcons
-                name="clock-outline"
-                size={13}
-                color={palette.labelSecondary}
-              />
-              <Text style={[styles.metaText, { color: palette.labelSecondary }]} numberOfLines={1}>
-                {when}
-              </Text>
-            </View>
-          ) : null}
-          {location ? (
-            <View style={styles.metaRow}>
-              <MaterialCommunityIcons
-                name="map-marker-outline"
-                size={13}
-                color={palette.labelSecondary}
-              />
-              <Text style={[styles.metaText, { color: palette.labelSecondary }]} numberOfLines={1}>
-                {location}
-              </Text>
-            </View>
-          ) : null}
-          {members.length > 0 ? (
-            <Text style={[styles.membersText, { color: palette.labelSecondary }]} numberOfLines={2}>
-              {t('参与成员')}：{members.join('、')}
-            </Text>
-          ) : null}
-          {subtitle && subtitle !== title ? (
-            <Text style={[styles.subText, { color: palette.labelTertiary }]} numberOfLines={3}>
-              {subtitle}
-            </Text>
-          ) : null}
-          {ticketUrl && /^https?:\/\//i.test(ticketUrl) ? (
-            <ScalePressable
-              pressedScale={0.96}
-              onPress={() => void Linking.openURL(ticketUrl).catch(() => {})}
-              hitSlop={{ top: 6, bottom: 6, left: 6, right: 8 }}
-              accessibilityRole="link"
-              accessibilityLabel={t('查看详情 / 购票')}
-              style={styles.linkBtn}
-            >
-              <Text style={[styles.linkText, { color: palette.tint }]} numberOfLines={1}>
-                {t('查看详情 / 购票')}
-              </Text>
-              <MaterialCommunityIcons name="open-in-new" size={13} color={palette.tint} />
-            </ScalePressable>
-          ) : null}
         </GlassSurface>
       );
     },
-    [handleAddToCalendar, palette, t],
+    [handleAddToCalendar, isDark, isIos, palette, t],
   );
+
+  const activeGroupOpt =
+    GROUP_OPTIONS.find((g) => g.key === groupId) ?? GROUP_OPTIONS[0];
+  const groupFiltered = groupId !== '0';
+  const groupBtnLabel = groupFiltered ? activeGroupOpt.label : t('全部');
 
   return (
     <View style={[styles.container, { paddingTop: insets.top ? 0 : 4 }]}>
@@ -370,120 +407,141 @@ export default function TripScheduleScreen() {
         title={t('行程与公演')}
         onBack={() => navigation.goBack()}
         right={
-          <HeaderAction
-            label={t('刷新')}
-            loading={refreshing}
-            onPress={() => void loadSchedule(true)}
-          />
+          <>
+            <HeaderAction
+              icon="magnify"
+              label={t('搜索')}
+              active={searchOpen || query.trim().length > 0}
+              onPress={() => {
+                setSearchOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setQuery('');
+                  return next;
+                });
+              }}
+            />
+            {hasFollowedAccess ? (
+              <HeaderAction
+                icon={onlyFollowed ? 'heart' : 'heart-outline'}
+                label={t('仅看关注')}
+                active={onlyFollowed}
+                onPress={() => setOnlyFollowed((prev) => !prev)}
+              />
+            ) : null}
+          </>
         }
       />
 
-      <View style={styles.controlsWrap}>
-        <GlassSegmented
-          options={[
-            { key: 'trip', label: t('成员行程') },
-            { key: 'performance', label: t('公演日程') },
-          ]}
-          value={tab}
-          onChange={(k) => setTab(k as ScheduleTab)}
-          height={36}
-          frostedOnly
-        />
-        <GlassSegmentedScroll
-          options={GROUP_OPTIONS.map((g) => ({ key: g.key, label: t(g.label) }))}
-          value={groupId}
-          onChange={setGroupId}
-          height={32}
-          frostedOnly
-        />
-        <View style={styles.searchRow}>
+      <View style={[styles.controlsWrap, stagePadStyle]}>
+        <View style={styles.topControlsRow}>
+          <View style={styles.segFlex}>
+            <GlassSegmented
+              options={[
+                { key: 'trip', label: t('成员行程') },
+                { key: 'performance', label: t('公演日程') },
+              ]}
+              value={tab}
+              onChange={(k) => setTab(k as ScheduleTab)}
+              height={36}
+              frostedOnly={!isIos}
+            />
+          </View>
+          <NativeLiquidMenuTrigger
+            nativeGlass={isIos}
+            glassCornerRadius={18}
+            glassTintColor={groupFiltered ? palette.tintSoft : undefined}
+            items={GROUP_OPTIONS.map((g) => ({
+              key: g.key,
+              label: t(g.label),
+              selected: groupId === g.key,
+              onPress: () => setGroupId(g.key),
+            }))}
+            fallbackAlign="right"
+            fallbackWidth={176}
+            accessibilityLabel={groupBtnLabel}
+            style={styles.groupDropWrap}
+          >
+            {isIos ? (
+              <View pointerEvents="none" style={styles.groupDropIos}>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.groupDropText,
+                    {
+                      color: groupFiltered ? palette.tint : palette.label,
+                      fontWeight: groupFiltered ? '700' : '600',
+                    },
+                  ]}
+                >
+                  {groupBtnLabel}
+                </Text>
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={15}
+                  color={groupFiltered ? palette.tint : palette.labelTertiary}
+                />
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.groupDropAndroid,
+                  {
+                    backgroundColor: groupFiltered ? palette.tintSoft : palette.fill1,
+                    borderColor: groupFiltered ? palette.tintBorder : palette.hairline,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.groupDropText,
+                    { color: groupFiltered ? palette.tint : palette.labelSecondary },
+                  ]}
+                >
+                  {groupBtnLabel}
+                </Text>
+                <MaterialCommunityIcons
+                  name="chevron-down"
+                  size={14}
+                  color={groupFiltered ? palette.tint : palette.labelTertiary}
+                />
+              </View>
+            )}
+          </NativeLiquidMenuTrigger>
+        </View>
+
+        {searchOpen || query.length > 0 ? (
           <SearchBar
             value={query}
             onChangeText={setQuery}
             placeholder={t('搜索')}
-            style={styles.searchFlex}
+            autoFocus={searchOpen}
+            onClose={() => {
+              setQuery('');
+              setSearchOpen(false);
+            }}
           />
-          {hasFollowedAccess ? (
-            Platform.OS === 'ios' ? (
-              <ScalePressable
-                pressedScale={0.95}
-                onPress={() => setOnlyFollowed((prev) => !prev)}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: onlyFollowed }}
-                accessibilityLabel={t('仅看关注')}
-                style={styles.followChipIosWrap}
-              >
-                <LiquidGlassView
-                  variant="regular"
-                  interactive
-                  borderRadius={22}
-                  tintColor={onlyFollowed ? palette.tint : undefined}
-                  style={styles.followChipIos}
-                >
-                  <MaterialCommunityIcons
-                    name={onlyFollowed ? 'heart' : 'heart-outline'}
-                    size={16}
-                    color={onlyFollowed ? palette.onTint : palette.labelSecondary}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.followChipText,
-                      {
-                        color: onlyFollowed ? palette.onTint : palette.label,
-                        fontWeight: onlyFollowed ? '700' : '600',
-                      },
-                    ]}
-                  >
-                    {t('仅看关注')}
-                  </Text>
-                </LiquidGlassView>
-              </ScalePressable>
-            ) : (
-              <ScalePressable
-                pressedScale={0.95}
-                onPress={() => setOnlyFollowed((prev) => !prev)}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: onlyFollowed }}
-                accessibilityLabel={t('仅看关注')}
-                style={[
-                  styles.followChip,
-                  {
-                    backgroundColor: onlyFollowed ? palette.tint : palette.fill1,
-                    borderColor: onlyFollowed ? palette.tint : palette.hairline,
-                  },
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name={onlyFollowed ? 'heart' : 'heart-outline'}
-                  size={15}
-                  color={onlyFollowed ? palette.onTint : palette.labelSecondary}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.followChipText,
-                    { color: onlyFollowed ? palette.onTint : palette.labelSecondary },
-                  ]}
-                >
-                  {t('仅看关注')}
-                </Text>
-              </ScalePressable>
-            )
-          ) : null}
-        </View>
+        ) : null}
       </View>
 
       {loading && items.length === 0 ? (
-        <ScheduleSkeletonList />
+        <View style={stagePadStyle}>
+          <ScheduleSkeletonList />
+        </View>
       ) : error && items.length === 0 ? (
-        <ErrorState title={t('加载失败')} hint={error} onAction={() => void loadSchedule(false)} />
+        <View style={stagePadStyle}>
+          <ErrorState title={t('加载失败')} hint={error} onAction={() => void loadSchedule(false)} />
+        </View>
       ) : (
         <PerfFlatList
           data={filteredItems}
           keyExtractor={(it, idx) => String(it.id || it.showId || it.title || idx)}
           renderItem={renderItem}
-          contentContainerStyle={[styles.listContent, { paddingBottom: bottomInset }]}
+          contentContainerStyle={[
+            styles.listContent,
+            stagePadStyle,
+            { paddingBottom: bottomInset },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -507,57 +565,78 @@ export default function TripScheduleScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
-  controlsWrap: { paddingHorizontal: 16, gap: 8, marginBottom: 8 },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  searchFlex: { flex: 1 },
-  followChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: radii.pill,
-    borderCurve: 'continuous',
-    borderWidth: StyleSheet.hairlineWidth,
-    flexShrink: 0,
-  },
-  followChipIosWrap: {
-    flexShrink: 0,
-    borderRadius: 22,
-    borderCurve: 'continuous',
-  },
-  followChipIos: {
+  pagePad: { paddingHorizontal: 16 },
+  controlsWrap: { gap: 8, marginBottom: 8 },
+  topControlsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  segFlex: { flex: 1, minWidth: 0 },
+  groupDropWrap: { flexShrink: 0 },
+  groupDropIos: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    height: 44,
-    paddingHorizontal: 15,
+    gap: 3,
+    height: 36,
+    paddingLeft: 12,
+    paddingRight: 9,
+    overflow: 'visible',
   },
-  followChipText: {
-    fontSize: 13.5,
+  groupDropAndroid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    height: 36,
+    paddingLeft: 12,
+    paddingRight: 9,
+    borderRadius: radii.pill,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  groupDropText: {
+    fontSize: 13,
     fontFamily: fontFamily.system,
     fontWeight: '600',
   },
-  skeletonWrap: { paddingHorizontal: 16, paddingTop: 4, gap: 10 },
-  listContent: { paddingHorizontal: 16, paddingTop: 4, gap: 10 },
+  skeletonWrap: { paddingTop: 4, gap: 10 },
+  listContent: { paddingTop: 4, gap: 10 },
   card: {
     padding: 14,
-    gap: 6,
   },
-  cardHeader: {
+  cardRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 12,
   },
-  cardTitle: {
+  cardMainCol: {
     flex: 1,
     minWidth: 0,
+    gap: 6,
+  },
+  cardTitle: {
     fontSize: 15,
     fontFamily: fontFamily.system,
     fontWeight: '700',
     lineHeight: 21,
+  },
+  calendarGlassWrap: {
+    flexShrink: 0,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+  },
+  calendarBtnGlass: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minHeight: 32,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    overflow: 'visible',
   },
   calendarBtn: {
     flexDirection: 'row',

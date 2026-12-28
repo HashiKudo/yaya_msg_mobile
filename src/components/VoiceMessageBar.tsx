@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +12,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import Clipboard from '@react-native-clipboard/clipboard';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { probeMediaDurationSeconds } from '../native/MediaProbe';
@@ -38,6 +40,7 @@ export interface VoiceMessageBarProps {
   duration?: number;
   onTint?: boolean;
   solid?: boolean;
+  glass?: boolean;
   fullWidth?: boolean;
   asrScene?: AsrScene;
   onBeforePlay?: () => void;
@@ -52,6 +55,7 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
   duration = 0,
   onTint = false,
   solid = false,
+  glass = false,
   fullWidth = false,
   asrScene = 'room',
   onBeforePlay,
@@ -223,27 +227,9 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
   const pillMinWidth = fullWidth ? 112 : Math.min(dynamicWidth, 168);
   const expandedMinWidth = Math.min(248, Math.max(216, dynamicWidth + (showAsrButton ? 34 : 0)));
 
-  const barNode = (
-    <Pressable
-      onLongPress={onLongPress}
-      onPress={() => {
-        if (cleanUrl) {
-          if (!isPlaying) onBeforePlay?.();
-          toggle(cleanUrl, effectiveDuration);
-        }
-      }}
-      accessibilityRole="button"
-      accessibilityLabel={isPlaying ? t('暂停') : t('语音')}
-      style={[
-        styles.pill,
-        useFullRow ? styles.pillFull : { width: dynamicWidth },
-        {
-          backgroundColor: pillBg,
-          borderColor: pillBorder,
-        },
-        !hasSiblingActions ? style : null,
-      ]}
-    >
+  const useIosGlass = Boolean(glass && Platform.OS === 'ios' && !solid && !onTint);
+  const pillInner = (
+    <>
       <ScalePressable
         pressedScale={0.9}
         hitSlop={{ top: 6, bottom: 6, left: 6, right: 4 }}
@@ -301,6 +287,58 @@ export const VoiceMessageBar = React.memo(function VoiceMessageBar({
       >
         {timeLabel}
       </Text>
+    </>
+  );
+
+  const barNode = useIosGlass ? (
+    <Pressable
+      onLongPress={onLongPress}
+      onPress={() => {
+        if (cleanUrl) {
+          if (!isPlaying) onBeforePlay?.();
+          toggle(cleanUrl, effectiveDuration);
+        }
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={isPlaying ? t('暂停') : t('语音')}
+      style={[
+        styles.pillGlassShadow,
+        useFullRow ? styles.pillFull : { width: dynamicWidth },
+        !hasSiblingActions ? style : null,
+      ]}
+    >
+      <LiquidGlassView
+        variant="regular"
+        interactive
+        borderRadius={21}
+        tintColor={palette.name === 'dark' ? 'rgba(255,143,168,0.18)' : 'rgba(255,111,145,0.12)'}
+        style={[styles.pill, styles.pillGlass, useFullRow ? styles.pillFull : { width: dynamicWidth }]}
+      >
+        {pillInner}
+      </LiquidGlassView>
+    </Pressable>
+  ) : (
+    <Pressable
+      onLongPress={onLongPress}
+      onPress={() => {
+        if (cleanUrl) {
+          if (!isPlaying) onBeforePlay?.();
+          toggle(cleanUrl, effectiveDuration);
+        }
+      }}
+      accessibilityRole="button"
+      accessibilityLabel={isPlaying ? t('暂停') : t('语音')}
+      style={[
+        styles.pill,
+        useFullRow ? styles.pillFull : { width: dynamicWidth },
+        {
+          backgroundColor: pillBg,
+          borderColor: pillBorder,
+        },
+        !hasSiblingActions ? style : null,
+      ]}
+    >
+      {pillInner}
     </Pressable>
   );
 
@@ -678,6 +716,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     overflow: 'hidden',
+  },
+  pillGlassShadow: {
+    borderRadius: 21,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+  },
+  pillGlass: {
+    borderWidth: 0,
+    overflow: 'visible',
   },
   pillFull: {
     width: '100%',

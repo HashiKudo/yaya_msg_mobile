@@ -43,6 +43,7 @@ import {
 } from '../../components/DockPortal';
 import { FloatingHeaderAction } from '../../components/FloatingTabHeader';
 import { IosLiquidSheet } from '../../components/IosLiquidSheet';
+import { LiquidGlassCloseButton } from '../../components/LiquidGlassCloseButton';
 import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import {
   DownloadItem,
@@ -100,6 +101,8 @@ interface Props {
 
   barrageInput?: React.ReactNode;
 
+  bottomMetaSlot?: React.ReactNode;
+
   /**
    * When true (iPhone Duo half-folded Tabletop Pose), keeps video + core playback chrome
    * cleanly in the upper half above the hinge crease and moves live comments + barrage input
@@ -110,6 +113,8 @@ interface Props {
   getCaptureViewTag?: () => number;
 
   onTrimAbLoop?: (startSec: number, endSec: number) => void;
+
+  dockedVideoBottom?: number;
 }
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -293,6 +298,7 @@ type PocketCommentFeedProps = {
   hideEnter: boolean;
   hideGift?: boolean;
   feedHeight?: DanmakuFeedHeight;
+  heightOverride?: number;
   fontSize: number;
   opacity: number;
   bottom: number;
@@ -309,6 +315,7 @@ export const PocketCommentFeed = React.memo(
     hideEnter,
     hideGift = false,
     feedHeight = 'normal',
+    heightOverride,
     fontSize,
     opacity,
     bottom,
@@ -419,7 +426,10 @@ export const PocketCommentFeed = React.memo(
           style={
             inlineDeck
               ? styles.pocketHistoryListDeck
-              : [styles.pocketHistoryList, { height: POCKET_FEED_HEIGHTS[feedHeight] ?? 160 }]
+              : [
+                  styles.pocketHistoryList,
+                  { height: heightOverride ?? (POCKET_FEED_HEIGHTS[feedHeight] ?? 160) },
+                ]
           }
           contentContainerStyle={styles.pocketHistoryContent}
           removeClippedSubviews={false}
@@ -436,7 +446,7 @@ export const PocketCommentFeed = React.memo(
           <TouchableOpacity
             style={Platform.OS === 'ios' ? styles.pocketScrollBottomIos : styles.pocketScrollBottom}
             onPress={handleScrollToBottom}
-            activeOpacity={0.85}
+            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
             accessibilityLabel="回到底部"
           >
             {Platform.OS === 'ios' ? (
@@ -464,6 +474,7 @@ export const PocketCommentFeed = React.memo(
     prev.hideEnter === next.hideEnter &&
     prev.hideGift === next.hideGift &&
     prev.feedHeight === next.feedHeight &&
+    prev.heightOverride === next.heightOverride &&
     prev.fontSize === next.fontSize &&
     prev.opacity === next.opacity &&
     prev.bottom === next.bottom &&
@@ -486,9 +497,11 @@ export function PlayerChrome({
   onTogglePaneFullscreen,
   onRetry,
   barrageInput,
+  bottomMetaSlot,
   tabletopMode = false,
   getCaptureViewTag,
   onTrimAbLoop,
+  dockedVideoBottom,
 }: Props) {
   const { t } = useI18n();
   const palette = usePalette();
@@ -537,12 +550,17 @@ export function PlayerChrome({
   const shutterAnim = useRef(new Animated.Value(0)).current;
   const [rankAvatars, setRankAvatars] = useState<string[]>([]);
   const [rankRefreshNonce, setRankRefreshNonce] = useState(0);
+  const prevRankLiveIdRef = useRef<string | undefined>(undefined);
+  const [dockWidth, setDockWidth] = useState(0);
   const pocketRef = useRef(pocket);
   pocketRef.current = pocket;
   useEffect(() => {
     let active = true;
-    setRankAvatars([]);
     const liveId = pocketRef.current?.liveId;
+    if (prevRankLiveIdRef.current !== liveId) {
+      prevRankLiveIdRef.current = liveId;
+      setRankAvatars([]);
+    }
     if (liveId && pocketRef.current?.onRankPress) {
       pocketApi
         .getLiveRank(liveId)
@@ -581,9 +599,8 @@ export function PlayerChrome({
             ]);
             return normalizeLiveAvatar(avatar);
           });
-          if (active) setRankAvatars(avatars);
+          if (active && avatars.length > 0) setRankAvatars(avatars);
           rows.slice(0, 3).forEach((row: any, index: number) => {
-            if (avatars[index]) return;
             const userId = pickText(row, [
               'userId',
               'uid',
@@ -1053,7 +1070,7 @@ export function PlayerChrome({
     !cleanScreen;
   const isDualRightPane = Boolean(dualPane && !paneExpanded);
   const relocateVodActionsToRail = Boolean(
-    useVerticalPlayerBar && !isLive && !pocket && isDualRightPane,
+    useVerticalPlayerBar && !isLive && !pocket,
   );
   const canCleanSnapshot = Boolean(
     source && isVideoSnapshotAvailable && source.kind !== 'audio' && !source.audioOnly && !useWebKernel,
@@ -1224,6 +1241,16 @@ export function PlayerChrome({
               void runDownload();
             }}
           />
+        ) : null}
+        {Platform.OS === 'ios' && isIosAirPlayAvailable ? (
+          <View style={styles.railAirPlaySlot}>
+            <IosAirPlayButton
+              prioritizesVideoDevices
+              tintColorHex="label"
+              activeTintColorHex="#FF5E99"
+              style={styles.railAirPlayBtn}
+            />
+          </View>
         ) : null}
         <FloatingHeaderAction
           icon="dots-horizontal"
@@ -1507,7 +1534,7 @@ export function PlayerChrome({
           pointerEvents={controlsVisible ? 'box-none' : 'none'}
         >
           <TouchableOpacity
-            activeOpacity={pocket.onHostPress ? 0.85 : 1}
+            activeOpacity={Platform.OS === 'ios' ? 1 : (pocket.onHostPress ? 0.85 : 1)}
             disabled={!pocket.onHostPress}
             onPress={pocket.onHostPress}
             accessibilityRole={pocket.onHostPress ? 'button' : undefined}
@@ -1602,7 +1629,7 @@ export function PlayerChrome({
           </TouchableOpacity>
           {pocket.announcement && pocket.onAnnouncementPress ? (
             <TouchableOpacity
-              activeOpacity={0.85}
+              activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
               onPress={pocket.onAnnouncementPress}
               accessibilityRole="button"
               accessibilityLabel={t('公告')}
@@ -1652,7 +1679,7 @@ export function PlayerChrome({
             <TouchableOpacity
               accessibilityRole={pocket.onRankPress ? 'button' : undefined}
               accessibilityLabel={t('贡献榜')}
-              activeOpacity={pocket.onRankPress ? 0.85 : 1}
+              activeOpacity={Platform.OS === 'ios' ? 1 : (pocket.onRankPress ? 0.85 : 1)}
               disabled={!pocket.onRankPress}
               onPress={() => {
                 if (!pocket.onRankPress) return;
@@ -1769,25 +1796,10 @@ export function PlayerChrome({
               )}
             </TouchableOpacity>
           ) : null}
-          {Platform.OS === 'ios' && isIosAirPlayAvailable ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={22}
-              style={[styles.pocketCircle, styles.pocketGlassHost]}
-            >
-              <IosAirPlayButton
-                prioritizesVideoDevices
-                tintColorHex="label"
-                activeTintColorHex="#FF5E99"
-                style={{ width: 28, height: 28 }}
-              />
-            </LiquidGlassView>
-          ) : null}
           {!useVerticalPlayerBar ? (
             <TouchableOpacity
               accessibilityLabel={t('关闭')}
-              activeOpacity={0.85}
+              activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
               onPress={handleClose}
             >
               {Platform.OS === 'ios' ? (
@@ -1841,7 +1853,7 @@ export function PlayerChrome({
             <TouchableOpacity
               style={Platform.OS === 'ios' ? styles.topBtnIos : styles.topBtn}
               onPress={handleClose}
-              activeOpacity={0.85}
+              activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
               accessibilityLabel={t('返回')}
             >
               {Platform.OS === 'ios' ? (
@@ -1881,21 +1893,6 @@ export function PlayerChrome({
             </View>
           )}
           <View style={{ flex: 1 }} />
-          {Platform.OS === 'ios' && isIosAirPlayAvailable ? (
-            <LiquidGlassView
-              variant="regular"
-              interactive
-              borderRadius={22}
-              style={[styles.pocketCircle, styles.pocketGlassHost]}
-            >
-              <IosAirPlayButton
-                prioritizesVideoDevices
-                tintColorHex="label"
-                activeTintColorHex="#FF5E99"
-                style={{ width: 28, height: 28 }}
-              />
-            </LiquidGlassView>
-          ) : null}
           {!useVerticalPlayerBar && !source.audioOnly ? (
             <TouchableOpacity
               style={Platform.OS === 'ios' ? styles.topBtnIos : styles.topBtn}
@@ -1904,7 +1901,7 @@ export function PlayerChrome({
                 clearGiftEffectQueue();
                 usePlayerStore.getState().setCleanScreen(true);
               }}
-              activeOpacity={0.85}
+              activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
               accessibilityLabel={cleanLabel}
             >
               {Platform.OS === 'ios' ? (
@@ -1925,7 +1922,7 @@ export function PlayerChrome({
             <TouchableOpacity
               style={Platform.OS === 'ios' ? styles.topBtnIos : styles.topBtn}
               onPress={() => setMoreVisible(true)}
-              activeOpacity={0.85}
+              activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
             >
               {Platform.OS === 'ios' ? (
                 <LiquidGlassView
@@ -1953,8 +1950,8 @@ export function PlayerChrome({
               features.kernelSwitch &&
               (!isRtmpUrl(source.url) || useWebKernel);
             const terminal = !!errorMeta?.terminal;
-            return (
-              <View style={styles.errorWrap} pointerEvents="box-none" accessibilityRole="alert">
+            const errorBody = (
+              <>
                 <View
                   style={[
                     styles.errorIconBadge,
@@ -2010,6 +2007,26 @@ export function PlayerChrome({
                     </TouchableOpacity>
                   ) : null}
                 </View>
+              </>
+            );
+            if (Platform.OS === 'ios') {
+              return (
+                <View style={styles.errorWrapIosHost} pointerEvents="box-none" accessibilityRole="alert">
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive={false}
+                    borderRadius={26}
+                    tintColor="rgba(22,24,32,0.62)"
+                    style={styles.errorWrapIosGlass}
+                  >
+                    <View style={styles.errorWrapIosInner}>{errorBody}</View>
+                  </LiquidGlassView>
+                </View>
+              );
+            }
+            return (
+              <View style={styles.errorWrap} pointerEvents="box-none" accessibilityRole="alert">
+                {errorBody}
               </View>
             );
           })()
@@ -2168,41 +2185,117 @@ export function PlayerChrome({
           onVideoTap(x < screenW / 2 ? 'l' : 'r');
         }}
       />
-      {!tabletopMode && pocket && danmakuOn && danmakuEnabled && !cardMode && pocketComments.length ? (
-        <PocketCommentFeed
-          key={source.liveId || source.url}
-          comments={pocketComments}
-          hasCommentPress={Boolean(pocket.onCommentPress)}
-          onCommentPress={handlePocketCommentPress}
-          hideEnter={hideEnter}
-          hideGift={danmakuHideGift}
-          feedHeight={danmakuFeedHeight}
-          fontSize={danmakuFontSize}
-          opacity={danmakuOpacity}
-          bottom={
-            (Platform.OS === 'ios'
-              ? kbLift > 0
-                ? 10 + kbLift
-                : iosBottomBasePad
-              : Math.max(insets.bottom, 10) + kbLift) +
-            (controlsVisible
-              ? isLive
-                ? 58
-                : isIosTwoRowPocketReplay
-                  ? 112
-                  : Platform.OS === 'ios' && useVerticalPlayerBar
-                    ? 58
-                    : 94
-              : 14)
-          }
-          leftInset={effectiveDockPadLeft}
-          rightInset={effectiveDockPadRight}
-        />
+      {dockedVideoBottom != null &&
+      !tabletopMode &&
+      !fullscreen &&
+      !cardMode &&
+      !relocateVodActionsToRail &&
+      (Platform.OS !== 'ios' || controlsVisible) ? (
+        (() => {
+          const FsHost = Platform.OS === 'ios' ? View : Animated.View;
+          return (
+            <FsHost
+              style={[
+                styles.dockedFsWrap,
+                {
+                  ...(Platform.OS !== 'ios' ? { opacity: controlsOpacity } : null),
+                  top: Math.max(
+                    (Platform.OS === 'ios' ? duoTopBar.top : insets.top) + 60,
+                    dockedVideoBottom - 36,
+                  ),
+                  right: effectiveDockPadRight,
+                },
+              ]}
+              pointerEvents={controlsVisible ? 'box-none' : 'none'}
+            >
+              <TouchableOpacity
+                onPress={handleFullscreenPress}
+                activeOpacity={Platform.OS === 'ios' ? 1 : (0.8)}
+                accessibilityLabel={t('全屏')}
+              >
+                {Platform.OS === 'ios' ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={16}
+                    style={[styles.dockedFsBtnIos, styles.pocketGlassHost]}
+                  >
+                    <MaterialCommunityIcons name="fullscreen" size={16} color={adaptiveFg} />
+                    <Text
+                      allowFontScaling={false}
+                      style={[styles.dockedFsText, { color: adaptiveFg }]}
+                    >
+                      {t('全屏')}
+                    </Text>
+                  </LiquidGlassView>
+                ) : (
+                  <View style={styles.dockedFsBtn}>
+                    <MaterialCommunityIcons name="fullscreen" size={16} color="#fff" />
+                    <Text allowFontScaling={false} style={styles.dockedFsText}>
+                      {t('全屏')}
+                    </Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            </FsHost>
+          );
+        })()
       ) : null}
+      {!tabletopMode && pocket && danmakuOn && danmakuEnabled && !cardMode && pocketComments.length
+        ? (() => {
+            const pocketCommentBottom =
+              (Platform.OS === 'ios'
+                ? kbLift > 0
+                  ? 10 + kbLift
+                  : iosBottomBasePad
+                : Math.max(insets.bottom, 10) + kbLift) +
+              (controlsVisible
+                ? isLive
+                  ? 58
+                  : isIosTwoRowPocketReplay
+                    ? 112
+                    : Platform.OS === 'ios' && useVerticalPlayerBar
+                      ? 58
+                      : 94
+                : 14);
+            const dockedCommentHeight =
+              dockedVideoBottom != null
+                ? Math.max(110, Math.round(screenH - dockedVideoBottom - pocketCommentBottom - 16))
+                : undefined;
+            return (
+              <PocketCommentFeed
+                key={source.liveId || source.url}
+                comments={pocketComments}
+                hasCommentPress={Boolean(pocket.onCommentPress)}
+                onCommentPress={handlePocketCommentPress}
+                hideEnter={hideEnter}
+                hideGift={danmakuHideGift}
+                feedHeight={danmakuFeedHeight}
+                heightOverride={dockedCommentHeight}
+                fontSize={danmakuFontSize}
+                opacity={danmakuOpacity}
+                bottom={pocketCommentBottom}
+                leftInset={Math.max(effectiveDockPadLeft, safePadLeft)}
+                rightInset={Math.max(effectiveDockPadRight, safePadRight)}
+              />
+            );
+          })()
+        : null}
       {!cardMode && !tabletopMode && (Platform.OS !== 'ios' || controlsVisible) ? (
         (() => {
           const DockHost = Platform.OS === 'ios' ? View : Animated.View;
           const ShadeHost = Platform.OS === 'ios' ? View : Animated.View;
+          const dockAvailWidth = Math.max(
+            0,
+            (dockWidth || screenW) - effectiveDockPadLeft - effectiveDockPadRight,
+          );
+          const canInlineBottomMeta = Boolean(
+            bottomMetaSlot &&
+              !isLive &&
+              isIosTwoRowPocketReplay &&
+              !useVerticalPlayerBar &&
+              dockAvailWidth >= 460,
+          );
           const pocketActionRowNode =
             pocket && !(useVerticalPlayerBar && !isLive) ? (
               <View
@@ -2217,7 +2310,7 @@ export function PlayerChrome({
                       Keyboard.dismiss();
                       giftAction.onPress();
                     }}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={t('礼物')}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2242,7 +2335,7 @@ export function PlayerChrome({
                   <>
                     <TouchableOpacity
                       onPress={togglePlay}
-                      activeOpacity={0.85}
+                      activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                       accessibilityLabel={playing ? t('暂停') : t('播放')}
                     >
                       {Platform.OS === 'ios' ? (
@@ -2270,13 +2363,17 @@ export function PlayerChrome({
                     </TouchableOpacity>
                     <View style={{ flex: 1 }} />
                   </>
+                ) : canInlineBottomMeta ? (
+                  <View style={styles.pocketMetaInlineSlot} pointerEvents="box-none">
+                    {bottomMetaSlot}
+                  </View>
                 ) : (
                   <View style={{ flex: 1 }} />
                 )}
                 {!useVerticalPlayerBar && !isLive && downloadAvailable ? (
                   <TouchableOpacity
                     onPress={() => void runDownload()}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={t('下载录播')}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2311,7 +2408,7 @@ export function PlayerChrome({
                 {!useVerticalPlayerBar && canCleanSnapshot ? (
                   <TouchableOpacity
                     onPress={runCleanSnapshot}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={t('纯净截图')}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2333,7 +2430,7 @@ export function PlayerChrome({
                 {!useVerticalPlayerBar && !isLive && replayItems && replayItems.length > 0 ? (
                   <TouchableOpacity
                     onPress={() => setDanmakuSearchVisible(true)}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={t('搜弹幕空降')}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2358,7 +2455,7 @@ export function PlayerChrome({
                 (detectedLandscape || fullscreen || isFullscreenActive) ? (
                   <TouchableOpacity
                     onPress={handleFullscreenPress}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={fullscreenBtnLabel}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2392,7 +2489,7 @@ export function PlayerChrome({
                       clearGiftEffectQueue();
                       usePlayerStore.getState().setCleanScreen(true);
                     }}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={t('清屏播放')}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2411,10 +2508,25 @@ export function PlayerChrome({
                     )}
                   </TouchableOpacity>
                 ) : null}
+                {!useVerticalPlayerBar && Platform.OS === 'ios' && isIosAirPlayAvailable ? (
+                  <LiquidGlassView
+                    variant="regular"
+                    interactive
+                    borderRadius={22}
+                    style={[styles.pocketCircle, styles.pocketGlassHost]}
+                  >
+                    <IosAirPlayButton
+                      prioritizesVideoDevices
+                      tintColorHex="label"
+                      activeTintColorHex="#FF5E99"
+                      style={{ width: 28, height: 28 }}
+                    />
+                  </LiquidGlassView>
+                ) : null}
                 {!useVerticalPlayerBar ? (
                   <TouchableOpacity
                     onPress={() => setMoreVisible(true)}
-                    activeOpacity={0.85}
+                    activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                     accessibilityLabel={t('更多')}
                   >
                     {Platform.OS === 'ios' ? (
@@ -2447,6 +2559,10 @@ export function PlayerChrome({
             />
           </ShadeHost>
           <DockHost
+            onLayout={(e) => {
+              const w = e.nativeEvent.layout.width;
+              if (w > 0 && Math.abs(w - dockWidth) > 1) setDockWidth(w);
+            }}
             style={[
               styles.dockWrap,
               {
@@ -2460,6 +2576,11 @@ export function PlayerChrome({
           >
             {!isLive ? (
               <>
+                {bottomMetaSlot && !canInlineBottomMeta ? (
+                  <View style={styles.pocketMetaAboveRow} pointerEvents="box-none">
+                    {bottomMetaSlot}
+                  </View>
+                ) : null}
                 {abLoopStart != null ? (
                   <View style={styles.abPillRow} pointerEvents="box-none">
                     <TouchableOpacity
@@ -2531,7 +2652,7 @@ export function PlayerChrome({
                       >
                         <TouchableOpacity
                           onPress={togglePlay}
-                          activeOpacity={0.85}
+                          activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                           accessibilityLabel={playing ? t('暂停') : t('播放')}
                         >
                           <LiquidGlassView
@@ -2691,7 +2812,7 @@ export function PlayerChrome({
                         {showDanmakuBtn ? (
                           <TouchableOpacity
                             onPress={toggleDanmaku}
-                            activeOpacity={0.85}
+                            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                             accessibilityLabel={t('弹幕')}
                           >
                             <LiquidGlassView
@@ -2718,7 +2839,7 @@ export function PlayerChrome({
                               pipAction.onPress();
                               showControls();
                             }}
-                            activeOpacity={0.85}
+                            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                           >
                             <LiquidGlassView
                               variant="regular"
@@ -2737,7 +2858,7 @@ export function PlayerChrome({
                         {showDownloadBtn ? (
                           <TouchableOpacity
                             onPress={() => void runDownload()}
-                            activeOpacity={0.85}
+                            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                             accessibilityLabel={t('下载录播')}
                           >
                             <LiquidGlassView
@@ -2762,7 +2883,7 @@ export function PlayerChrome({
                         {showSnapshotBtn ? (
                           <TouchableOpacity
                             onPress={runCleanSnapshot}
-                            activeOpacity={0.85}
+                            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                             accessibilityLabel={t('纯净截图')}
                           >
                             <LiquidGlassView
@@ -2782,7 +2903,7 @@ export function PlayerChrome({
                         {showDanmakuSearchBtn ? (
                           <TouchableOpacity
                             onPress={() => setDanmakuSearchVisible(true)}
-                            activeOpacity={0.85}
+                            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                             accessibilityLabel={t('搜弹幕空降')}
                           >
                             <LiquidGlassView
@@ -2795,10 +2916,25 @@ export function PlayerChrome({
                             </LiquidGlassView>
                           </TouchableOpacity>
                         ) : null}
+                        {!useVerticalPlayerBar && Platform.OS === 'ios' && isIosAirPlayAvailable ? (
+                          <LiquidGlassView
+                            variant="regular"
+                            interactive
+                            borderRadius={22}
+                            style={[styles.pocketCircle, styles.pocketGlassHost]}
+                          >
+                            <IosAirPlayButton
+                              prioritizesVideoDevices
+                              tintColorHex="label"
+                              activeTintColorHex="#FF5E99"
+                              style={{ width: 28, height: 28 }}
+                            />
+                          </LiquidGlassView>
+                        ) : null}
                         {showFullscreenBtn ? (
                           <TouchableOpacity
                             onPress={handleFullscreenPress}
-                            activeOpacity={0.85}
+                            activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}
                             accessibilityLabel={fullscreenBtnLabel}
                           >
                             <LiquidGlassView
@@ -2892,7 +3028,7 @@ export function PlayerChrome({
             ) : Platform.OS === 'ios' && !isLive ? null : (
               <View style={styles.ctrlRow}>
                 {Platform.OS !== 'ios' || isLive ? (
-                  <TouchableOpacity onPress={togglePlay} activeOpacity={0.85}>
+                  <TouchableOpacity onPress={togglePlay} activeOpacity={Platform.OS === 'ios' ? 1 : (0.85)}>
                     {Platform.OS === 'ios' ? (
                       <LiquidGlassView
                         variant="regular"
@@ -3062,7 +3198,7 @@ export function PlayerChrome({
                         <TouchableOpacity
                           style={[styles.ctrlBtn, compactCtrlBtn]}
                           onPress={handleFullscreenPress}
-                          activeOpacity={0.75}
+                          activeOpacity={Platform.OS === 'ios' ? 1 : (0.75)}
                         >
                           <MaterialCommunityIcons
                             name={isFullscreenActive ? 'fullscreen-exit' : 'fullscreen'}
@@ -3101,15 +3237,7 @@ export function PlayerChrome({
               <Text style={[styles.iosSheetTitle, { color: palette.label }]}>
                 {t('播放速度')}
               </Text>
-              <Pressable
-                onPress={() => setRateSheetVisible(false)}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityRole="button"
-                accessibilityLabel={t('关闭')}
-                style={[styles.iosSheetCloseBtn, { backgroundColor: palette.fill2 }]}
-              >
-                <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-              </Pressable>
+              <LiquidGlassCloseButton onPress={() => setRateSheetVisible(false)} />
             </View>
             <View style={styles.iosRateGrid}>
               {RATES.map((r) => {
@@ -3418,15 +3546,10 @@ export function PlayerChrome({
                   <Text style={[styles.iosSheetTitle, { color: moreTextColor }]}>
                     {t('播放器功能')}
                   </Text>
-                  <Pressable
+                  <LiquidGlassCloseButton
                     onPress={() => setMoreVisible(false)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('关闭')}
-                    style={[styles.iosSheetCloseBtn, { backgroundColor: palette.fill2 }]}
-                  >
-                    <MaterialCommunityIcons name="close" size={18} color={moreTextColor} />
-                  </Pressable>
+                    iconColor={moreTextColor}
+                  />
                 </View>
                 <View style={styles.iosMoreGrid}>
                   {menuItems.map((item) => {
@@ -3648,29 +3771,34 @@ export function PlayerChrome({
       ) : null}
       {danmakuSearchVisible ? (
         Platform.OS === 'ios' ? (
+          (() => {
+            const dmIsDark = palette.name === 'dark';
+            const dmInk = dmIsDark ? '#F5F6FA' : '#141722';
+            const dmSubInk = dmIsDark ? 'rgba(245,246,250,0.74)' : 'rgba(20,23,34,0.68)';
+            const dmAccent = dmIsDark ? '#FF8FAB' : '#C81E56';
+            const dmCardBg = dmIsDark ? 'rgba(32,35,46,0.88)' : 'rgba(255,255,255,0.92)';
+            const dmCardBorder = dmIsDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,23,42,0.08)';
+            const dmPeakBg = dmIsDark ? 'rgba(255,111,145,0.22)' : 'rgba(255,255,255,0.94)';
+            const dmPeakBorder = dmIsDark ? 'rgba(255,143,171,0.42)' : 'rgba(200,30,86,0.28)';
+            const dmTimePillBg = dmIsDark ? 'rgba(255,111,145,0.20)' : 'rgba(200,30,86,0.11)';
+            return (
           <IosLiquidSheet
             visible
             onClose={() => setDanmakuSearchVisible(false)}
             maxHeightRatio={0.74}
             scrollable={false}
+            tintColor={dmIsDark ? 'rgba(20,22,30,0.58)' : 'rgba(255,255,255,0.68)'}
           >
             <View style={styles.danmakuSearchIosInner}>
               <View style={[styles.iosSheetHeader, styles.danmakuSearchHeaderIos]}>
-                <Text style={[styles.moreTitleIos, { color: palette.label }]}>
+                <Text style={[styles.moreTitleIos, { color: dmInk }]}>
                   {t('搜弹幕空降')}
                 </Text>
-                <TouchableOpacity
-                  onPress={() => setDanmakuSearchVisible(false)}
-                  activeOpacity={0.8}
-                  accessibilityLabel={t('关闭')}
-                  style={[styles.iosSheetCloseBtn, { backgroundColor: palette.fill2 }]}
-                >
-                  <MaterialCommunityIcons name="close" size={18} color={palette.label} />
-                </TouchableOpacity>
+                <LiquidGlassCloseButton onPress={() => setDanmakuSearchVisible(false)} />
               </View>
               {heatmapPeaks.length > 0 ? (
                 <View style={styles.peakSectionIos}>
-                  <Text style={[styles.peakSectionLabel, { color: palette.labelSecondary }]}>
+                  <Text style={[styles.peakSectionLabel, { color: dmSubInk }]}>
                     {t('高能段落')}
                   </Text>
                   <ScrollView
@@ -3685,7 +3813,11 @@ export function PlayerChrome({
                         style={[
                           styles.peakChipIos,
                           styles.peakChipIosTap,
-                          { backgroundColor: palette.tintSoft },
+                          {
+                            backgroundColor: dmPeakBg,
+                            borderWidth: StyleSheet.hairlineWidth,
+                            borderColor: dmPeakBorder,
+                          },
                         ]}
                         activeOpacity={0.78}
                         onPress={() => {
@@ -3694,7 +3826,7 @@ export function PlayerChrome({
                           showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
                         }}
                       >
-                        <Text style={styles.peakChipText}>
+                        <Text style={[styles.peakChipText, { color: dmAccent }]}>
                           {formatPlayTime(peak.startSec)} · {t('{count}条', { count: peak.count })}
                         </Text>
                       </TouchableOpacity>
@@ -3702,16 +3834,25 @@ export function PlayerChrome({
                   </ScrollView>
                 </View>
               ) : null}
-              <View style={[styles.danmakuSearchBoxIos, { backgroundColor: palette.fill2 }]}>
+              <View
+                style={[
+                  styles.danmakuSearchBoxIos,
+                  {
+                    backgroundColor: dmCardBg,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    borderColor: dmCardBorder,
+                  },
+                ]}
+              >
                 <MaterialCommunityIcons
                   name="magnify"
                   size={18}
-                  color={palette.labelSecondary}
+                  color={dmSubInk}
                 />
                 <TextInput
-                  style={[styles.danmakuSearchInput, { color: palette.label }]}
+                  style={[styles.danmakuSearchInput, { color: dmInk }]}
                   placeholder={t('搜索弹幕关键词或昵称…')}
-                  placeholderTextColor={palette.labelSecondary}
+                  placeholderTextColor={dmSubInk}
                   value={danmakuQuery}
                   onChangeText={setDanmakuQuery}
                   returnKeyType="search"
@@ -3721,7 +3862,7 @@ export function PlayerChrome({
                     <MaterialCommunityIcons
                       name="close-circle"
                       size={17}
-                      color={palette.labelSecondary}
+                      color={dmSubInk}
                     />
                   </TouchableOpacity>
                 ) : null}
@@ -3733,13 +3874,20 @@ export function PlayerChrome({
                 contentContainerStyle={styles.danmakuSearchListIos}
                 keyboardShouldPersistTaps="handled"
                 ListEmptyComponent={
-                  <Text style={[styles.danmakuEmpty, { color: palette.labelSecondary }]}>
+                  <Text style={[styles.danmakuEmpty, { color: dmSubInk }]}>
                     {t('未找到匹配弹幕')}
                   </Text>
                 }
                 renderItem={({ item }) => (
                   <TouchableOpacity
-                    style={[styles.danmakuRowIosTap, { backgroundColor: palette.fill2 }]}
+                    style={[
+                      styles.danmakuRowIosTap,
+                      {
+                        backgroundColor: dmCardBg,
+                        borderWidth: StyleSheet.hairlineWidth,
+                        borderColor: dmCardBorder,
+                      },
+                    ]}
                     activeOpacity={0.78}
                     onPress={() => {
                       setDanmakuSearchVisible(false);
@@ -3747,9 +3895,18 @@ export function PlayerChrome({
                       showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
                     }}
                   >
-                    <Text style={styles.danmakuRowTime}>{formatPlayTime(item.time)}</Text>
+                    <View
+                      style={[
+                        styles.danmakuTimeBadgeIos,
+                        { backgroundColor: dmTimePillBg },
+                      ]}
+                    >
+                      <Text style={[styles.danmakuRowTime, { color: dmAccent }]}>
+                        {formatPlayTime(item.time)}
+                      </Text>
+                    </View>
                     <Text
-                      style={[styles.danmakuRowText, { color: palette.label }]}
+                      style={[styles.danmakuRowText, { color: dmInk }]}
                       numberOfLines={2}
                     >
                       {item.nick ? `${item.nick}: ` : ''}
@@ -3760,6 +3917,8 @@ export function PlayerChrome({
               />
             </View>
           </IosLiquidSheet>
+            );
+          })()
         ) : (
           <Modal
             visible
@@ -4546,6 +4705,29 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
     padding: 18,
   },
+  errorWrapIosHost: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    top: '30%',
+    maxWidth: 340,
+    alignSelf: 'center',
+    zIndex: 40,
+    borderRadius: 26,
+    borderCurve: 'continuous',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.34,
+    shadowRadius: 24,
+  },
+  errorWrapIosGlass: {
+    width: '100%',
+    overflow: 'visible',
+  },
+  errorWrapIosInner: {
+    padding: 20,
+    alignItems: 'center',
+  },
   errorIconBadge: {
     width: 44,
     height: 44,
@@ -4697,6 +4879,14 @@ const styles = StyleSheet.create({
   pocketActionsAboveProgress: {
     marginBottom: 8,
   },
+  pocketMetaInlineSlot: {
+    flex: 1,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
+  pocketMetaAboveRow: {
+    marginBottom: 8,
+  },
   danmakuSearchIosInner: {
     overflow: 'visible',
   },
@@ -4760,6 +4950,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
   },
+  danmakuTimeBadgeIos: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 9,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   iosProgressGlassFlex: {
     flex: 1,
     minWidth: 0,
@@ -4803,14 +5001,6 @@ const styles = StyleSheet.create({
     fontSize: 21,
     fontFamily: fontFamily.system,
     fontWeight: '800',
-  },
-  iosSheetCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   iosMoreGrid: {
     flexDirection: 'row',
@@ -5099,6 +5289,44 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     fontFamily: fontFamily.system,
+  },
+  dockedFsWrap: {
+    position: 'absolute',
+    zIndex: 12,
+  },
+  dockedFsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.52)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.22)',
+  },
+  dockedFsBtnIos: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  dockedFsText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '600',
+    fontFamily: fontFamily.system,
+  },
+  railAirPlaySlot: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  railAirPlayBtn: {
+    width: 26,
+    height: 26,
   },
 });
 

@@ -31,6 +31,7 @@ import { formatTimestamp } from '../utils/format';
 import { GlassSegmented } from './GlassSegmented';
 import { GlassToggle } from './GlassToggle';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
 
 export function BackupRestoreModal({
@@ -164,9 +165,7 @@ export function BackupRestoreModal({
     <>
       <View style={styles.header}>
         <Text style={[styles.title, { color: palette.label }]}>{t('配置备份与恢复')}</Text>
-        <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
-        </TouchableOpacity>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <GlassSegmented

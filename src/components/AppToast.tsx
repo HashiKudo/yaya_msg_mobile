@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -10,7 +10,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassSurface } from './GlassSurface';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
-import { useDuoLayout } from '../hooks/useDuoLayout';
+import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useBottomDockVisible } from './DockPortal';
 import { shouldRenderToast, toastDurationMs, useUiStore } from '../store';
@@ -46,6 +46,7 @@ export default function AppToast({
 } = {}) {
   const message = useUiStore((state) => state.toastMessage);
   const explicitTone = useUiStore((state) => state.toastTone);
+  const toastAction = useUiStore((state) => state.toastAction);
   const toastId = useUiStore((state) => state.toastId);
   const hideToast = useUiStore((state) => state.hideToast);
   const palette = usePalette();
@@ -56,10 +57,12 @@ export default function AppToast({
   const dockVisible = useBottomDockVisible();
   const ty = useSharedValue(10);
   // Keep initial opacity > 0 on iOS so UIGlassEffect performs its first backdrop pass immediately.
-  const initialOp = Platform.OS === 'ios' ? 0.02 : 0;
+  const isIos = Platform.OS === 'ios';
+  const initialOp = isIos ? 1 : 0;
   const op = useSharedValue(initialOp);
   const sc = useSharedValue(0.96);
   const mountedToastIdRef = useRef(passive ? useUiStore.getState().toastId : 0);
+  const [fadingOut, setFadingOut] = useState(false);
   const shouldShow = shouldRenderToast({
     message,
     toastId,
@@ -67,19 +70,29 @@ export default function AppToast({
     mountedToastId: mountedToastIdRef.current,
   });
 
-  const animStyle = useAnimatedStyle(() => ({
-    opacity: op.value,
-    transform: [{ translateY: ty.value }, { scale: sc.value }],
-  }));
+  // Never animate `opacity < 1` on an ancestor of iOS LiquidGlassView — offscreen group
+  // compositing breaks live UIGlassEffect backdrop refraction and can drop the glass material.
+  const animStyle = useAnimatedStyle(() =>
+    isIos
+      ? {
+          transform: [{ translateY: ty.value }, { scale: sc.value }],
+        }
+      : {
+          opacity: op.value,
+          transform: [{ translateY: ty.value }, { scale: sc.value }],
+        },
+  );
 
   useEffect(() => {
     if (!shouldShow) {
+      setFadingOut(false);
       ty.value = reduceMotion ? 0 : 10;
       op.value = initialOp;
       sc.value = reduceMotion ? 1 : 0.96;
       return;
     }
 
+    setFadingOut(false);
     if (reduceMotion) {
       ty.value = 0;
       op.value = 1;
@@ -94,9 +107,10 @@ export default function AppToast({
       sc.value = withTiming(1, { duration: 180, easing: enterEase });
     }
 
-    const duration = toastDurationMs(message);
+    const duration = toastDurationMs(message) + (toastAction && !passive ? 800 : 0);
     let clearTimer: ReturnType<typeof setTimeout> | null = null;
     const exitTimer = setTimeout(() => {
+      setFadingOut(true);
       if (reduceMotion) {
         op.value = 0;
       } else {
@@ -122,7 +136,7 @@ export default function AppToast({
         clearTimer = null;
       }
     };
-  }, [hideToast, initialOp, message, op, passive, reduceMotion, sc, shouldShow, toastId, ty]);
+  }, [hideToast, initialOp, message, op, passive, reduceMotion, sc, shouldShow, toastAction, toastId, ty]);
 
   if (!shouldShow) return null;
 
@@ -138,6 +152,9 @@ export default function AppToast({
   const iconName =
     tone === 'error' ? 'alert-circle' : tone === 'success' ? 'check-circle' : 'information-outline';
 
+  const showAction = Boolean(toastAction && !passive);
+  const interactive = Boolean(showAction && !fadingOut);
+
   const content = (
     <>
       <View style={[styles.iconWrap, { backgroundColor: toneSoft }]}>
@@ -150,40 +167,76 @@ export default function AppToast({
       >
         {message}
       </Text>
+      {showAction && toastAction ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={toastAction.label}
+          hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+          onPress={() => {
+            const fn = toastAction.onPress;
+            hideToast(toastId);
+            fn();
+          }}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            {
+              backgroundColor: toneSoft,
+              opacity: pressed ? 0.72 : 1,
+            },
+          ]}
+        >
+          <Text style={[typography.footnote, styles.actionText, { color: toneColor }]}>
+            {toastAction.label}
+          </Text>
+        </Pressable>
+      ) : null}
     </>
   );
 
-  // Float cleanly above the bottom composer bar / dock, horizontally centered across all screens.
+  // Float cleanly above the bottom composer bar / dock, strictly respecting Duo vertical rail safe insets.
+  const stageInsets = computeDuoStageInsets(duo, dockVisible);
+  const toastPadLeft = Math.max(16, stageInsets.left + 12);
+  const toastPadRight = Math.max(16, stageInsets.right + 12);
+  const maxToastWidth = Math.min(
+    460,
+    Math.max(180, Math.floor((duo.width || 390) - toastPadLeft - toastPadRight)),
+  );
   const resolvedBottom =
-    bottomOffset ?? Math.max(insets.bottom, 12) + (dockVisible && duo.railPlacement === 'bottom' ? 84 : 74);
+    bottomOffset ??
+    Math.max(insets.bottom, 12) + (dockVisible && duo.railPlacement === 'bottom' ? 84 : 74);
 
   return (
     <Animated.View
-      pointerEvents="none"
+      pointerEvents={interactive ? 'box-none' : 'none'}
       accessibilityRole="alert"
       accessibilityLiveRegion="polite"
       style={[
         styles.outer,
         {
           bottom: resolvedBottom,
-          left: 16,
-          right: 16,
+          left: toastPadLeft,
+          right: toastPadRight,
         },
         animStyle,
       ]}
     >
       {Platform.OS === 'ios' ? (
         <View
+          pointerEvents={interactive ? 'auto' : 'none'}
           style={[
             styles.iosShadowWrap,
-            { shadowColor: isDark ? '#000000' : '#262B3A' },
+            { shadowColor: isDark ? '#000000' : '#262B3A', maxWidth: maxToastWidth },
           ]}
         >
           <LiquidGlassView
             variant="regular"
             interactive={false}
             borderRadius={22}
-            style={styles.iosGlassBanner}
+            style={[
+              styles.iosGlassBanner,
+              { maxWidth: maxToastWidth },
+              showAction ? styles.bannerWithAction : null,
+            ]}
           >
             {content}
           </LiquidGlassView>
@@ -192,8 +245,11 @@ export default function AppToast({
         <GlassSurface
           role="toast"
           radius={22}
+          pointerEvents={interactive ? 'auto' : 'none'}
           style={[
             styles.banner,
+            { maxWidth: maxToastWidth },
+            showAction ? styles.bannerWithAction : null,
             {
               borderColor: palette.innerStroke,
             },
@@ -254,6 +310,9 @@ const styles = StyleSheet.create({
       default: null,
     }),
   },
+  bannerWithAction: {
+    paddingRight: 8,
+  },
   iconWrap: {
     width: 28,
     height: 28,
@@ -267,5 +326,18 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontWeight: '600',
     lineHeight: 18,
+  },
+  actionBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  actionText: {
+    fontWeight: '700',
+    lineHeight: 16,
   },
 });

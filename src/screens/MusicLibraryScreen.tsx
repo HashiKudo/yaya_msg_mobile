@@ -58,11 +58,7 @@ import { GlassSegmented, GlassSegmentedScroll } from '../components/GlassSegment
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { SearchBar } from '../components/SearchBar';
 import { IosGlassActionMenu } from '../components/IosGlassActionMenu';
-import {
-  LiquidGlassPopoverMenu,
-  measureAnchorRect,
-  type PopoverAnchorRect,
-} from '../components/LiquidGlassPopoverMenu';
+import { NativeLiquidMenuTrigger } from '../components/NativeLiquidMenu';
 
 const TRACK_ROW_HEIGHT = 66;
 
@@ -439,9 +435,6 @@ export default function MusicLibraryScreen() {
   const [group, setGroup] = useState('ALL');
   const [primaryTab, setPrimaryTab] = useState<'ALL' | 'FAV' | 'RECENT'>('ALL');
   const [teamFilter, setTeamFilter] = useState<string>('ALL');
-  const [teamMenuOpen, setTeamMenuOpen] = useState(false);
-  const [teamMenuAnchor, setTeamMenuAnchor] = useState<PopoverAnchorRect | null>(null);
-  const teamMenuBtnRef = useRef<View | null>(null);
   const [viewMode, setViewMode] = useState<'songs' | 'albums'>('songs');
   const [albumFilter, setAlbumFilter] = useState<{
     groupLabel: string;
@@ -847,6 +840,7 @@ export default function MusicLibraryScreen() {
   const handleBatchCache = useCallback(
     async (list: any[]) => {
       if (!list.length) return;
+      const truncated = list.length > 60;
       const capped = list.slice(0, 60);
       const urls: string[] = [];
       for (const tr of capped) {
@@ -859,12 +853,20 @@ export default function MusicLibraryScreen() {
         }
       }
       if (!urls.length) {
-        showToast(t('所选歌曲已全部离线缓存'));
+        showToast(
+          truncated
+            ? t('批量缓存单次上限 60 首，前 60 首已全部离线缓存')
+            : t('所选歌曲已全部离线缓存'),
+        );
         return;
       }
       const res = await useMusicCacheStore.getState().cacheUrls(urls, MUSIC_HTTP_HEADERS);
       if (res.queued > 0) {
-        showToast(t('已加入离线缓存（{count} 首）', { count: res.queued }));
+        showToast(
+          truncated
+            ? t('批量缓存单次上限 60 首，已将前 60 首加入队列')
+            : t('已加入离线缓存（{count} 首）', { count: res.queued }),
+        );
       } else {
         showToast(t('所选歌曲已全部离线缓存'));
       }
@@ -1227,19 +1229,26 @@ export default function MusicLibraryScreen() {
                   }
                 }}
               />
-              <View ref={teamMenuBtnRef} collapsable={false}>
+              <NativeLiquidMenuTrigger
+                overflowLabel={teamFilter === 'ALL' ? t('全部') : teamFilter}
+                overflowIcon="filter-variant"
+                fallbackAlign="right"
+                fallbackWidth={220}
+                accessibilityLabel={teamFilter === 'ALL' ? t('全部') : teamFilter}
+                items={TEAM_FILTERS.map((teamKey) => ({
+                  key: teamKey,
+                  label: teamKey === 'ALL' ? t('全部') : teamKey,
+                  selected: teamFilter === teamKey,
+                  onPress: () => setTeamFilter(teamKey),
+                }))}
+              >
                 <FloatingHeaderAction
                   icon="filter-variant"
                   active={teamFilter !== 'ALL'}
                   accessibilityLabel={teamFilter === 'ALL' ? t('全部') : teamFilter}
-                  onPress={() => {
-                    measureAnchorRect(teamMenuBtnRef.current, (rect) => {
-                      setTeamMenuAnchor(rect);
-                      setTeamMenuOpen(true);
-                    });
-                  }}
+                  onPress={() => {}}
                 />
-              </View>
+              </NativeLiquidMenuTrigger>
             </>
           ) : (
             <>
@@ -1264,12 +1273,6 @@ export default function MusicLibraryScreen() {
                 accessibilityLabel={viewMode === 'songs' ? t('专辑') : t('单曲')}
                 onPress={() => setViewMode((v) => (v === 'songs' ? 'albums' : 'songs'))}
               />
-              <FloatingHeaderAction
-                icon="refresh"
-                active={loading}
-                accessibilityLabel={t('刷新')}
-                onPress={() => void loadAll(true)}
-              />
             </>
           )
         }
@@ -1281,6 +1284,12 @@ export default function MusicLibraryScreen() {
             value={queryInput}
             onChangeText={setQueryInput}
             placeholder={t('搜索歌曲、成员、专辑')}
+            autoFocus
+            onClose={() => {
+              setSearchOpen(false);
+              setQueryInput('');
+              setQuery('');
+            }}
             style={styles.searchBar}
           />
         </View>
@@ -1469,7 +1478,7 @@ export default function MusicLibraryScreen() {
               (Platform.OS === 'ios' ? primaryTab : group) === 'CACHED'
                 ? t('听过的歌会自动完整缓存，也可点歌曲右侧 ··· 手动离线缓存')
                 : (Platform.OS === 'ios' ? primaryTab : group) === 'FAV'
-                  ? t('点歌曲封面右下角的 ♥ 即可收藏')
+                  ? t('点歌曲右侧 ♥ 即可收藏')
                   : (Platform.OS === 'ios' ? primaryTab : group) === 'RECENT'
                     ? t('播放歌曲后会显示在这里')
                     : t('换个关键词或分团试试')
@@ -1534,23 +1543,6 @@ export default function MusicLibraryScreen() {
           renderItem={renderSongItem}
         />
       )}
-
-      <LiquidGlassPopoverMenu
-        visible={teamMenuOpen}
-        onClose={() => setTeamMenuOpen(false)}
-        anchor={teamMenuAnchor}
-        align="right"
-        width={220}
-        items={TEAM_FILTERS.map((teamKey) => ({
-          key: teamKey,
-          label: teamKey === 'ALL' ? t('全部') : teamKey,
-          selected: teamFilter === teamKey,
-          onPress: () => {
-            setTeamFilter(teamKey);
-            setTeamMenuOpen(false);
-          },
-        }))}
-      />
 
       {actionTrack ? (
         Platform.OS === 'ios' ? (

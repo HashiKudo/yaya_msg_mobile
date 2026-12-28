@@ -18,6 +18,7 @@ import { HeaderAction } from '../components/HeaderAction';
 import MemberPicker from '../components/MemberPicker';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassSegmented } from '../components/GlassSegmented';
+import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import { ScalePressable } from '../components/Motion';
 import { NetworkImage } from '../components/NetworkImage';
 import { Skeleton } from '../components/Skeleton';
@@ -129,12 +130,14 @@ const RadioRecordingStatusPill = React.memo(function RadioRecordingStatusPill({
       : t('正在录制 · {time} · {size}', { time: recTime, size: recSize });
 
   return (
-    <View style={[styles.statusBadge, { backgroundColor: 'rgba(255,59,48,0.14)' }]}>
-      <View style={[styles.statusDot, { backgroundColor: dangerColor }]} />
-      <Text style={[styles.statusBadgeText, { color: dangerColor }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </View>
+    <LiquidGlassBadge
+      label={label}
+      live
+      dotColor={dangerColor}
+      size="sm"
+      tone="danger"
+      style={{ flexShrink: 1 }}
+    />
   );
 });
 
@@ -702,35 +705,32 @@ export default function RoomRadioScreen() {
     }
     if (muted && playing) {
       return (
-        <View style={[styles.statusBadge, { backgroundColor: 'rgba(255,159,10,0.14)' }]}>
-          <MaterialCommunityIcons name="volume-off" size={13} color={palette.warning} />
-          <Text style={[styles.statusBadgeText, { color: palette.warning }]} numberOfLines={1}>
-            {t('已静音')}
-          </Text>
-        </View>
+        <LiquidGlassBadge
+          label={t('已静音')}
+          icon="volume-off"
+          size="sm"
+          tone="warning"
+        />
       );
     }
     if (playing) {
       return (
-        <View style={[styles.statusBadge, { backgroundColor: palette.tintSoft }]}>
-          <View style={[styles.statusDot, { backgroundColor: palette.tint }]} />
-          <Text style={[styles.statusBadgeText, { color: palette.tint }]} numberOfLines={1}>
-            {t('正在收听')}
-          </Text>
-        </View>
+        <LiquidGlassBadge
+          label={t('正在收听')}
+          live
+          dotColor={palette.tint}
+          size="sm"
+          tone="tint"
+        />
       );
     }
     return (
-      <View style={[styles.statusBadge, { backgroundColor: palette.fill2 }]}>
-        <MaterialCommunityIcons
-          name="pause-circle-outline"
-          size={13}
-          color={palette.labelSecondary}
-        />
-        <Text style={[styles.statusBadgeText, { color: palette.labelSecondary }]} numberOfLines={1}>
-          {t('暂停')}
-        </Text>
-      </View>
+      <LiquidGlassBadge
+        label={t('暂停')}
+        icon="pause-circle-outline"
+        size="sm"
+        tone="clear"
+      />
     );
   };
 
@@ -1446,29 +1446,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    borderCurve: 'continuous',
-    flexShrink: 1,
-  },
-  statusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    borderCurve: 'continuous',
-  },
-  statusBadgeText: {
-    fontSize: 12,
-    fontFamily: fontFamily.system,
-    fontWeight: '700',
-    includeFontPadding: false,
-    fontVariant: ['tabular-nums'],
   },
   telemetryGroup: {
     flexDirection: 'row',

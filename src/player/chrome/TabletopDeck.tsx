@@ -136,7 +136,7 @@ export function TabletopDeck({
   }) => (
     <TouchableOpacity
       onPress={onPress}
-      activeOpacity={0.82}
+      activeOpacity={isIos ? 1 : (0.82)}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
     >
@@ -165,7 +165,7 @@ export function TabletopDeck({
           style={styles.hostWrap}
           disabled={!pocket?.onHostPress}
           onPress={pocket?.onHostPress}
-          activeOpacity={0.82}
+          activeOpacity={isIos ? 1 : (0.82)}
         >
           {isIos ? (
             <LiquidGlassView
@@ -217,7 +217,7 @@ export function TabletopDeck({
         {pocket?.announcement && pocket?.onAnnouncementPress ? (
           <TouchableOpacity
             onPress={pocket.onAnnouncementPress}
-            activeOpacity={0.82}
+            activeOpacity={isIos ? 1 : (0.82)}
             accessibilityLabel={t('公告')}
           >
             {isIos ? (
@@ -241,7 +241,7 @@ export function TabletopDeck({
           <TouchableOpacity
             disabled={!pocket.onRankPress}
             onPress={pocket.onRankPress}
-            activeOpacity={0.82}
+            activeOpacity={isIos ? 1 : (0.82)}
             accessibilityLabel={t('贡献榜')}
           >
             {isIos ? (
@@ -274,7 +274,7 @@ export function TabletopDeck({
       <View style={styles.headerActions}>
         <TouchableOpacity
           onPress={toggleTabletopFill}
-          activeOpacity={0.82}
+          activeOpacity={isIos ? 1 : (0.82)}
           accessibilityLabel={tabletopFill ? t('撑满画面') : t('保持原比例')}
         >
           {isIos ? (
@@ -413,7 +413,7 @@ export function TabletopDeck({
           {!isLive ? (
             <TouchableOpacity
               onPress={() => setSeekTarget(Math.max(0, position - 10))}
-              activeOpacity={0.82}
+              activeOpacity={isIos ? 1 : (0.82)}
             >
               {isIos ? (
                 <LiquidGlassView
@@ -433,7 +433,7 @@ export function TabletopDeck({
           ) : null}
           <TouchableOpacity
             onPress={togglePlay}
-            activeOpacity={0.85}
+            activeOpacity={isIos ? 1 : (0.85)}
             accessibilityLabel={playing ? t('暂停') : t('播放')}
           >
             {isIos ? (
@@ -466,7 +466,7 @@ export function TabletopDeck({
               onPress={() =>
                 setSeekTarget(duration > 0 ? Math.min(duration, position + 10) : position + 10)
               }
-              activeOpacity={0.82}
+              activeOpacity={isIos ? 1 : (0.82)}
             >
               {isIos ? (
                 <LiquidGlassView

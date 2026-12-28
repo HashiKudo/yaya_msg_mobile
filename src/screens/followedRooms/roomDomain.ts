@@ -669,8 +669,16 @@ export interface LiveRankItem {
   rank: number;
   name: string;
   avatar: string;
+  frameUrl?: string;
   value: string;
   [key: string]: unknown;
+}
+
+function isLikelyFrameUrl(url: string): boolean {
+  if (!url) return false;
+  return /avatar[_-]?frame|head[_-]?frame|picture[_-]?frame|\/pf\/|pendant|frame\d*\.(png|webp|gif)/i.test(
+    url,
+  );
 }
 
 export function normalizeLiveRank(res: unknown): LiveRankItem[] {
@@ -732,72 +740,103 @@ export function normalizeLiveRank(res: unknown): LiveRankItem[] {
     walk(content);
     list = found;
   }
-  return list.map((item: WireRecord, index: number) => ({
-    ...item,
-    userId: pickText(item, [
-      'userId',
-      'uid',
-      'id',
-      'account',
-      'userInfo.userId',
-      'userInfo.id',
-      'user.userId',
-      'user.id',
-      'user.userIdStr',
-      'memberInfo.userId',
-      'memberInfo.id',
-    ]),
-    rank: Number(item.rank || item.no || item.index || index + 1),
-    name: pickText(
-      item,
-      [
-        'nickName',
-        'nickname',
-        'userName',
-        'name',
-        'senderName',
-        'userInfo.nickName',
-        'userInfo.nickname',
-        'userInfo.name',
-        'user.nickName',
-        'user.nickname',
-        'user.userName',
-        'user.name',
-        'memberInfo.nickName',
-        'memberInfo.nickname',
-      ],
-      t('用户 {id}', { id: index + 1 }),
-    ),
-    avatar: normalizeUrl(
+  return list.map((item: WireRecord, index: number) => {
+    const primaryAvatar = normalizeUrl(
       pickText(item, [
-        'avatar',
-        'headImg',
-        'picPath',
         'userInfo.avatar',
         'userInfo.headImg',
         'user.avatar',
         'user.headImg',
         'user.userAvatar',
         'memberInfo.avatar',
+        'avatar',
+        'headImg',
       ]),
-    ),
-    value: pickText(
-      item,
-      [
-        'score',
-        'total',
-        'cost',
-        'money',
-        'giftValue',
-        'value',
-        'amount',
-        'contribution',
-        'count',
-        'giftNum',
-      ],
-      '',
-    ),
-  }));
+    );
+    const picPathUrl = normalizeUrl(pickText(item, ['picPath', 'userInfo.picPath']));
+    const explicitFrame = normalizeUrl(
+      pickText(item, [
+        'pfUrl',
+        'userInfo.pfUrl',
+        'user.pfUrl',
+        'headFrame',
+        'userInfo.headFrame',
+        'pictureFrame',
+        'userInfo.pictureFrame',
+        'frameUrl',
+        'userInfo.frameUrl',
+        'avatarFrame',
+        'userInfo.avatarFrame',
+      ]),
+    );
+    const avatar =
+      primaryAvatar && !isLikelyFrameUrl(primaryAvatar)
+        ? primaryAvatar
+        : picPathUrl && !isLikelyFrameUrl(picPathUrl)
+          ? picPathUrl
+          : primaryAvatar && !explicitFrame
+            ? ''
+            : primaryAvatar;
+    const frameUrl =
+      explicitFrame ||
+      (primaryAvatar && isLikelyFrameUrl(primaryAvatar) ? primaryAvatar : '') ||
+      (picPathUrl && picPathUrl !== avatar ? picPathUrl : '');
+    return {
+      ...item,
+      userId: pickText(item, [
+        'userId',
+        'uid',
+        'id',
+        'account',
+        'userInfo.userId',
+        'userInfo.id',
+        'user.userId',
+        'user.id',
+        'user.userIdStr',
+        'memberInfo.userId',
+        'memberInfo.id',
+      ]),
+      rank: Number(item.rank || item.no || item.index || index + 1),
+      name: pickText(
+        item,
+        [
+          'nickName',
+          'nickname',
+          'userName',
+          'name',
+          'senderName',
+          'userInfo.nickName',
+          'userInfo.nickname',
+          'userInfo.name',
+          'user.nickName',
+          'user.nickname',
+          'user.userName',
+          'user.name',
+          'memberInfo.nickName',
+          'memberInfo.nickname',
+        ],
+        t('用户 {id}', { id: index + 1 }),
+      ),
+      avatar,
+      frameUrl: frameUrl || undefined,
+      value: pickText(
+        item,
+        [
+          'score',
+          'total',
+          'cost',
+          'money',
+          'giftValue',
+          'value',
+          'amount',
+          'contribution',
+          'count',
+          'giftNum',
+        ],
+        '',
+      ),
+    };
+  });
 }
 
 export function avatarInitial(name: string) {

@@ -14,6 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Sharing from 'expo-sharing';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { IosLiquidSheet } from './IosLiquidSheet';
+import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
 import { useI18n } from '../i18n';
@@ -148,9 +149,7 @@ export function FlipPosterModal({
     <>
       <View style={styles.topRow}>
         <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('翻牌问答海报')}</Text>
-        <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-          <MaterialCommunityIcons name="close" size={22} color={palette.labelSecondary} />
-        </TouchableOpacity>
+        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <View style={styles.controlsRow}>

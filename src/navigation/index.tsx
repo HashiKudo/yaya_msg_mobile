@@ -25,6 +25,7 @@ import {
 import { createBottomTabNavigator, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { createStackNavigator, type StackCardInterpolationProps } from '@react-navigation/stack';
 import {
+  AppState,
   Animated,
   Appearance,
   BackHandler,
@@ -80,6 +81,10 @@ import BilibiliLiveScreen from '../screens/BilibiliLiveScreen';
 import MusicLibraryScreen from '../screens/MusicLibraryScreen';
 import DownloadScreen from '../screens/DownloadScreen';
 import UsagePreferencesScreen from '../screens/UsagePreferencesScreen';
+import RealtimeNotifyScreen from '../screens/RealtimeNotifyScreen';
+import AutoTasksScreen from '../screens/AutoTasksScreen';
+import StorageCacheScreen from '../screens/StorageCacheScreen';
+import VoiceAsrSettingsScreen from '../screens/VoiceAsrSettingsScreen';
 import AboutScreen from '../screens/AboutScreen';
 import DisclaimerScreen from '../screens/DisclaimerScreen';
 import DatabaseScreen from '../screens/DatabaseScreen';
@@ -90,6 +95,7 @@ import TripScheduleScreen from '../screens/TripScheduleScreen';
 import PresenceProbeEntry from '../screens/PresenceProbeEntry';
 import GlobalFeedScreen from '../screens/GlobalFeedScreen';
 import AccountCenterScreen from '../screens/AccountCenterScreen';
+import SocialRelationsScreen from '../screens/SocialRelationsScreen';
 import { ALLOW_PRESENCE_PROBE } from '../constants/identityFeatures';
 import AppToast from '../components/AppToast';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -104,6 +110,22 @@ import {
   notifyTransitionStart,
   setActiveRouteName,
 } from '../services/perfScheduler';
+import {
+  consumePendingPushNavigation,
+  onPushNavigate,
+  type PushNavigationPayload,
+} from '../native/PushNotify';
+import {
+  syncRealtimePushForegroundContext,
+  syncRealtimePushOnResume,
+  syncRealtimePushService,
+  scheduleRealtimePushSync,
+} from '../services/realtimePush';
+import { onRoomGroupsMutated } from '../services/roomGroups';
+import {
+  startFollowedRoomAutoCache,
+  triggerFollowedRoomAutoCacheSync,
+} from '../services/followedRoomAutoCache';
 
 // WWDC24 10145 fluid, interruptible critically-damped spring transitions on iOS
 // (velocity-preserving, zero opacity flash so Liquid Glass stays crisp throughout).
@@ -195,6 +217,11 @@ function stackCardInterpolator({ current, next, layouts }: StackCardInterpolatio
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
+  const translateX = current.progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [24, 0],
+    extrapolate: 'clamp',
+  });
   const outgoingOpacity = next
     ? next.progress.interpolate({
         inputRange: [0, 0.5, 1],
@@ -208,6 +235,7 @@ function stackCardInterpolator({ current, next, layouts }: StackCardInterpolatio
     },
     cardStyle: {
       backgroundColor: 'transparent',
+      transform: [{ translateX }],
     },
   };
 }
@@ -326,7 +354,7 @@ const StackScreenBackdrop = React.memo(function StackScreenBackdrop() {
   const bgScrim = theme === 'dark' ? 'rgba(0,0,0,0.34)' : 'rgba(255,255,255,0.34)';
   // Use an instant opaque GPU backdrop when no custom wallpaper is set so pushing a Stack screen
   // never decodes a full-resolution JPEG on frame 0 of the 120Hz spring transition.
-  const solidBase = theme === 'dark' ? '#0F1016' : '#F4F1FA';
+  const solidBase = theme === 'dark' ? '#0F1016' : '#E5E1F2';
   return (
     <View
       pointerEvents="none"
@@ -451,6 +479,25 @@ const UsagePreferencesStackScreen = withPageMotion(
   10,
   true,
 );
+const RealtimeNotifyStackScreen = withPageMotion(
+  RealtimeNotifyScreen,
+  ui.motion.stackDuration,
+  10,
+  true,
+);
+const AutoTasksStackScreen = withPageMotion(AutoTasksScreen, ui.motion.stackDuration, 10, true);
+const StorageCacheStackScreen = withPageMotion(
+  StorageCacheScreen,
+  ui.motion.stackDuration,
+  10,
+  true,
+);
+const VoiceAsrSettingsStackScreen = withPageMotion(
+  VoiceAsrSettingsScreen,
+  ui.motion.stackDuration,
+  10,
+  true,
+);
 const AboutStackScreen = withPageMotion(AboutScreen, ui.motion.stackDuration, 10, true);
 const DisclaimerStackScreen = withPageMotion(DisclaimerScreen, ui.motion.stackDuration, 10, true);
 const DatabaseStackScreen = withPageMotion(DatabaseScreen, ui.motion.stackDuration, 10, true);
@@ -478,6 +525,12 @@ const GlobalFeedStackScreen = withPageMotion(
 );
 const AccountCenterStackScreen = withPageMotion(
   AccountCenterScreen,
+  ui.motion.stackDuration,
+  10,
+  true,
+);
+const SocialRelationsStackScreen = withPageMotion(
+  SocialRelationsScreen,
   ui.motion.stackDuration,
   10,
   true,
@@ -761,7 +814,79 @@ export default function AppNavigator() {
     (state) => state.settings.customBackgroundFile?.trim() || '',
   );
   const pocketToken = useSettingsStore((state) => state.settings.p48Token);
+  const realtimePushEnabled = useSettingsStore((state) =>
+    Boolean(state.settings.yaya_realtime_push_enabled),
+  );
   const memberBootRef = useRef<Promise<void> | null>(null);
+  const pushBootSyncedTokenRef = useRef('');
+  const lastPocketTokenRef = useRef<string | undefined>(undefined);
+
+  const handlePushNavigation = useCallback(
+    (payload: PushNavigationPayload | null) => {
+      if (!payload || !navRef.isReady()) return;
+      try {
+        if (payload.target === 'flip') {
+          (navRef as any).navigate('FlipScreen', { mode: 'view' });
+        } else if (payload.target === 'room') {
+          (navRef as any).navigate('Main', {
+            screen: 'Rooms',
+            params: {
+              openMemberId: payload.memberId,
+              openServerId: payload.serverId,
+              openChannelId: payload.channelId,
+              openNonce: Date.now(),
+            },
+          });
+        } else if (payload.target === 'pm') {
+          if (payload.targetUserId) {
+            (navRef as any).navigate('PrivateMessagesScreen', {
+              targetUserId: payload.targetUserId,
+              targetName: payload.targetName,
+              nonce: Date.now(),
+            });
+          } else {
+            (navRef as any).navigate('PrivateMessagesScreen', {});
+          }
+        } else if (payload.target === 'settings') {
+          (navRef as any).navigate('RealtimeNotifyScreen');
+        }
+      } catch {}
+    },
+    [navRef],
+  );
+
+  useEffect(() => {
+    const offAutoCache = startFollowedRoomAutoCache();
+    const offNav = onPushNavigate((payload) => {
+      void consumePendingPushNavigation();
+      handlePushNavigation(payload);
+    });
+    const appSub = AppState.addEventListener('change', (state) => {
+      const routeName = getActiveRouteName() || '';
+      syncRealtimePushForegroundContext(state === 'active', routeName);
+      if (state === 'active') {
+        void triggerFollowedRoomAutoCacheSync('foreground');
+      }
+      if (state === 'active' && useSettingsStore.getState().settings.yaya_realtime_push_enabled) {
+        const curTok = String(useSettingsStore.getState().settings.p48Token || '').trim();
+        const wasSynced = Boolean(
+          curTok && pushBootSyncedTokenRef.current && pushBootSyncedTokenRef.current === curTok,
+        );
+        void syncRealtimePushOnResume(wasSynced)
+          .then((result) => {
+            if (result === 'reconciled_stopped') {
+              pushBootSyncedTokenRef.current = '';
+            }
+          })
+          .catch(() => {});
+      }
+    });
+    return () => {
+      offAutoCache();
+      offNav();
+      appSub.remove();
+    };
+  }, [handlePushNavigation]);
 
   const customBg = useMemo(() => fixDataUriMime(customBgRaw), [customBgRaw]);
   const hasBackground = !!customBg;
@@ -831,17 +956,53 @@ export default function AppNavigator() {
   }, []);
 
   useEffect(() => {
+    const offGroups = onRoomGroupsMutated(() => {
+      scheduleRealtimePushSync();
+    });
+    return () => {
+      offGroups();
+    };
+  }, []);
+
+  useEffect(() => {
+    const prev = lastPocketTokenRef.current;
+    lastPocketTokenRef.current = pocketToken;
+    if (prev !== undefined && prev !== pocketToken) {
+      scheduleRealtimePushSync();
+    }
+  }, [pocketToken]);
+
+  useEffect(() => {
     let active = true;
-    if (pocketToken)
+    const cleanToken = String(pocketToken || '').trim();
+    if (!cleanToken || !realtimePushEnabled) {
+      pushBootSyncedTokenRef.current = '';
+    }
+    if (cleanToken)
       void (memberBootRef.current || Promise.resolve())
         .then(() => {
-          if (active) return refreshActiveRoomMappings();
+          if (active) return refreshActiveRoomMappings().catch(() => {});
+          return undefined;
+        })
+        .then(() => {
+          if (active && realtimePushEnabled && pushBootSyncedTokenRef.current !== cleanToken) {
+            return syncRealtimePushService().then((st) => {
+              if (active && st) {
+                pushBootSyncedTokenRef.current = cleanToken;
+              }
+              return st;
+            });
+          }
+          return null;
+        })
+        .then(() => {
+          if (active) void triggerFollowedRoomAutoCacheSync('boot');
         })
         .catch(() => {});
     return () => {
       active = false;
     };
-  }, [pocketToken]);
+  }, [pocketToken, realtimePushEnabled]);
 
   return (
     <ErrorBoundary>
@@ -852,8 +1013,14 @@ export default function AppNavigator() {
           onReady={() => {
             try {
               const name = navRef.getCurrentRoute()?.name;
-              if (name) setActiveRouteName(name);
+              if (name) {
+                setActiveRouteName(name);
+                syncRealtimePushForegroundContext(AppState.currentState === 'active', name);
+              }
             } catch {}
+            void consumePendingPushNavigation().then((pending) => {
+              if (pending) handlePushNavigation(pending);
+            });
           }}
           onStateChange={() => {
             if (Keyboard.isVisible()) Keyboard.dismiss();
@@ -862,6 +1029,7 @@ export default function AppNavigator() {
               if (name && name !== getActiveRouteName()) {
                 notifyTransitionStart('route', 300);
                 setActiveRouteName(name);
+                syncRealtimePushForegroundContext(AppState.currentState === 'active', name);
               }
             } catch {}
           }}
@@ -926,6 +1094,13 @@ export default function AppNavigator() {
                 <Stack.Screen name="MusicLibraryScreen" component={MusicLibraryStackScreen} />
                 <Stack.Screen name="DownloadScreen" component={DownloadStackScreen} />
                 <Stack.Screen name="UsagePreferences" component={UsagePreferencesStackScreen} />
+                <Stack.Screen name="RealtimeNotifyScreen" component={RealtimeNotifyStackScreen} />
+                <Stack.Screen name="AutoTasksScreen" component={AutoTasksStackScreen} />
+                <Stack.Screen name="StorageCacheScreen" component={StorageCacheStackScreen} />
+                <Stack.Screen
+                  name="VoiceAsrSettingsScreen"
+                  component={VoiceAsrSettingsStackScreen}
+                />
                 <Stack.Screen name="AboutScreen" component={AboutStackScreen} />
                 <Stack.Screen name="DisclaimerScreen" component={DisclaimerStackScreen} />
                 <Stack.Screen name="DatabaseScreen" component={DatabaseStackScreen} />
@@ -935,6 +1110,10 @@ export default function AppNavigator() {
                 <Stack.Screen name="TripScheduleScreen" component={TripScheduleStackScreen} />
                 <Stack.Screen name="GlobalFeedScreen" component={GlobalFeedStackScreen} />
                 <Stack.Screen name="AccountCenterScreen" component={AccountCenterStackScreen} />
+                <Stack.Screen
+                  name="SocialRelationsScreen"
+                  component={SocialRelationsStackScreen}
+                />
                 {ALLOW_PRESENCE_PROBE ? (
                   <Stack.Screen name="PresenceProbeScreen" component={PresenceProbeStackScreen} />
                 ) : null}
