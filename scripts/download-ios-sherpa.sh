@@ -26,7 +26,27 @@ URLS=(
 DOWNLOADED=0
 for URL in "${URLS[@]}"; do
   echo "[sherpa-onnx-ios] Downloading $URL ..."
-  if curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -o "$ZIP_PATH" "$URL"; then
+  FETCH_OK=0
+  HTTP_CODE=""
+  for ATTEMPT in 1 2 3; do
+    rm -f "$ZIP_PATH"
+    CURL_RC=0
+    HTTP_CODE="$(curl -fL --connect-timeout 20 -w '%{http_code}' -o "$ZIP_PATH" "$URL")" || CURL_RC=$?
+    if [ "$CURL_RC" -eq 0 ] && [ "$HTTP_CODE" = "200" ] && [ -s "$ZIP_PATH" ]; then
+      FETCH_OK=1
+      break
+    fi
+    rm -f "$ZIP_PATH"
+    if [ "$HTTP_CODE" = "404" ] || [ "$HTTP_CODE" = "403" ] || [ "$HTTP_CODE" = "410" ]; then
+      break
+    fi
+    if [ "$ATTEMPT" -lt 3 ]; then
+      echo "[sherpa-onnx-ios] Attempt $ATTEMPT failed (exit=$CURL_RC, http=${HTTP_CODE:-none}), retrying in 2s..." >&2
+      sleep 2
+    fi
+  done
+
+  if [ "$FETCH_OK" -eq 1 ]; then
     GOT_SHA256="$(shasum -a 256 "$ZIP_PATH" | awk '{print $1}')"
     if [ "$GOT_SHA256" = "$EXPECTED_SHA256" ]; then
       echo "[sherpa-onnx-ios] SHA-256 verified: $GOT_SHA256"
@@ -37,7 +57,7 @@ for URL in "${URLS[@]}"; do
       rm -f "$ZIP_PATH"
     fi
   else
-    echo "[sherpa-onnx-ios] Download failed from $URL, trying fallback..." >&2
+    echo "[sherpa-onnx-ios] Download failed from $URL (http=${HTTP_CODE:-none}), trying fallback..." >&2
     rm -f "$ZIP_PATH"
   fi
 done
