@@ -1012,8 +1012,8 @@ RCT_EXPORT_METHOD(getAudioRoute:(RCTPromiseResolveBlock)resolve rejecter:(RCTPro
     [_micTestPlayer stop];
     _micTestPlayer = nil;
     if (wasPlaying) {
-      [self emit:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
-      [self emit:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+      [self emitEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
+      [self emitEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
     }
   }
 }
@@ -1032,8 +1032,8 @@ RCT_EXPORT_METHOD(getAudioRoute:(RCTPromiseResolveBlock)resolve rejecter:(RCTPro
       self->_micTestPlaybackTimer = nil;
     }
     self->_micTestPlayer = nil;
-    [self emit:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
-    [self emit:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
+    [self emitEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(NO) }];
+    [self emitEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(0) }];
   });
 }
 
@@ -1091,7 +1091,7 @@ RCT_EXPORT_METHOD(playMicTestRecording:(RCTPromiseResolveBlock)resolve rejecter:
       return;
     }
     self->_micTestPlayer = player;
-    [self emit:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
+    [self emitEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
     __weak NetfaceRtc *weakSelf = self;
     self->_micTestPlaybackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
                                                                   repeats:YES
@@ -1102,7 +1102,7 @@ RCT_EXPORT_METHOD(playMicTestRecording:(RCTPromiseResolveBlock)resolve rejecter:
       float power = [strongSelf->_micTestPlayer averagePowerForChannel:0];
       float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
       double level = round((double)(powf(norm, 1.3f) * 100.0f));
-      [strongSelf emit:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
+      [strongSelf emitEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
     }];
     resolve(@(YES));
   });
@@ -1121,6 +1121,7 @@ RCT_EXPORT_METHOD(setKeepScreenOn:(BOOL)enable) {
 }
 
 - (void)invalidate {
+  [super invalidate];
   [self unregisterAudioSessionObservers];
   dispatch_async(dispatch_get_main_queue(), ^{
     [UIApplication sharedApplication].idleTimerDisabled = NO;
