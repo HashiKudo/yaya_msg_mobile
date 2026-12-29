@@ -1077,34 +1077,44 @@ RCT_EXPORT_METHOD(playMicTestRecording:(RCTPromiseResolveBlock)resolve rejecter:
       resolve(@(NO));
       return;
     }
-    NSError *err = nil;
-    AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileUrl error:&err];
-    if (!player || err || player.duration < 0.08) {
-      resolve(@(NO));
-      return;
-    }
-    player.delegate = self;
-    player.meteringEnabled = YES;
-    [player prepareToPlay];
-    if (![player play]) {
-      resolve(@(NO));
-      return;
-    }
-    self->_micTestPlayer = player;
-    [self emitEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
     __weak NetfaceRtc *weakSelf = self;
-    self->_micTestPlaybackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
-                                                                  repeats:YES
-                                                                    block:^(__unused NSTimer *timer) {
-      NetfaceRtc *strongSelf = weakSelf;
-      if (!strongSelf || !strongSelf->_micTestPlayer || !strongSelf->_micTestPlayer.isPlaying) return;
-      [strongSelf->_micTestPlayer updateMeters];
-      float power = [strongSelf->_micTestPlayer averagePowerForChannel:0];
-      float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
-      double level = round((double)(powf(norm, 1.3f) * 100.0f));
-      [strongSelf emitEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
-    }];
-    resolve(@(YES));
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSError *err = nil;
+      AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileUrl error:&err];
+      if (!player || err || player.duration < 0.08) {
+        dispatch_async(dispatch_get_main_queue(), ^{ resolve(@(NO)); });
+        return;
+      }
+      player.meteringEnabled = YES;
+      [player prepareToPlay];
+      if (![player play]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ resolve(@(NO)); });
+        return;
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        NetfaceRtc *strongSelf = weakSelf;
+        if (!strongSelf) {
+          dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [player stop]; });
+          resolve(@(NO));
+          return;
+        }
+        player.delegate = strongSelf;
+        strongSelf->_micTestPlayer = player;
+        [strongSelf emitEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
+        strongSelf->_micTestPlaybackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
+                                                                      repeats:YES
+                                                                        block:^(__unused NSTimer *timer) {
+          NetfaceRtc *tickSelf = weakSelf;
+          if (!tickSelf || !tickSelf->_micTestPlayer || !tickSelf->_micTestPlayer.isPlaying) return;
+          [tickSelf->_micTestPlayer updateMeters];
+          float power = [tickSelf->_micTestPlayer averagePowerForChannel:0];
+          float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
+          double level = round((double)(powf(norm, 1.3f) * 100.0f));
+          [tickSelf emitEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
+        }];
+        resolve(@(YES));
+      });
+    });
   });
 }
 
@@ -1780,38 +1790,49 @@ RCT_EXPORT_METHOD(playMicTestRecording:(RCTPromiseResolveBlock)resolve rejecter:
       resolve(@(NO));
       return;
     }
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    AVAudioSessionPortOverride portOverride =
-        self->_speakerRouteOn ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone;
-    [session overrideOutputAudioPort:portOverride error:nil];
-    NSError *err = nil;
-    AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileUrl error:&err];
-    if (!player || err || player.duration < 0.08) {
-      resolve(@(NO));
-      return;
-    }
-    player.delegate = self;
-    player.meteringEnabled = YES;
-    [player prepareToPlay];
-    if (![player play]) {
-      resolve(@(NO));
-      return;
-    }
-    self->_playbackPlayer = player;
-    [self emitFallbackEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
+    BOOL speakerOn = self->_speakerRouteOn;
     __weak NetfaceRtc *weakSelf = self;
-    self->_playbackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
-                                                           repeats:YES
-                                                             block:^(__unused NSTimer *timer) {
-      NetfaceRtc *strongSelf = weakSelf;
-      if (!strongSelf || !strongSelf->_playbackPlayer || !strongSelf->_playbackPlayer.isPlaying) return;
-      [strongSelf->_playbackPlayer updateMeters];
-      float power = [strongSelf->_playbackPlayer averagePowerForChannel:0];
-      float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
-      double level = round((double)(powf(norm, 1.3f) * 100.0f));
-      [strongSelf emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
-    }];
-    resolve(@(YES));
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      AVAudioSession *session = [AVAudioSession sharedInstance];
+      AVAudioSessionPortOverride portOverride =
+          speakerOn ? AVAudioSessionPortOverrideSpeaker : AVAudioSessionPortOverrideNone;
+      [session overrideOutputAudioPort:portOverride error:nil];
+      NSError *err = nil;
+      AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:fileUrl error:&err];
+      if (!player || err || player.duration < 0.08) {
+        dispatch_async(dispatch_get_main_queue(), ^{ resolve(@(NO)); });
+        return;
+      }
+      player.meteringEnabled = YES;
+      [player prepareToPlay];
+      if (![player play]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ resolve(@(NO)); });
+        return;
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+        NetfaceRtc *strongSelf = weakSelf;
+        if (!strongSelf) {
+          dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ [player stop]; });
+          resolve(@(NO));
+          return;
+        }
+        player.delegate = strongSelf;
+        strongSelf->_playbackPlayer = player;
+        [strongSelf emitFallbackEvent:@"NetfaceRtc:micPlaybackState" body:@{ @"playing": @(YES) }];
+        strongSelf->_playbackTimer = [NSTimer scheduledTimerWithTimeInterval:0.08
+                                                               repeats:YES
+                                                                 block:^(__unused NSTimer *timer) {
+          NetfaceRtc *tickSelf = weakSelf;
+          if (!tickSelf || !tickSelf->_playbackPlayer || !tickSelf->_playbackPlayer.isPlaying) return;
+          [tickSelf->_playbackPlayer updateMeters];
+          float power = [tickSelf->_playbackPlayer averagePowerForChannel:0];
+          float norm = MAX(0.0f, MIN(1.0f, (power + 55.0f) / 55.0f));
+          double level = round((double)(powf(norm, 1.3f) * 100.0f));
+          [tickSelf emitFallbackEvent:@"NetfaceRtc:capturedSoundLevel" body:@{ @"soundLevel": @(level) }];
+        }];
+        resolve(@(YES));
+      });
+    });
   });
 }
 

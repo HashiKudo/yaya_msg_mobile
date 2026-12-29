@@ -210,23 +210,16 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
     qos: .userInitiated
   )
 
-  private func activateAudioSession(_ onReady: @escaping () -> Void) {
-    Self.audioSessionQueue.async {
-      do {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default, options: [])
-        try session.setActive(true)
-      } catch {}
-      DispatchQueue.main.async(execute: onReady)
-    }
-  }
-
   private func tearDownPlayers() {
     progressTimer?.invalidate()
     progressTimer = nil
-    audioPlayer?.delegate = nil
-    audioPlayer?.stop()
-    audioPlayer = nil
+    if let oldPlayer = audioPlayer {
+      oldPlayer.delegate = nil
+      audioPlayer = nil
+      Self.audioSessionQueue.async {
+        oldPlayer.stop()
+      }
+    }
     if let obs = avTimeObserver, let player = avPlayer {
       player.removeTimeObserver(obs)
     }
@@ -253,100 +246,128 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
   }
 
   private func startPlayback(localUrl: URL, ext: String, originalUrl: String, seekSeconds: Double, rate: Float, seq: Int) {
-    activateAudioSession { [weak self] in
+    DispatchQueue.main.async { [weak self] in
       guard let self, self.playSeq == seq else { return }
       self.tearDownPlayers()
 
-      // Try AVAudioPlayer first (fast, low-latency, supports .aac/.m4a/.mp3/.wav/.amr + enableRate).
-      var player: AVAudioPlayer?
-      if let p = try? AVAudioPlayer(contentsOf: localUrl) {
-        player = p
-      } else if let data = try? Data(contentsOf: localUrl) {
-        let hint = (ext == "aac") ? nil : Self.fileTypeHint(for: ext)
-        player = try? AVAudioPlayer(data: data, fileTypeHint: hint)
-      }
+      // Run AVAudioSession activation, AVAudioPlayer decoding, prepareToPlay() and play()
+      // completely off the main thread to avoid AVAudioSession Hang Risk warnings.
+      Self.audioSessionQueue.async { [weak self] in
+        guard let self else { return }
+        do {
+          let session = AVAudioSession.sharedInstance()
+          try session.setCategory(.playback, mode: .default, options: [])
+          try session.setActive(true)
+        } catch {}
 
-      if let p = player, p.prepareToPlay() {
-        p.delegate = self
-        p.enableRate = true
-        p.rate = max(0.5, min(2.0, rate))
-        if seekSeconds > 0.05 && p.duration > 0 {
-          p.currentTime = min(seekSeconds, max(0, p.duration - 0.05))
+        var preparedPlayer: AVAudioPlayer?
+        var started = false
+        var durationSec: Double = 0
+        if let p = try? AVAudioPlayer(contentsOf: localUrl) {
+          preparedPlayer = p
+        } else if let data = try? Data(contentsOf: localUrl) {
+          let hint = (ext == "aac") ? nil : Self.fileTypeHint(for: ext)
+          preparedPlayer = try? AVAudioPlayer(data: data, fileTypeHint: hint)
         }
-        self.audioPlayer = p
-        let started = p.play()
-        if started {
-          self.emit([
-            "type": "loaded",
-            "url": originalUrl,
-            "duration": p.duration.isFinite ? p.duration : 0,
-          ])
-          self.progressTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-            guard let self, let ap = self.audioPlayer, self.currentUrl == originalUrl else { return }
-            self.emit([
-              "type": "progress",
-              "url": originalUrl,
-              "position": ap.currentTime,
-            ])
+        if let p = preparedPlayer, p.prepareToPlay() {
+          p.enableRate = true
+          p.rate = max(0.5, min(2.0, rate))
+          durationSec = p.duration.isFinite ? p.duration : 0
+          if seekSeconds > 0.05 && durationSec > 0 {
+            p.currentTime = min(seekSeconds, max(0, durationSec - 0.05))
           }
-          return
+          started = p.play()
         }
-      }
 
-      // Fallback to AVPlayer on the local file (handles additional container variants).
-      let item = AVPlayerItem(url: localUrl)
-      let avp = AVPlayer(playerItem: item)
-      avp.automaticallyWaitsToMinimizeStalling = false
-      self.avPlayer = avp
-
-      self.avStatusObs = item.observe(\.status, options: [.new, .initial]) { [weak self] observed, _ in
-        DispatchQueue.main.async {
-          guard let self, self.playSeq == seq else { return }
-          switch observed.status {
-          case .readyToPlay:
-            let dur = CMTimeGetSeconds(observed.duration)
-            if seekSeconds > 0.05 && dur.isFinite && dur > 0 {
-              avp.seek(to: CMTime(seconds: min(seekSeconds, max(0, dur - 0.05)), preferredTimescale: 600))
+        DispatchQueue.main.async { [weak self] in
+          guard let self else {
+            if let p = preparedPlayer, started {
+              Self.audioSessionQueue.async { p.stop() }
             }
-            avp.rate = max(0.5, min(2.0, rate))
+            return
+          }
+          guard self.playSeq == seq else {
+            if let p = preparedPlayer, started {
+              Self.audioSessionQueue.async { p.stop() }
+            }
+            return
+          }
+
+          if let p = preparedPlayer, started {
+            p.delegate = self
+            self.audioPlayer = p
             self.emit([
               "type": "loaded",
               "url": originalUrl,
-              "duration": dur.isFinite && dur > 0 ? dur : 0,
+              "duration": durationSec,
             ])
-          case .failed:
-            let msg = observed.error?.localizedDescription ?? "playback failed"
-            self.emit([
-              "type": "error",
-              "url": originalUrl,
-              "message": msg,
-            ])
-          default:
-            break
+            self.progressTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+              guard let self, let ap = self.audioPlayer, self.currentUrl == originalUrl else { return }
+              self.emit([
+                "type": "progress",
+                "url": originalUrl,
+                "position": ap.currentTime,
+              ])
+            }
+            return
           }
+
+          // Fallback to AVPlayer on the local file (handles additional container variants).
+          let item = AVPlayerItem(url: localUrl)
+          let avp = AVPlayer(playerItem: item)
+          avp.automaticallyWaitsToMinimizeStalling = false
+          self.avPlayer = avp
+
+          self.avStatusObs = item.observe(\.status, options: [.new, .initial]) { [weak self] observed, _ in
+            DispatchQueue.main.async {
+              guard let self, self.playSeq == seq else { return }
+              switch observed.status {
+              case .readyToPlay:
+                let dur = CMTimeGetSeconds(observed.duration)
+                if seekSeconds > 0.05 && dur.isFinite && dur > 0 {
+                  avp.seek(to: CMTime(seconds: min(seekSeconds, max(0, dur - 0.05)), preferredTimescale: 600))
+                }
+                avp.rate = max(0.5, min(2.0, rate))
+                self.emit([
+                  "type": "loaded",
+                  "url": originalUrl,
+                  "duration": dur.isFinite && dur > 0 ? dur : 0,
+                ])
+              case .failed:
+                let msg = observed.error?.localizedDescription ?? "playback failed"
+                self.emit([
+                  "type": "error",
+                  "url": originalUrl,
+                  "message": msg,
+                ])
+              default:
+                break
+              }
+            }
+          }
+
+          self.avEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+          ) { [weak self] _ in
+            guard let self, self.playSeq == seq else { return }
+            self.emit(["type": "ended", "url": originalUrl])
+          }
+
+          self.avTimeObserver = avp.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.12, preferredTimescale: 600),
+            queue: .main
+          ) { [weak self] time in
+            guard let self, self.playSeq == seq else { return }
+            let sec = CMTimeGetSeconds(time)
+            if sec.isFinite && sec >= 0 {
+              self.emit(["type": "progress", "url": originalUrl, "position": sec])
+            }
+          }
+          avp.play()
         }
       }
-
-      self.avEndObserver = NotificationCenter.default.addObserver(
-        forName: .AVPlayerItemDidPlayToEndTime,
-        object: item,
-        queue: .main
-      ) { [weak self] _ in
-        guard let self, self.playSeq == seq else { return }
-        self.emit(["type": "ended", "url": originalUrl])
-      }
-
-      self.avTimeObserver = avp.addPeriodicTimeObserver(
-        forInterval: CMTime(seconds: 0.12, preferredTimescale: 600),
-        queue: .main
-      ) { [weak self] time in
-        guard let self, self.playSeq == seq else { return }
-        let sec = CMTimeGetSeconds(time)
-        if sec.isFinite && sec >= 0 {
-          self.emit(["type": "progress", "url": originalUrl, "position": sec])
-        }
-      }
-      avp.play()
     }
   }
 
@@ -572,13 +593,25 @@ final class NativeVoicePlayerModule: RCTEventEmitter, AVAudioPlayerDelegate {
 
   @objc(resume)
   func resume() {
-    activateAudioSession { [weak self] in
+    DispatchQueue.main.async { [weak self] in
       guard let self else { return }
-      if let ap = self.audioPlayer {
-        ap.rate = self.currentRate
-        ap.play()
-      } else if let avp = self.avPlayer {
-        avp.rate = self.currentRate
+      let ap = self.audioPlayer
+      let avp = self.avPlayer
+      let rate = self.currentRate
+      Self.audioSessionQueue.async {
+        do {
+          let session = AVAudioSession.sharedInstance()
+          try session.setCategory(.playback, mode: .default, options: [])
+          try session.setActive(true)
+        } catch {}
+        if let ap {
+          ap.rate = rate
+          ap.play()
+        } else if let avp {
+          DispatchQueue.main.async {
+            avp.rate = rate
+          }
+        }
       }
     }
   }
