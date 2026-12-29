@@ -394,7 +394,20 @@ enum NimProtocol {
     return resultData
   }
 
-  static func resolveRealIpv4(_ host: String) -> String? {
+  static func cachedRealIpv4(_ host: String) -> String? {
+    let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { return nil }
+    if isIpv4Literal(trimmed) { return trimmed }
+    let now = Date().timeIntervalSince1970
+    dohLock.lock()
+    defer { dohLock.unlock() }
+    if let cached = dohCache[trimmed], now < cached.expiresAt {
+      return cached.ip
+    }
+    return nil
+  }
+
+  static func resolveRealIpv4(_ host: String, timeoutSec: TimeInterval = 4) -> String? {
     let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { return nil }
     if isIpv4Literal(trimmed) { return trimmed }
@@ -412,7 +425,7 @@ enum NimProtocol {
       "https://doh.pub/dns-query?name=\(trimmed)&type=1",
     ]
     for dohUrl in urls {
-      guard let data = syncHttpGet(dohUrl, timeoutSec: 4, headers: ["Accept": "application/dns-json"]),
+      guard let data = syncHttpGet(dohUrl, timeoutSec: timeoutSec, headers: ["Accept": "application/dns-json"]),
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let answers = json["Answer"] as? [[String: Any]] else {
         continue

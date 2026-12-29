@@ -106,6 +106,7 @@ final class PocketNimQChatModule: RCTEventEmitter {
       msg.contains("云信尚未登录完成") ||
       msg.contains("连接已断开") ||
       msg.contains("请求超时") ||
+      msg.contains("握手登录超时") ||
       msg.contains("Socket") ||
       msg.contains("EOF")
   }

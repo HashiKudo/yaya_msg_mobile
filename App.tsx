@@ -1411,6 +1411,15 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
     // 切号（p48Token / nimEpoch 变更）后绕过 10s 登录冷却立即建连并重订房间。
     if (AppState.currentState === 'active') void connectAndSubscribe(true);
 
+    const scheduleBgPause = () => {
+      if (bgPauseTimer.current) clearTimeout(bgPauseTimer.current);
+      bgPauseTimer.current = setTimeout(() => {
+        bgPauseTimer.current = null;
+        pausedByBgRef.current = true;
+        pauseQChatSession('切到后台');
+      }, 5000);
+    };
+
     const sub = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
         if (bgPauseTimer.current) {
@@ -1423,12 +1432,18 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
       } else if (next === 'background') {
         void flushRoomCacheIndexes();
         void flushVoiceAsrCache();
-        if (bgPauseTimer.current) clearTimeout(bgPauseTimer.current);
-        bgPauseTimer.current = setTimeout(() => {
+        scheduleBgPause();
+      }
+    });
+
+    const pipSub = DeviceEventEmitter.addListener('PipEnteredChanged', (entered: boolean) => {
+      if (entered) {
+        if (bgPauseTimer.current) {
+          clearTimeout(bgPauseTimer.current);
           bgPauseTimer.current = null;
-          pausedByBgRef.current = true;
-          pauseQChatSession('切到后台');
-        }, 5000);
+        }
+      } else if (AppState.currentState === 'background') {
+        scheduleBgPause();
       }
     });
 
@@ -1437,6 +1452,7 @@ function QChatGlobalBridge({ ready }: { ready: boolean }) {
       offFollowed();
       offMsg();
       sub.remove();
+      pipSub.remove();
       if (bgPauseTimer.current) {
         clearTimeout(bgPauseTimer.current);
         bgPauseTimer.current = null;

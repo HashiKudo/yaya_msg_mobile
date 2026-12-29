@@ -174,10 +174,17 @@ final class NimQChatClient {
     if let nim {
       if !nim.connected {
         nim.nudgeReconnect(resetBackoff: resetBackoff, forceAfterKick: forceAfterKick)
-      } else if let qchat {
-        qchat.nudgeReconnect(resetBackoff: resetBackoff, forceAfterKick: forceAfterKick)
-      } else if shouldRestartLink {
-        startQChat()
+      } else {
+        nim.probeIfIdle(minIdleMs: 5_000)
+        if let qchat {
+          if qchat.connected {
+            qchat.probeIfIdle(minIdleMs: 5_000)
+          } else {
+            qchat.nudgeReconnect(resetBackoff: resetBackoff, forceAfterKick: forceAfterKick)
+          }
+        } else if shouldRestartLink {
+          startQChat()
+        }
       }
     }
   }
@@ -987,7 +994,7 @@ final class NimQChatClient {
 
   private func requestNimAddresses() throws -> [(String, Int)] {
     let url = "\(lbsUrl)?k=\(appKey)&id=\(account)&v=\(NimProtocol.androidSdkVersion)&tp=1&dt=0"
-    guard let data = NimProtocol.syncHttpGet(url, timeoutSec: 15),
+    guard let data = NimProtocol.syncHttpGet(url, timeoutSec: 10),
           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
           let common = json["common"] as? [String: Any],
           let links = common["link"] as? [String] else {

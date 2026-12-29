@@ -31,9 +31,16 @@ final class NimTcpSocket {
     }
     defer { freeaddrinfo(firstInfo) }
 
+    let overallDeadlineMs = NimProtocol.nowMs() + Int64(max(1_000, timeoutMs))
     var lastError: Int32 = ECONNREFUSED
     var current: UnsafeMutablePointer<addrinfo>? = firstInfo
     while let info = current {
+      let remainingMs = overallDeadlineMs - NimProtocol.nowMs()
+      if remainingMs <= 0 {
+        lastError = ETIMEDOUT
+        break
+      }
+      let perAttemptTimeoutMs = Int32(min(remainingMs, info.pointee.ai_next != nil ? 4_000 : remainingMs))
       let sock = Darwin.socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
       if sock >= 0 {
         var one: Int32 = 1
@@ -48,7 +55,7 @@ final class NimTcpSocket {
         var connectedOk = (rc == 0)
         if !connectedOk && errno == EINPROGRESS {
           var pfd = pollfd(fd: sock, events: Int16(POLLOUT), revents: 0)
-          let pr = Darwin.poll(&pfd, 1, timeoutMs)
+          let pr = Darwin.poll(&pfd, 1, perAttemptTimeoutMs)
           if pr > 0 {
             var soErr: Int32 = 0
             var soLen = socklen_t(MemoryLayout<Int32>.size)
@@ -315,6 +322,31 @@ final class NimCommonlinkSession {
     sock?.close()
   }
 
+  func probeIfIdle(minIdleMs: Int64 = 5_000) {
+    let now = NimProtocol.nowMs()
+    lock.lock()
+    let shouldProbe = !stopped && loggedIn && socket != nil && encryptor != nil && (now - lastRxAtMs >= minIdleMs)
+    lock.unlock()
+    guard shouldProbe else { return }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      guard let self else { return }
+      self.writeLock.lock()
+      defer { self.writeLock.unlock() }
+      self.lock.lock()
+      guard !self.stopped, self.loggedIn, let sock = self.socket, let enc = self.encryptor else {
+        self.lock.unlock()
+        return
+      }
+      let hb = enc.apply(NimProtocol.makePacket(serviceId: 1, commandId: 2, serial: self.nextSerialLocked()))
+      self.lock.unlock()
+      do {
+        try sock.writeAll(hb)
+      } catch {
+        sock.close()
+      }
+    }
+  }
+
   var connected: Bool {
     lock.lock()
     defer { lock.unlock() }
@@ -423,6 +455,7 @@ final class NimCommonlinkSession {
   private func buildTargets() -> [(String, Int)] {
     var ordered: [(String, Int)] = []
     var seen = Set<String>()
+    var dohLookups = 0
     func addUnique(_ h: String, _ p: Int) {
       let key = "\(h):\(p)"
       if !h.isEmpty && (1...65535).contains(p) && seen.insert(key).inserted {
@@ -433,14 +466,19 @@ final class NimCommonlinkSession {
       let sysIp = NimTcpSocket.systemIpv4(for: epHost)
       let synthetic = !sysIp.isEmpty && NimProtocol.isSyntheticOrBogonIpv4(sysIp)
       if synthetic || sysIp.isEmpty {
-        if let realIp = NimProtocol.resolveRealIpv4(epHost), !realIp.isEmpty {
-          addUnique(realIp, epPort)
+        if let cachedIp = NimProtocol.cachedRealIpv4(epHost), !cachedIp.isEmpty {
+          addUnique(cachedIp, epPort)
+        } else if dohLookups < 2 {
+          dohLookups += 1
+          if let realIp = NimProtocol.resolveRealIpv4(epHost, timeoutSec: 2.5), !realIp.isEmpty {
+            addUnique(realIp, epPort)
+          }
         }
         addUnique(epHost, epPort)
       } else {
         addUnique(epHost, epPort)
-        if let realIp = NimProtocol.resolveRealIpv4(epHost), !realIp.isEmpty, realIp != sysIp {
-          addUnique(realIp, epPort)
+        if let cachedIp = NimProtocol.cachedRealIpv4(epHost), !cachedIp.isEmpty, cachedIp != sysIp {
+          addUnique(cachedIp, epPort)
         }
       }
     }
@@ -575,7 +613,7 @@ final class NimCommonlinkSession {
       lock.unlock()
     }
 
-    try sock.connect(host: targetHost, port: targetPort, timeoutMs: 12_000)
+    try sock.connect(host: targetHost, port: targetPort, timeoutMs: 8_000)
     if isStopped() { return false }
 
     lock.lock()
@@ -594,6 +632,7 @@ final class NimCommonlinkSession {
     var buffer = Data()
     var loginSent = false
     var lastHeartbeat = NimProtocol.nowMs()
+    let loginDeadlineMs = lastHeartbeat + 10_000
 
     while !isStopped() {
       let now = NimProtocol.nowMs()
@@ -606,6 +645,10 @@ final class NimCommonlinkSession {
       if isLoggedIn && rxAt > 0 && now - rxAt > hbTimeoutMs {
         sock.close()
         throw NSError(domain: "NimCommonlink", code: -10, userInfo: [NSLocalizedDescriptionKey: "\(tag) 心跳超时，强制重连"])
+      }
+      if !isLoggedIn && now >= loginDeadlineMs {
+        sock.close()
+        throw NSError(domain: "NimCommonlink", code: -11, userInfo: [NSLocalizedDescriptionKey: "\(tag) 握手登录超时"])
       }
       if now - lastHeartbeat >= hbInterval {
         writeLock.lock()

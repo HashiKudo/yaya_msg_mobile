@@ -14,6 +14,7 @@ import { usePlayerStore } from '../store/playerStore';
 import { logInfo } from '../../utils/runtimeLog';
 import { useSettingsStore } from '../../store';
 import { registerIosPipController } from '../../utils/pip';
+import { acquireQChatKeepAlive } from '../../services/pocketNim/qchat';
 
 function formatNativeVideoError(event: any): string {
   const err = event?.error || event;
@@ -230,6 +231,10 @@ const NativeKernel = forwardRef<NativeKernelHandle, Props>(function NativeKernel
     return () => sub.remove();
   }, []);
   useEffect(() => {
+    if (Platform.OS !== 'ios' || !inPip) return undefined;
+    return acquireQChatKeepAlive('pip');
+  }, [inPip]);
+  useEffect(() => {
     if (Platform.OS !== 'ios') return () => {};
     return registerIosPipController({
       enter: () => {
@@ -302,6 +307,15 @@ const NativeKernel = forwardRef<NativeKernelHandle, Props>(function NativeKernel
               const active = !!e?.isActive;
               setInPip(active);
               DeviceEventEmitter.emit('PipEnteredChanged', active);
+              if (active) {
+                try {
+                  // Reset react-native-video's sticky boolean state so every subsequent PiP restore
+                  // pushes a fresh false -> true transition through React & Fabric prop diffing.
+                  videoRef.current?.restoreUserInterfaceForPictureInPictureStopCompleted?.(false);
+                } catch {}
+              } else if (!pausedRef.current) {
+                scheduleStallCheck();
+              }
             },
             onRestoreUserInterfaceForPictureInPictureStop: () => {
               try {
