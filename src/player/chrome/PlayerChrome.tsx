@@ -3908,7 +3908,10 @@ export function PlayerChrome({
             return (
           <IosLiquidSheet
             visible
-            onClose={() => setDanmakuSearchVisible(false)}
+            onClose={() => {
+              Keyboard.dismiss();
+              setDanmakuSearchVisible(false);
+            }}
             maxHeightRatio={0.74}
             scrollable={false}
             tintColor={dmIsDark ? 'rgba(20,22,30,0.58)' : 'rgba(255,255,255,0.68)'}
@@ -3944,6 +3947,7 @@ export function PlayerChrome({
                         ]}
                         activeOpacity={0.78}
                         onPress={() => {
+                          Keyboard.dismiss();
                           setDanmakuSearchVisible(false);
                           usePlayerStore.getState().setSeekTarget(peak.startSec);
                           showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
@@ -4013,6 +4017,7 @@ export function PlayerChrome({
                     ]}
                     activeOpacity={0.78}
                     onPress={() => {
+                      Keyboard.dismiss();
                       setDanmakuSearchVisible(false);
                       usePlayerStore.getState().setSeekTarget(item.time);
                       showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));
@@ -4050,12 +4055,18 @@ export function PlayerChrome({
             statusBarTranslucent
             navigationBarTranslucent
             supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
-            onRequestClose={() => setDanmakuSearchVisible(false)}
+            onRequestClose={() => {
+              Keyboard.dismiss();
+              setDanmakuSearchVisible(false);
+            }}
           >
             <View style={styles.modalShade}>
               <Pressable
                 style={StyleSheet.absoluteFill}
-                onPress={() => setDanmakuSearchVisible(false)}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setDanmakuSearchVisible(false);
+                }}
               />
               <View
                 style={[
@@ -4100,6 +4111,7 @@ export function PlayerChrome({
                           ]}
                           activeOpacity={0.78}
                           onPress={() => {
+                            Keyboard.dismiss();
                             setDanmakuSearchVisible(false);
                             usePlayerStore.getState().setSeekTarget(peak.startSec);
                             showToast(t('已空降至 {time}', { time: formatPlayTime(peak.startSec) }));
@@ -4165,6 +4177,7 @@ export function PlayerChrome({
                       ]}
                       activeOpacity={0.75}
                       onPress={() => {
+                        Keyboard.dismiss();
                         setDanmakuSearchVisible(false);
                         usePlayerStore.getState().setSeekTarget(item.time);
                         showToast(t('已空降至 {time}', { time: formatPlayTime(item.time) }));

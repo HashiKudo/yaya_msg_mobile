@@ -90,6 +90,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
   );
   const hidden = Boolean(entry.hidden);
   const useFrosted = Boolean(entry.frostedOnly);
+  const frostedOnly = useFrosted || (Platform.OS === 'android' && hidden);
   const visible = !hidden;
   const dockOpacity = useSharedValue(visible ? 1 : 0);
   const showHorizontalRight = Boolean(entry.right && !isVerticalBar);
@@ -213,7 +214,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
           <GlassSurface
             role="dock"
             radius={FLOATING_BAR_HEIGHT / 2}
-            frostedOnly={useFrosted}
+            frostedOnly={frostedOnly}
             style={leftGlassStyle}
           >
             {entry.left}
@@ -235,7 +236,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
         <GlassSurface
           role="dock"
           radius={FLOATING_BAR_HEIGHT / 2}
-          frostedOnly={useFrosted}
+          frostedOnly={frostedOnly}
           style={leftGlassStyle}
         >
           {entry.left}
@@ -319,7 +320,7 @@ export const FloatingTopDockBar = React.memo(function FloatingTopDockBar({
             <GlassSurface
               role={Platform.OS === 'ios' ? 'bar' : 'dock'}
               radius={FLOATING_BAR_HEIGHT / 2}
-              frostedOnly={useFrosted}
+              frostedOnly={frostedOnly}
               style={[
                 styles.rightGlass,
                 Platform.OS !== 'ios' ? { borderColor: innerRimColor } : null,

@@ -66,6 +66,176 @@ assert.equal(gapRes.hasGap, true);
 assert.equal(gapRes.messages.length, 20);
 assert.equal(gapRes.messages[0].msgId, 'new-0');
 
+// 3b. QChat 过滤粉丝后仅剩少量成员消息但原始分页已截断（sourceTruncated=true）且窗口下界晚于旧缓存 -> 必须判 hasGap=true，避免吞中间消息
+const filteredSparseNew = [
+  { msgId: 'idol-9', msgTime: 9000 },
+  { msgId: 'idol-8', msgTime: 8000 },
+];
+const filteredGap = mergeIncrementalRoomMessages(oldCached, filteredSparseNew, {
+  isTopRefresh: true,
+  pageLimit: 40,
+  sourceTruncated: true,
+  incomingWindowOldestMs: 6000,
+});
+assert.equal(
+  filteredGap.hasGap,
+  true,
+  '原始 QChat 分页被粉丝刷满截断且未覆盖到旧缓存时间点时必须判为断层',
+);
+assert.deepEqual(
+  Array.from(filteredGap.messages, (m) => m.msgId),
+  ['idol-9', 'idol-8'],
+);
+
+// 3c. 若原始窗口下界已覆盖到旧缓存（incomingWindowOldestMs <= newestCached），即使无重叠也不应误丢旧缓存
+const coveredNoGap = mergeIncrementalRoomMessages(oldCached, filteredSparseNew, {
+  isTopRefresh: true,
+  pageLimit: 40,
+  sourceTruncated: true,
+  incomingWindowOldestMs: 950,
+});
+assert.equal(coveredNoGap.hasGap, false, '原始窗口已覆盖旧缓存最新时间点，不应误判断层');
+assert.equal(coveredNoGap.messages.length, 4);
+
+// 3d. 若未截断（sourceTruncated=false，已拉到房间最早历史），即使无重叠也不应判为断层
+const untruncatedNoGap = mergeIncrementalRoomMessages(oldCached, filteredSparseNew, {
+  isTopRefresh: true,
+  pageLimit: 40,
+  sourceTruncated: false,
+  incomingWindowOldestMs: 6000,
+});
+assert.equal(untruncatedNoGap.hasGap, false);
+assert.equal(untruncatedNoGap.messages.length, 4);
+
+// 3e. 复现 16:41 -> 20:03 中间 19:xx 缺失的毒缓存自愈：
+// 旧版缓存（无 contiguousNewestMs）顶部含 20:03 x3 + 16:41，即使 HTTP /homeowner 返回 [20:03 x3, 19:55..19:30] 在顶部重叠，
+// 只要底部 19:30 未衔接 16:41，就必须判 hasGap=true 以丢弃断层并重置游标到 19:30 向下自愈
+{
+  const T1641 = 1_740_000_000_000;
+  const T1930 = T1641 + 169 * 60_000;
+  const T1955 = T1641 + 194 * 60_000;
+  const T2000 = T1641 + 199 * 60_000;
+  const T2003 = T1641 + 202 * 60_000;
+
+  const poisonedLegacyCache = [
+    { msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' },
+    { msgId: 'sticker-2', msgTime: T2003 + 1000, bodys: '吃鸡腿~' },
+    { msgId: 'sticker-1', msgTime: T2003, bodys: '吃鸡腿~' },
+    { msgId: 'old-1641', msgTime: T1641, bodys: '给我折磨死了' },
+  ];
+
+  // 3e-1. 旧缓存 + HTTP 返回 [20:03 x3, 19:55..19:30]（顶部 20:03 重叠但底部 19:30 未触达 16:41）-> hasGap=true
+  const httpPartialHeal = mergeIncrementalRoomMessages(
+    poisonedLegacyCache,
+    [
+      { msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' },
+      { msgId: 'sticker-2', msgTime: T2003 + 1000, bodys: '吃鸡腿~' },
+      { msgId: 'sticker-1', msgTime: T2003, bodys: '吃鸡腿~' },
+      { msgId: 'm-1955', msgTime: T1955, bodys: '19:55' },
+      { msgId: 'm-1930', msgTime: T1930, bodys: '19:30' },
+    ],
+    {
+      isTopRefresh: true,
+      pageLimit: 20,
+      sourceTruncated: true,
+    },
+  );
+  assert.equal(
+    httpPartialHeal.hasGap,
+    true,
+    '旧毒缓存仅顶部 20:03 重叠而底部 19:30 未触达 16:41 时，必须判 hasGap=true 自愈',
+  );
+  assert.equal(
+    httpPartialHeal.messages.some((m) => m.msgId === 'old-1641'),
+    false,
+    'hasGap=true 时应丢弃断层旧缓存，由新游标继续拉取 19:xx 与 16:41',
+  );
+
+  // 3e-2. 旧缓存 + QChat 被粉丝刷满只返回 [20:03 x3]（windowFloor=20:00 < oldestIncoming=20:03）-> hasGap=true
+  const qchatLegacyHeal = mergeIncrementalRoomMessages(
+    poisonedLegacyCache,
+    [
+      { msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' },
+      { msgId: 'sticker-2', msgTime: T2003 + 1000, bodys: '吃鸡腿~' },
+      { msgId: 'sticker-1', msgTime: T2003, bodys: '吃鸡腿~' },
+    ],
+    {
+      isTopRefresh: true,
+      pageLimit: 40,
+      sourceTruncated: true,
+      incomingWindowOldestMs: T2000,
+    },
+  );
+  assert.equal(
+    qchatLegacyHeal.hasGap,
+    true,
+    '旧毒缓存遇 QChat 顶部重叠且 windowFloor(20:00) 未触达 16:41 时必须判 hasGap=true',
+  );
+
+  // 3e-3. 实时推送污染缓存（带 contiguousNewestMs = 16:41）+ 刷新只覆盖到 20:00 或 19:30 -> 必判 hasGap=true
+  const livePollutedHeal = mergeIncrementalRoomMessages(
+    poisonedLegacyCache,
+    [
+      { msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' },
+      { msgId: 'sticker-2', msgTime: T2003 + 1000, bodys: '吃鸡腿~' },
+      { msgId: 'sticker-1', msgTime: T2003, bodys: '吃鸡腿~' },
+    ],
+    {
+      isTopRefresh: true,
+      pageLimit: 40,
+      sourceTruncated: true,
+      incomingWindowOldestMs: T2000,
+      cachedContiguousNewestMs: T1641,
+    },
+  );
+  assert.equal(
+    livePollutedHeal.hasGap,
+    true,
+    '带 contiguousNewestMs=16:41 的实时推送缓存遇 20:00 截断窗口必须判 hasGap=true，禁止封死空洞',
+  );
+
+  // 3e-4. 健康缓存（contiguousNewestMs = 20:03）遇 QChat 20:00 截断窗口 -> 窗口已覆盖连续水位，不误判断层
+  const healthyQChatNoGap = mergeIncrementalRoomMessages(
+    [
+      { msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' },
+      { msgId: 'm-1955', msgTime: T1955, bodys: '19:55' },
+      { msgId: 'old-1641', msgTime: T1641, bodys: '给我折磨死了' },
+    ],
+    [{ msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' }],
+    {
+      isTopRefresh: true,
+      pageLimit: 40,
+      sourceTruncated: true,
+      incomingWindowOldestMs: T2000,
+      cachedContiguousNewestMs: T2003 + 2000,
+    },
+  );
+  assert.equal(healthyQChatNoGap.hasGap, false, '健康连续缓存不应被误判断层');
+  assert.equal(healthyQChatNoGap.messages.length, 3);
+
+  // 3e-5. 完整桥接：HTTP 返回 [20:03 x3, 19:55, 16:41]（底部 16:41 命中旧缓存）-> hasGap=false 且 19:55 被完整合入
+  const fullBridgeHeal = mergeIncrementalRoomMessages(
+    poisonedLegacyCache,
+    [
+      { msgId: 'sticker-3', msgTime: T2003 + 2000, bodys: '吃鸡腿~' },
+      { msgId: 'm-1955', msgTime: T1955, bodys: '19:55' },
+      { msgId: 'old-1641', msgTime: T1641, bodys: '给我折磨死了' },
+    ],
+    {
+      isTopRefresh: true,
+      pageLimit: 20,
+      sourceTruncated: true,
+      cachedContiguousNewestMs: T1641,
+    },
+  );
+  assert.equal(fullBridgeHeal.hasGap, false, '底部已完整桥接到 16:41 时应正常合并而非丢弃旧历史');
+  assert.equal(
+    fullBridgeHeal.messages.some((m) => m.msgId === 'm-1955'),
+    true,
+    '中间缺失的 19:55 消息应被合并恢复',
+  );
+}
+
 // 4. LRU 容量淘汰与保护键
 const entries = [
   {
@@ -328,5 +498,130 @@ await (async () => {
     );
   }
 })();
+
+// 9. P0/P1 防崩溃与房间隔离契约检查
+{
+  const yayaRefreshKt = readFileSync(
+    new URL(
+      '../android/app/src/main/java/com/yk1z/yayamsg/YayaRefreshFixModule.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    yayaRefreshKt,
+    /setLayerType\s*\(\s*View\.LAYER_TYPE_HARDWARE/,
+    'YayaRefreshFixModule.kt 不得切换 BlurView 到 LAYER_TYPE_HARDWARE',
+  );
+  assert.doesNotMatch(
+    yayaRefreshKt,
+    /setLayerType\s*\(\s*View\.LAYER_TYPE_NONE/,
+    'YayaRefreshFixModule.kt 不得切换 BlurView 到 LAYER_TYPE_NONE',
+  );
+  assert.match(yayaRefreshKt, /isAttachedToWindow/);
+  assert.match(yayaRefreshKt, /isHardwareAccelerated/);
+  assert.doesNotMatch(yayaRefreshKt, /postDelayed\s*\(\s*reapplyFreezeRunnable/);
+
+  const perfFlatListSrc = readFileSync(
+    new URL('../src/components/PerfFlatList.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.doesNotMatch(
+    perfFlatListSrc,
+    /\bsetBlurFreeze\b/,
+    'PerfFlatList.tsx 不得在列表滚动时切换全局 BlurFreeze',
+  );
+
+  const floatingTopDockSrc = readFileSync(
+    new URL('../src/components/FloatingTopDockBar.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    floatingTopDockSrc,
+    /const frostedOnly = useFrosted \|\| \(Platform\.OS === 'android' && hidden\);/,
+  );
+  assert.ok(
+    (floatingTopDockSrc.match(/frostedOnly=\{frostedOnly\}/g) || []).length >= 2,
+    'FloatingTopDockBar 左右两颗胶囊均应在 Android hidden 时卸载实时 BlurView',
+  );
+
+  const roomsSrc = readFileSync(
+    new URL('../src/screens/FollowedRoomsScreen.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    roomsSrc,
+    /const roomChatListProps = useMemo\([\s\S]*?removeClippedSubviews:\s*false,/,
+    'roomChatListProps 必须显式设置 removeClippedSubviews: false',
+  );
+  assert.match(
+    roomsSrc,
+    /const openRoom = useCallback\([\s\S]*?includeFans = false,/,
+    'openRoom 的 includeFans 默认值必须为 false（每次进房默认只看成员）',
+  );
+  assert.doesNotMatch(
+    roomsSrc,
+    /includeFans \? 'idol' : 'all'/,
+    'openRoom 磁盘缓存不得跨作用域回退读取另一 scope',
+  );
+  assert.doesNotMatch(
+    roomsSrc,
+    /\bSpringIconPop\b/,
+    'FollowedRoomsScreen.tsx 列表行不得继续使用 SpringIconPop',
+  );
+  assert.match(
+    roomsSrc,
+    /\} else if \(channelChanged \|\| scopeChanged\) \{/,
+    'openRoom 在同房间切换 scope 重进时必须同步替换消息与分页游标',
+  );
+  assert.match(
+    roomsSrc,
+    /finalHasMore = effectiveCacheSource\.hasMore;\s*qchatHistoryCursorRef\.current = null;/,
+    '缓存重叠覆盖 finalNextTime 时必须清空过期 qchatHistoryCursorRef',
+  );
+  assert.match(
+    roomsSrc,
+    /if \(!usedQChatSource\) \{\s*setFollowedError\(\(prev\) => \(isPocketAuthError\(prev\) \? '' : prev\)\);\s*\}/,
+    '仅 Pocket HTTP 成功时才可清除 401004 followedError 提示',
+  );
+  assert.match(
+    roomsSrc,
+    /\(incBeginTime === 0 \|\| qc\.oldestRawTime > incBeginTime\)/,
+    'refreshRoomMessages 在空作用域被粉丝消息刷满时应允许回退 HTTP 房主接口',
+  );
+
+  const coverToFileSrc = readFileSync(
+    new URL('../src/utils/coverToFile.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(coverToFileSrc, /evictedNames\.has\(name\)/);
+  assert.doesNotMatch(
+    coverToFileSrc,
+    /if\s*\(\s*isR2\s*&&\s*evictedNames\.size\s*>\s*0\s*\)/,
+    'coverToFile 淘汰非 R2 封面时也应同步清理内存 coverDataCache',
+  );
+
+  const videoSnapKt = readFileSync(
+    new URL(
+      '../android/app/src/main/java/com/yk1z/yayamsg/VideoSnapshotModule.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.match(videoSnapKt, /inJustDecodeBounds\s*=\s*true/);
+  assert.match(videoSnapKt, /inSampleSize\s*=\s*sampleSize/);
+
+  const globalFeedSrc = readFileSync(
+    new URL('../src/services/globalRoomFeed.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(globalFeedSrc, /聊天室尚未连接/);
+  assert.match(globalFeedSrc, /聊天室连接已断开/);
+  assert.match(globalFeedSrc, /clearSeedRetryTimer\(\)/);
+  assert.match(
+    globalFeedSrc,
+    /normalizePocketToken\(useSettingsStore\.getState\(\)\.settings\.p48Token\)/,
+  );
+}
 
 console.log('房间消息本地缓存核心逻辑测试通过');

@@ -537,6 +537,8 @@ export default function TripScheduleScreen() {
           data={filteredItems}
           keyExtractor={(it, idx) => String(it.id || it.showId || it.title || idx)}
           renderItem={renderItem}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContent,
             stagePadStyle,

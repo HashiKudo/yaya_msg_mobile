@@ -604,7 +604,7 @@ export default function FlipScreen() {
           ),
         }
       : undefined;
-  const kbHeight = useKeyboardHeight(memberSheetOpen);
+  const kbHeight = useKeyboardHeight(mode === 'send' || memberSheetOpen);
   const { width: winWidth } = useWindowDimensions();
   const listBottomInset = useDockInset(24, false, 'FlipScreen');
   const [playingAnswerKey, setPlayingAnswerKey] = useState('');
@@ -2548,7 +2548,10 @@ export default function FlipScreen() {
           style={pageStyle}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-          contentContainerStyle={{ paddingBottom: listBottomInset }}
+          contentContainerStyle={{
+            paddingBottom:
+              Platform.OS === 'android' && kbHeight > 0 ? kbHeight + 24 : listBottomInset,
+          }}
         >
           {isIos ? (
             <>

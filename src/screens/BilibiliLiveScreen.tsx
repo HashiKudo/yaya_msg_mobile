@@ -51,6 +51,7 @@ import { setLiveImmersiveMode } from '../native/LivePlayer';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { useDockInset } from '../hooks/useDockInset';
+import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { getPageBackground, usePalette, radii, fontFamily } from '../theme';
 import type { Palette } from '../theme/colors';
 import { GlassSurface } from '../components/GlassSurface';
@@ -120,6 +121,7 @@ export default function BilibiliLiveScreen() {
   const duoStageInsets = computeDuoStageInsets(duo, dockVisible);
   const showToast = useUiStore((s) => s.showToast);
   const bottomInset = useDockInset(24, false, 'BilibiliLiveScreen');
+  const insets = useSafeAreaInsets();
   const [rooms, setRooms] = useState<BilibiliLiveRoom[]>([]);
   const [activeOpenLives, setActiveOpenLives] = useState<ActiveOpenLiveItem[]>([]);
   const [candidates, setCandidates] = useState<any[]>([]);
@@ -1086,6 +1088,20 @@ export default function BilibiliLiveScreen() {
   if ((paramRoomId || paramOpenLiveId) && !streamUrl && !fetchError) {
     return (
       <View style={styles.playerPage}>
+        <ScalePressable
+          onPress={closePlayer}
+          pressedScale={0.92}
+          activeOpacity={0.82}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel={t('返回')}
+          style={[
+            styles.startingBackBtn,
+            { top: Math.max(insets.top + 10, 18), left: Math.max(insets.left + 12, 14) },
+          ]}
+        >
+          <MaterialCommunityIcons name="arrow-left" size={22} color="#FFFFFF" />
+        </ScalePressable>
         <View style={styles.startingWrap}>
           <ActivityIndicator color="#ffffff" size="large" />
           <Text style={styles.startingText}>{t('正在进入直播间…')}</Text>
@@ -1243,6 +1259,9 @@ export default function BilibiliLiveScreen() {
         <PerfFlatList
           data={filteredRooms}
           keyExtractor={(item, index) => item.roomId || String(index)}
+          extraData={loading}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.list, { paddingBottom: bottomInset }]}
           refreshControl={
             <RefreshControl
@@ -1269,14 +1288,16 @@ export default function BilibiliLiveScreen() {
               <ScalePressable
                 activeOpacity={0.85}
                 pressedScale={0.97}
-                onPress={() =>
+                disabled={loading}
+                onPress={() => {
+                  if (loading) return;
                   void startWatch(item, {
                     openLiveId: pocketItem?.liveId,
                     source: biliLive ? 'bilibili' : pocketItem ? 'pocket' : 'bilibili',
                     title: pocketItem?.title || info?.title || item.name,
                     cover: coverUri,
-                  })
-                }
+                  });
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={roomLabel}
               >
@@ -1367,6 +1388,17 @@ const styles = StyleSheet.create({
   },
   retryBtnText: { fontSize: 13, fontFamily: fontFamily.system, fontWeight: '800' },
   playerPage: { flex: 1, backgroundColor: '#000' },
+  startingBackBtn: {
+    position: 'absolute',
+    zIndex: 32,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   startingWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 },
   startingText: { color: 'rgba(255,255,255,0.75)', fontSize: 13, fontWeight: '600' },
   qualityHintWrap: {

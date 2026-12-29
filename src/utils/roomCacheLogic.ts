@@ -167,6 +167,9 @@ export interface MergeRoomMessagesOptions {
   deletedIds?: Iterable<string>;
   isTopRefresh?: boolean;
   pageLimit?: number;
+  sourceTruncated?: boolean;
+  incomingWindowOldestMs?: number;
+  cachedContiguousNewestMs?: number;
   maxPerRoom?: number;
 }
 
@@ -175,7 +178,15 @@ export function mergeIncrementalRoomMessages<T extends RoomMessageWire>(
   incoming: T[],
   opts: MergeRoomMessagesOptions = {},
 ): { messages: T[]; hasGap: boolean } {
-  const { deletedIds = [], isTopRefresh = false, pageLimit = 20, maxPerRoom = 500 } = opts;
+  const {
+    deletedIds = [],
+    isTopRefresh = false,
+    pageLimit = 20,
+    sourceTruncated,
+    incomingWindowOldestMs,
+    cachedContiguousNewestMs,
+    maxPerRoom = 500,
+  } = opts;
 
   const delSet = new Set<string>(deletedIds);
   const cleanCached: T[] = [];
@@ -210,21 +221,60 @@ export function mergeIncrementalRoomMessages<T extends RoomMessageWire>(
   }
 
   let hasGap = false;
-  if (isTopRefresh && cleanCached.length > 0 && filteredIncoming.length >= pageLimit) {
+  const mayHaveGap =
+    typeof sourceTruncated === 'boolean' ? sourceTruncated : filteredIncoming.length >= pageLimit;
+  if (isTopRefresh && cleanCached.length > 0 && mayHaveGap) {
     const incomingIds = new Set<string>();
+    let oldestIncoming = Infinity;
     for (const m of filteredIncoming) {
       const k = roomMessageStableKey(m);
       if (k) incomingIds.add(k);
       for (const id of collectStableIds(m)) incomingIds.add(id);
+      const ts = extractRoomMessageTimeMs(m);
+      if (ts > 0 && ts < oldestIncoming) oldestIncoming = ts;
     }
-    const overlaps = cleanCached.some((m) => matchesIdSet(m, incomingIds));
-    if (!overlaps) {
-      const oldestIncoming = Math.min(
-        ...filteredIncoming.map((m) => extractRoomMessageTimeMs(m) || Infinity),
-      );
-      const newestCached = extractRoomMessageTimeMs(cleanCached[0]);
-      if (Number.isFinite(oldestIncoming) && newestCached > 0 && oldestIncoming > newestCached) {
-        hasGap = true;
+    const normalizedWindowOldest = toEpochMs(incomingWindowOldestMs);
+    const windowFloor = normalizedWindowOldest > 0 ? normalizedWindowOldest : oldestIncoming;
+
+    if (Number.isFinite(windowFloor) && windowFloor > 0) {
+      const overlaps = cleanCached.some((m) => matchesIdSet(m, incomingIds));
+      const hasOlderCached = cleanCached.some((m) => {
+        const ts = extractRoomMessageTimeMs(m);
+        return ts > 0 && ts < windowFloor;
+      });
+      const normalizedContiguousNewest = toEpochMs(cachedContiguousNewestMs);
+
+      if (normalizedContiguousNewest > 0) {
+        if (windowFloor > normalizedContiguousNewest && (!overlaps || hasOlderCached)) {
+          hasGap = true;
+        }
+      } else if (!overlaps) {
+        const newestCached = Math.max(...cleanCached.map((m) => extractRoomMessageTimeMs(m) || 0));
+        if (newestCached > 0 && windowFloor > newestCached) {
+          hasGap = true;
+        }
+      } else if (hasOlderCached) {
+        const cachedIds = new Set<string>();
+        let newestUnmatchedCached = 0;
+        for (const m of cleanCached) {
+          const k = roomMessageStableKey(m);
+          if (k) cachedIds.add(k);
+          for (const id of collectStableIds(m)) cachedIds.add(id);
+          if (!matchesIdSet(m, incomingIds)) {
+            const ts = extractRoomMessageTimeMs(m);
+            if (ts > newestUnmatchedCached) newestUnmatchedCached = ts;
+          }
+        }
+        const bottomIncomingMatchesCache =
+          Number.isFinite(oldestIncoming) &&
+          filteredIncoming.some(
+            (m) => extractRoomMessageTimeMs(m) === oldestIncoming && matchesIdSet(m, cachedIds),
+          );
+        const coveredByWindow = newestUnmatchedCached > 0 && windowFloor <= newestUnmatchedCached;
+        const bridgedAtBottom = bottomIncomingMatchesCache && windowFloor >= oldestIncoming;
+        if (!coveredByWindow && !bridgedAtBottom) {
+          hasGap = true;
+        }
       }
     }
   }

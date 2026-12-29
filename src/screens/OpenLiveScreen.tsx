@@ -8,7 +8,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
@@ -811,6 +810,23 @@ export default function OpenLiveScreen() {
     );
   }, [filtered.length, hasMore, loadingMore, palette.labelTertiary, palette.tint, query, t]);
 
+  const playerExtraActions = useMemo(
+    () =>
+      playing
+        ? [
+            {
+              key: 'externalOpen',
+              icon: 'open-in-new',
+              label: t('外部打开'),
+              onPress: () => {
+                void Linking.openURL(String(playing.url || '')).catch(() => {});
+              },
+            },
+          ]
+        : [],
+    [playing, t],
+  );
+
   if (playing) {
     return (
       <View style={styles.playerPage}>
@@ -818,17 +834,10 @@ export default function OpenLiveScreen() {
           source={{ kind: 'vod', url: playing.url, headers: buildPocketHeaders() }}
           meta={{ title: playing.title }}
           features={{ kernelSwitch: true, rate: true }}
+          extraActions={playerExtraActions}
           onClose={() => setPlaying(null)}
           persistent
-        >
-          <TouchableOpacity
-            activeOpacity={0.7}
-            style={[styles.externalBtn, { backgroundColor: palette.tint }]}
-            onPress={() => Linking.openURL(String(playing.url || '')).catch(() => {})}
-          >
-            <Text style={[styles.externalText, { color: palette.onTint }]}>{t('外部打开')}</Text>
-          </TouchableOpacity>
-        </PlayerScreen>
+        />
       </View>
     );
   }
@@ -869,6 +878,8 @@ export default function OpenLiveScreen() {
           data={filtered}
           keyExtractor={keyExtractor}
           contentContainerStyle={[styles.list, { paddingBottom: listBottomInset }]}
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardShouldPersistTaps="handled"
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={7}
@@ -1121,15 +1132,6 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   playerPage: { flex: 1, backgroundColor: '#000000' },
-  externalBtn: {
-    margin: 16,
-    minHeight: 44,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  externalText: { fontSize: 14, fontFamily: fontFamily.system, fontWeight: '800' },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end' },
   participantsSheetOuterIos: {
     width: '100%',

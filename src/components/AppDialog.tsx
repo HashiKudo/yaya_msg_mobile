@@ -1,11 +1,20 @@
 import React from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { GlassBackdropProvider } from './GlassBackdropContext';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from './DockPortal';
 import { fontFamily, usePalette } from '../theme';
-import { useI18n } from '../i18n';
+import { translate, useI18n } from '../i18n';
 import { SquircleView } from './SquircleView';
 
 export type DialogButtonStyle = 'default' | 'cancel' | 'destructive';
@@ -30,7 +39,7 @@ export function showDialog(title: string, message?: string, buttons?: DialogButt
   current = {
     title: String(title || ''),
     message: message ? String(message) : undefined,
-    buttons: buttons && buttons.length ? buttons : [{ text: '好的', style: 'cancel' }],
+    buttons: buttons && buttons.length ? buttons : [{ text: translate('好的'), style: 'cancel' }],
   };
   notify();
 }
@@ -114,7 +123,12 @@ export function AppDialogHost() {
                         style={styles.iosPanel}
                       >
                         <GlassBackdropProvider>
-                          <View style={[styles.body, styles.iosBody]}>
+                          <ScrollView
+                            style={styles.bodyScroll}
+                            contentContainerStyle={[styles.body, styles.iosBody]}
+                            bounces={false}
+                            showsVerticalScrollIndicator
+                          >
                             <Text
                               style={[styles.title, styles.iosTitleLeft, { color: palette.label }]}
                               numberOfLines={2}
@@ -132,7 +146,7 @@ export function AppDialogHost() {
                                 {state.message}
                               </Text>
                             ) : null}
-                          </View>
+                          </ScrollView>
                           <View style={[styles.iosActions, isRow && styles.iosActionsRow]}>
                             {buttons.map((btn, i) => {
                               const danger = btn.style === 'destructive';
@@ -202,7 +216,12 @@ export function AppDialogHost() {
                           },
                         ]}
                       >
-                        <View style={styles.body}>
+                        <ScrollView
+                          style={styles.bodyScroll}
+                          contentContainerStyle={styles.body}
+                          bounces={false}
+                          showsVerticalScrollIndicator
+                        >
                           <Text style={[styles.title, { color: palette.label }]} numberOfLines={2}>
                             {state.title}
                           </Text>
@@ -211,7 +230,7 @@ export function AppDialogHost() {
                               {state.message}
                             </Text>
                           ) : null}
-                        </View>
+                        </ScrollView>
                         <View
                           style={[
                             styles.actions,
@@ -287,6 +306,7 @@ const styles = StyleSheet.create({
   iosShadow: {
     width: '100%',
     maxWidth: 360,
+    maxHeight: '80%',
     borderRadius: 28,
     borderCurve: 'continuous',
     shadowOffset: { width: 0, height: 14 },
@@ -295,12 +315,14 @@ const styles = StyleSheet.create({
   },
   iosPanel: {
     width: '100%',
+    maxHeight: '100%',
     overflow: 'visible',
   },
   iosActions: {
     paddingHorizontal: 16,
     paddingBottom: 16,
     gap: 8,
+    flexShrink: 0,
   },
   iosActionsRow: {
     flexDirection: 'row',
@@ -338,16 +360,19 @@ const styles = StyleSheet.create({
   panelShadow: {
     width: '100%',
     maxWidth: 360,
+    maxHeight: '80%',
     borderRadius: 24,
     borderCurve: 'continuous',
   },
   panel: {
     width: '100%',
+    maxHeight: '100%',
     borderRadius: 24,
     borderCurve: 'continuous',
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
+  bodyScroll: { flexGrow: 0, flexShrink: 1 },
   body: { paddingHorizontal: 20, paddingTop: 22, paddingBottom: 18 },
   title: {
     fontSize: 17,
@@ -363,7 +388,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
   },
-  actions: { borderTopWidth: StyleSheet.hairlineWidth },
+  actions: { borderTopWidth: StyleSheet.hairlineWidth, flexShrink: 0 },
   actionsRow: { flexDirection: 'row' },
   btn: {
     minHeight: 48,

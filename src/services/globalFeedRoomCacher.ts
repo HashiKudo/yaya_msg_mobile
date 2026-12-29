@@ -1,6 +1,6 @@
 import pocketApi from '../api/pocket48';
 import { fetchQChatRoomHistory } from './pocketNim/qchat';
-import { mutateCachedRoomMessages } from './roomMessageCache';
+import { mutateCachedRoomMessages, readCachedRoomMessages } from './roomMessageCache';
 import { unwrapList } from '../utils/data';
 import { logInfo } from '../utils/runtimeLog';
 import type { Member, RoomMessage, RoomMessageWire } from '../types';
@@ -134,6 +134,12 @@ async function syncSingleFollowedRoom(
   let sorted: RoomMessage[] = [];
   let freshNextTime = 0;
   let usedQChat = false;
+  let sourceTruncated = false;
+  let rawWindowOldestMs = 0;
+
+  const existingSnapshot = await readCachedRoomMessages(token, channelId, 'idol').catch(() => null);
+  if (queueGeneration !== startGen || readCurrentToken() !== token) return;
+  const cachedContiguousMs = Number(existingSnapshot?.contiguousNewestMs || 0);
 
   if (isValidQChatIdPair(cleanSid, channelId)) {
     try {
@@ -157,7 +163,9 @@ async function syncSingleFollowedRoom(
       let matchedRoom: Member | undefined;
       let fallbackByMid: Member | undefined;
       for (const m of members) {
-        const ids = [m.id, m.userId, m.memberId].map((v) => String(v || '').trim()).filter(Boolean);
+        const ids = [m.id, m.userId, m.memberId, m.accId, m.account]
+          .map((v) => String(v || '').trim())
+          .filter((v) => v && v !== '0');
         for (const id of ids) allMemberIds.add(id);
         if (
           !matchedRoom &&
@@ -171,20 +179,37 @@ async function syncSingleFollowedRoom(
       }
       if (!matchedRoom) matchedRoom = fallbackByMid;
       if (matchedRoom) {
-        const matchedIds = [matchedRoom.id, matchedRoom.userId, matchedRoom.memberId]
+        const matchedIds = [
+          matchedRoom.id,
+          matchedRoom.userId,
+          matchedRoom.memberId,
+          matchedRoom.accId,
+          matchedRoom.account,
+        ]
           .map((v) => String(v || '').trim())
-          .filter(Boolean);
+          .filter((v) => v && v !== '0');
         for (const id of matchedIds) ownerIds.add(id);
       }
       const fallbackRoom = matchedRoom || ({} as Member);
       const memberOnly = visible.filter((m) =>
         isQChatMemberMessage(m as RoomMessageWire, ownerIds, allMemberIds, fallbackRoom),
       );
-      if (!memberOnly.length) return;
-      sorted = tagChannel(sortMessagesNewestFirst(memberOnly), channelId);
       const oldest = rawList[rawList.length - 1];
-      const oldestTs = Number(oldest?.time || 0) || getMessageTime(sorted[sorted.length - 1]);
-      freshNextTime = rawList.length >= 40 && oldestTs > 0 ? oldestTs : 0;
+      const oldestTs =
+        Number(oldest?.time || 0) || getMessageTime(memberOnly[memberOnly.length - 1]);
+      const qchatTruncated = rawList.length >= 40 && oldestTs > 0;
+      const sparseOrUnbridged =
+        qchatTruncated &&
+        (memberOnly.length < 12 || (cachedContiguousMs > 0 && oldestTs > cachedContiguousMs));
+      if (!memberOnly.length || sparseOrUnbridged) {
+        // 40 条原始 QChat 消息被粉丝刷满截断且成员消息稀疏或未衔接旧连续水位时，回退口袋官方房主接口避免吞中间消息
+        usedQChat = false;
+      } else {
+        sorted = tagChannel(sortMessagesNewestFirst(memberOnly), channelId);
+        rawWindowOldestMs = oldestTs;
+        freshNextTime = qchatTruncated ? oldestTs : 0;
+        sourceTruncated = qchatTruncated;
+      }
     } catch {
       // QChat 不可用时回退 HTTP
       usedQChat = false;
@@ -216,9 +241,12 @@ async function syncSingleFollowedRoom(
 
     sorted = tagChannel(sortMessagesNewestFirst(visible), channelId);
     freshNextTime = getNextTime(res, sorted);
+    sourceTruncated = freshNextTime > 0;
+    rawWindowOldestMs = 0;
   }
 
   if (queueGeneration !== startGen || readCurrentToken() !== token) return;
+  const fetchedNewestMs = sorted.length ? getMessageTime(sorted[0]) : 0;
   await mutateCachedRoomMessages(token, channelId, 'idol', limitMb, (existing) => {
     const existingMsgs = (existing?.messages || []) as RoomMessageWire[];
     const { messages: merged, hasGap } = mergeIncrementalRoomMessages(
@@ -227,6 +255,9 @@ async function syncSingleFollowedRoom(
       {
         isTopRefresh: true,
         pageLimit: usedQChat ? 40 : 20,
+        sourceTruncated,
+        incomingWindowOldestMs: usedQChat && rawWindowOldestMs > 0 ? rawWindowOldestMs : undefined,
+        cachedContiguousNewestMs: existing?.contiguousNewestMs,
         maxPerRoom: 400,
       },
     );
@@ -237,10 +268,13 @@ async function syncSingleFollowedRoom(
       !hasGap && existing && typeof existing.hasMore === 'boolean'
         ? existing.hasMore
         : freshNextTime > 0;
+    const prevContig = Number(existing?.contiguousNewestMs || 0);
+    const contiguousNewestMs = hasGap ? fetchedNewestMs : Math.max(prevContig, fetchedNewestMs);
     return {
       memberId: memberId || existing?.memberId,
       nextTime,
       hasMore,
+      contiguousNewestMs: contiguousNewestMs > 0 ? contiguousNewestMs : undefined,
       messages: merged,
       previewMsg: merged[0] || null,
       previewIsIdol: Boolean(merged[0]),

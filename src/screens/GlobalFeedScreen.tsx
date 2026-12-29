@@ -32,13 +32,13 @@ import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useMemberStore, useSettingsStore, useUiStore } from '../store';
 import { usePalette, fontFamily, radii, spacing } from '../theme';
 import { useI18n } from '../i18n';
-import pocketApi from '../api/pocket48';
 import {
   fetchFollowedIdsShared,
   hydrateFollowedIdsShared,
   subscribeFollowedIds,
 } from '../services/pocketSharedData';
 import {
+  backfillFollowedGlobalFeedFromQChat,
   clearGlobalFeedHistory,
   formatFeedRealName,
   getGlobalFeedSnapshot,
@@ -48,21 +48,25 @@ import {
   retainGlobalRoomFeed,
   subscribeGlobalRoomFeed,
   subscribeGlobalRoomFeedRealtime,
-  type GlobalFeedItem,
   type GlobalFeedSnapshot,
 } from '../services/globalRoomFeed';
 import { enqueueGlobalFeedRoomCache } from '../services/globalFeedRoomCacher';
 import { collectMemberCandidateIds, useRoomGroupsStore } from '../services/roomGroups';
+import {
+  buildActiveGlobalFeedGroups,
+  buildActiveTeamsForGroup,
+  enrichGlobalFeedItem,
+  matchesGlobalFeedGroupAndTeam,
+  matchesGlobalFeedMsgType,
+  resolveGlobalFeedGroupTag,
+  type EnrichedGlobalFeedItem,
+  type GlobalFeedMsgTypeFilterKey,
+} from '../utils/globalFeedFilter';
 import { resolveTeamBadgeColors } from '../utils/members';
 
-const FALLBACK_GROUPS = ['SNH48', 'GNZ48', 'BEJ48', 'CKG48', 'CGT48'];
+type MsgTypeFilterKey = GlobalFeedMsgTypeFilterKey;
 
-type MsgTypeFilterKey = 'all' | 'text' | 'image' | 'voice' | 'flip' | 'live';
-
-type EnrichedFeedItem = GlobalFeedItem & {
-  displayName: string;
-  roomKind?: 'big' | 'small';
-};
+type EnrichedFeedItem = EnrichedGlobalFeedItem;
 
 type FeedListRow =
   | { kind: 'section'; key: string; label: string; count: number }
@@ -70,7 +74,8 @@ type FeedListRow =
 
 interface SavedFeedUiState {
   scope: 'all' | 'followed';
-  selectedTab: string;
+  selectedGroup: string;
+  selectedTeam: string;
   selectedRoomGroupId: string;
   msgTypeFilter: MsgTypeFilterKey;
   keyword: string;
@@ -80,7 +85,8 @@ interface SavedFeedUiState {
 
 const savedFeedUiState: SavedFeedUiState = {
   scope: 'all',
-  selectedTab: 'ALL',
+  selectedGroup: 'ALL',
+  selectedTeam: 'ALL',
   selectedRoomGroupId: 'ALL',
   msgTypeFilter: 'all',
   keyword: '',
@@ -137,32 +143,6 @@ function getDateSectionMeta(
   const da = String(day).padStart(2, '0');
   const label = y === now.getFullYear() ? `${mo}-${da}` : `${y}-${mo}-${da}`;
   return { key: `${y}-${mo}-${da}`, label };
-}
-
-function resolveGroupTag(item: GlobalFeedItem): string {
-  if (item.groupName) return item.groupName.toUpperCase();
-  const prefix = item.starName.split('-')[0]?.trim().toUpperCase() || '';
-  if (/^(SNH48|GNZ48|BEJ48|CKG48|CGT48|SHY48)$/.test(prefix)) return prefix;
-  return '';
-}
-
-function matchesMsgTypeFilter(msgType: number, filter: MsgTypeFilterKey): boolean {
-  switch (filter) {
-    case 'all':
-      return true;
-    case 'text':
-      return msgType === 0 || msgType === 5 || msgType === 7;
-    case 'image':
-      return msgType === 1;
-    case 'voice':
-      return msgType === 2;
-    case 'flip':
-      return msgType === 4;
-    case 'live':
-      return msgType === 6;
-    default:
-      return true;
-  }
 }
 
 function resolveMsgTypeBadge(
@@ -258,8 +238,11 @@ export default function GlobalFeedScreen() {
   const [scope, setScope] = useState<'all' | 'followed'>(() =>
     savedFeedUiState.active ? savedFeedUiState.scope : 'all',
   );
-  const [selectedTab, setSelectedTab] = useState<string>(() =>
-    savedFeedUiState.active ? savedFeedUiState.selectedTab : 'ALL',
+  const [selectedGroup, setSelectedGroup] = useState<string>(() =>
+    savedFeedUiState.active ? savedFeedUiState.selectedGroup : 'ALL',
+  );
+  const [selectedTeam, setSelectedTeam] = useState<string>(() =>
+    savedFeedUiState.active ? savedFeedUiState.selectedTeam : 'ALL',
   );
   const [selectedRoomGroupId, setSelectedRoomGroupId] = useState<string>(() =>
     savedFeedUiState.active ? savedFeedUiState.selectedRoomGroupId : 'ALL',
@@ -276,9 +259,14 @@ export default function GlobalFeedScreen() {
   const hasUserScrolledRef = useRef(false);
   const lastAutoLoadAtRef = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [qchatLoadingMore, setQchatLoadingMore] = useState(false);
   const [followedSet, setFollowedSet] = useState<Set<string>>(() => new Set());
-  const [groupTabs, setGroupTabs] = useState<string[]>(FALLBACK_GROUPS);
   const [unseenCount, setUnseenCount] = useState(0);
+  const activeGroupTabs = useMemo(() => buildActiveGlobalFeedGroups(members), [members]);
+  const activeTeamTabs = useMemo(
+    () => buildActiveTeamsForGroup(selectedGroup, members),
+    [members, selectedGroup],
+  );
   const roomGroups = useRoomGroupsStore((s) => s.groups);
   const roomGroupsLoaded = useRoomGroupsStore((s) => s.loaded);
   const scrollOffsetRef = useRef(savedFeedUiState.active ? savedFeedUiState.scrollOffset : 0);
@@ -320,7 +308,8 @@ export default function GlobalFeedScreen() {
   const isScrolledDownRef = useRef(false);
   const filterStateRef = useRef({
     scope,
-    selectedTab,
+    selectedGroup,
+    selectedTeam,
     selectedRoomGroupMemberSet,
     memberById,
     msgTypeFilter,
@@ -329,7 +318,8 @@ export default function GlobalFeedScreen() {
   });
   filterStateRef.current = {
     scope,
-    selectedTab,
+    selectedGroup,
+    selectedTeam,
     selectedRoomGroupMemberSet,
     memberById,
     msgTypeFilter,
@@ -381,6 +371,15 @@ export default function GlobalFeedScreen() {
     }
   }, [roomGroups, roomGroupsLoaded, selectedRoomGroupId]);
 
+  useEffect(() => {
+    if (selectedGroup !== 'ALL' && !activeGroupTabs.includes(selectedGroup)) {
+      setSelectedGroup('ALL');
+      setSelectedTeam('ALL');
+    } else if (selectedTeam !== 'ALL' && !activeTeamTabs.includes(selectedTeam)) {
+      setSelectedTeam('ALL');
+    }
+  }, [activeGroupTabs, activeTeamTabs, selectedGroup, selectedTeam]);
+
   const filterMountedRef = useRef(false);
   useEffect(() => {
     if (!filterMountedRef.current) {
@@ -390,7 +389,12 @@ export default function GlobalFeedScreen() {
     setUnseenCount(0);
     isScrolledDownRef.current = false;
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, [scope, selectedTab, selectedRoomGroupId, msgTypeFilter]);
+  }, [scope, selectedGroup, selectedTeam, selectedRoomGroupId, msgTypeFilter]);
+
+  useEffect(() => {
+    if (scope !== 'followed' || !p48Token || followedSet.size === 0) return;
+    void backfillFollowedGlobalFeedFromQChat(followedSet);
+  }, [followedSet, p48Token, scope]);
 
   useEffect(() => {
     const unsubSnap = subscribeGlobalRoomFeed(setSnapshot);
@@ -442,12 +446,16 @@ export default function GlobalFeedScreen() {
       }
 
       if (!isScrolledDownRef.current) return;
+      const enriched = enrichGlobalFeedItem(item, rt, formatFeedRealName, inferFeedMsgType);
       const cur = filterStateRef.current;
-      if (cur.scope === 'followed' && (!item.memberId || !cur.followedSet.has(item.memberId))) {
+      if (
+        cur.scope === 'followed' &&
+        (!enriched.memberId || !cur.followedSet.has(enriched.memberId))
+      ) {
         return;
       }
       if (cur.selectedRoomGroupMemberSet) {
-        const mid = item.memberId ? String(item.memberId) : '';
+        const mid = enriched.memberId ? String(enriched.memberId) : '';
         const m = mid ? cur.memberById.get(mid) : undefined;
         const matched =
           (mid && cur.selectedRoomGroupMemberSet.has(mid)) ||
@@ -457,26 +465,19 @@ export default function GlobalFeedScreen() {
             ));
         if (!matched) return;
       }
-      if (cur.selectedTab !== 'ALL') {
-        const grp = resolveGroupTag(item);
-        const tabUpper = cur.selectedTab.toUpperCase();
-        const teamUpper = String(item.team || '').toUpperCase();
-        const starUpper = item.starName.toUpperCase();
-        if (
-          grp !== tabUpper &&
-          !teamUpper.includes(tabUpper) &&
-          !starUpper.startsWith(`${tabUpper}-`)
-        ) {
-          return;
-        }
+      if (
+        (cur.selectedGroup !== 'ALL' || cur.selectedTeam !== 'ALL') &&
+        !matchesGlobalFeedGroupAndTeam(enriched, cur.selectedGroup, cur.selectedTeam)
+      ) {
+        return;
       }
-      const effectiveMsgType = inferFeedMsgType(item.msgType, item.msg);
-      if (!matchesMsgTypeFilter(effectiveMsgType, cur.msgTypeFilter)) {
+      if (!matchesGlobalFeedMsgType(enriched.msgType, cur.msgTypeFilter)) {
         return;
       }
       const kw = cur.keyword.trim().toLowerCase();
       if (kw) {
-        const hay = `${item.starName} ${item.team || ''} ${item.msg}`.toLowerCase();
+        const hay =
+          `${enriched.displayName} ${enriched.starName} ${enriched.team || ''} ${enriched.msg}`.toLowerCase();
         if (!hay.includes(kw)) return;
       }
       setUnseenCount((prev) => prev + 1);
@@ -562,64 +563,11 @@ export default function GlobalFeedScreen() {
     };
   }, [p48Token]);
 
-  useEffect(() => {
-    let alive = true;
-    pocketApi
-      .getTeamTabList()
-      .then((res: any) => {
-        if (!alive) return;
-        const root = res?.content ?? res?.data ?? {};
-        const list = Array.isArray(root?.serverTabList) ? root.serverTabList : [];
-        const names = list
-          .map((item: any) => String(item?.tabName || '').trim())
-          .filter((n: string) => Boolean(n) && n !== '全部' && n !== '推荐');
-        if (names.length) {
-          setGroupTabs(Array.from(new Set(names)));
-        }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-
   const enrichedItems = useMemo<EnrichedFeedItem[]>(() => {
-    return snapshot.items.map((item) => {
-      const m =
-        (item.memberId ? memberById.get(String(item.memberId)) : undefined) ||
-        (item.channelId ? memberByChannelId.get(String(item.channelId)) : undefined) ||
-        (item.serverId ? memberByServerId.get(String(item.serverId)) : undefined);
-      const cid = String(item.channelId || '').trim();
-      const isSmall = Boolean(
-        m && cid && String(m.yklzId || '') === cid && String(m.channelId || '') !== cid,
-      );
-      const isBig = Boolean(m && cid && String(m.channelId || '') === cid);
-      const displayName =
-        formatFeedRealName(m?.ownerName) ||
-        formatFeedRealName(item.memberName) ||
-        formatFeedRealName(item.starName) ||
-        item.starName ||
-        '';
-      const resolvedMsgType = inferFeedMsgType(item.msgType, item.msg);
-      if (!m) {
-        return {
-          ...item,
-          msgType: resolvedMsgType,
-          displayName,
-        };
-      }
-      return {
-        ...item,
-        msgType: resolvedMsgType,
-        memberId: item.memberId || (m.id ? String(m.id) : undefined),
-        displayName,
-        roomKind: isSmall ? 'small' : isBig ? 'big' : undefined,
-        avatar: item.avatar || m.avatar,
-        team: item.team || m.team,
-        groupName: item.groupName || m.groupName,
-        teamColor: item.teamColor || m.teamColor || m.groupColor,
-      };
-    });
+    const lookup = { memberById, memberByChannelId, memberByServerId };
+    return snapshot.items.map((item) =>
+      enrichGlobalFeedItem(item, lookup, formatFeedRealName, inferFeedMsgType),
+    );
   }, [memberByChannelId, memberById, memberByServerId, snapshot.items]);
 
   const filteredItems = useMemo(() => {
@@ -639,20 +587,13 @@ export default function GlobalFeedScreen() {
             ));
         if (!matched) return false;
       }
-      if (selectedTab !== 'ALL') {
-        const grp = resolveGroupTag(item);
-        const tabUpper = selectedTab.toUpperCase();
-        const teamUpper = String(item.team || '').toUpperCase();
-        const starUpper = item.starName.toUpperCase();
-        if (
-          grp !== tabUpper &&
-          !teamUpper.includes(tabUpper) &&
-          !starUpper.startsWith(`${tabUpper}-`)
-        ) {
-          return false;
-        }
+      if (
+        (selectedGroup !== 'ALL' || selectedTeam !== 'ALL') &&
+        !matchesGlobalFeedGroupAndTeam(item, selectedGroup, selectedTeam)
+      ) {
+        return false;
       }
-      if (!matchesMsgTypeFilter(item.msgType, msgTypeFilter)) {
+      if (!matchesGlobalFeedMsgType(item.msgType, msgTypeFilter)) {
         return false;
       }
       if (kw) {
@@ -669,8 +610,9 @@ export default function GlobalFeedScreen() {
     memberById,
     msgTypeFilter,
     scope,
+    selectedGroup,
     selectedRoomGroupMemberSet,
-    selectedTab,
+    selectedTeam,
   ]);
 
   const feedRows = useMemo<FeedListRow[]>(() => {
@@ -709,15 +651,41 @@ export default function GlobalFeedScreen() {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await refreshGlobalRoomFeed();
-      setUnseenCount(0);
+      const wantQChatBackfill = Boolean(p48Token && followedSet.size > 0);
+      if (scope === 'followed' && wantQChatBackfill) {
+        const [feedRes, qchatRes] = await Promise.allSettled([
+          refreshGlobalRoomFeed(),
+          backfillFollowedGlobalFeedFromQChat(followedSet, { force: true }),
+        ]);
+        setUnseenCount(0);
+        const qchatOk = qchatRes.status === 'fulfilled';
+        if (feedRes.status === 'rejected' && !qchatOk) {
+          throw feedRes.reason;
+        }
+        return;
+      }
+      try {
+        await refreshGlobalRoomFeed();
+        setUnseenCount(0);
+      } catch (err) {
+        if (wantQChatBackfill) {
+          const added = await backfillFollowedGlobalFeedFromQChat(followedSet, {
+            force: true,
+          }).catch(() => 0);
+          if (added > 0) {
+            setUnseenCount(0);
+            return;
+          }
+        }
+        throw err;
+      }
     } catch (err: any) {
       const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
       showToast(msg ? t('加载失败：{msg}', { msg }) : t('加载失败，请稍后重试'));
     } finally {
       setRefreshing(false);
     }
-  }, [showToast, t]);
+  }, [followedSet, p48Token, scope, showToast, t]);
 
   const handleConfirmClear = useCallback(() => {
     showDialog(t('清除缓存'), undefined, [
@@ -745,12 +713,29 @@ export default function GlobalFeedScreen() {
     scope !== 'all' ||
     selectedRoomGroupId !== 'ALL' ||
     msgTypeFilter !== 'all' ||
-    selectedTab !== 'ALL' ||
+    selectedGroup !== 'ALL' ||
+    selectedTeam !== 'ALL' ||
     keyword.trim().length > 0;
+
+  const hasSearchOrFilter =
+    selectedRoomGroupId !== 'ALL' ||
+    msgTypeFilter !== 'all' ||
+    selectedGroup !== 'ALL' ||
+    selectedTeam !== 'ALL' ||
+    keyword.trim().length > 0;
+
+  const handleResetFilters = useCallback(() => {
+    setSelectedGroup('ALL');
+    setSelectedTeam('ALL');
+    setSelectedRoomGroupId('ALL');
+    setMsgTypeFilter('all');
+    setKeyword('');
+    setSearchOpen(false);
+  }, []);
 
   useEffect(() => {
     hasUserScrolledRef.current = false;
-  }, [scope, selectedRoomGroupId, msgTypeFilter, selectedTab, keyword]);
+  }, [scope, selectedRoomGroupId, msgTypeFilter, selectedGroup, selectedTeam, keyword]);
 
   const handleListScrollBeginDrag = useCallback(() => {
     hasUserScrolledRef.current = true;
@@ -767,15 +752,53 @@ export default function GlobalFeedScreen() {
   }, []);
 
   const handleManualLoadMore = useCallback(() => {
-    if (
-      snapshot.hasMoreHistory &&
-      !snapshot.loadingMore &&
-      snapshot.status === 'connected' &&
-      filteredItems.length > 0
-    ) {
-      void loadMoreGlobalRoomFeedHistory();
+    if (snapshot.loadingMore || qchatLoadingMore) return;
+    if (snapshot.hasMoreHistory && snapshot.status === 'connected' && snapshot.items.length > 0) {
+      void loadMoreGlobalRoomFeedHistory().then((added) => {
+        if (added === 0 && scope === 'followed' && p48Token && followedSet.size > 0) {
+          let oldestFollowed = 0;
+          for (const it of filteredItems) {
+            if (it.time > 0 && (oldestFollowed === 0 || it.time < oldestFollowed)) {
+              oldestFollowed = it.time;
+            }
+          }
+          if (oldestFollowed > 0) {
+            setQchatLoadingMore(true);
+            void backfillFollowedGlobalFeedFromQChat(followedSet, {
+              force: true,
+              beforeTime: oldestFollowed,
+            }).finally(() => setQchatLoadingMore(false));
+          }
+        }
+      });
+      return;
     }
-  }, [filteredItems.length, snapshot.hasMoreHistory, snapshot.loadingMore, snapshot.status]);
+    if (scope === 'followed' && p48Token && followedSet.size > 0 && filteredItems.length > 0) {
+      let oldestFollowed = 0;
+      for (const it of filteredItems) {
+        if (it.time > 0 && (oldestFollowed === 0 || it.time < oldestFollowed)) {
+          oldestFollowed = it.time;
+        }
+      }
+      if (oldestFollowed > 0) {
+        setQchatLoadingMore(true);
+        void backfillFollowedGlobalFeedFromQChat(followedSet, {
+          force: true,
+          beforeTime: oldestFollowed,
+        }).finally(() => setQchatLoadingMore(false));
+      }
+    }
+  }, [
+    filteredItems,
+    followedSet,
+    p48Token,
+    qchatLoadingMore,
+    scope,
+    snapshot.hasMoreHistory,
+    snapshot.items.length,
+    snapshot.loadingMore,
+    snapshot.status,
+  ]);
 
   const handleEndReached = useCallback(() => {
     // When any filter is active, avoid auto-looping onEndReached when matching items
@@ -785,9 +808,9 @@ export default function GlobalFeedScreen() {
     if (!hasUserScrolledRef.current || scrollOffsetRef.current < 40) return;
     const now = Date.now();
     if (now - lastAutoLoadAtRef.current < 1600) return;
+    if (snapshot.loadingMore || qchatLoadingMore) return;
     if (
       snapshot.hasMoreHistory &&
-      !snapshot.loadingMore &&
       snapshot.status === 'connected' &&
       filteredItems.length > 0
     ) {
@@ -797,6 +820,7 @@ export default function GlobalFeedScreen() {
   }, [
     filteredItems.length,
     hasActiveFilter,
+    qchatLoadingMore,
     snapshot.hasMoreHistory,
     snapshot.loadingMore,
     snapshot.status,
@@ -807,7 +831,8 @@ export default function GlobalFeedScreen() {
       if (item.channelId || item.memberId) {
         jumpingToRoomRef.current = true;
         savedFeedUiState.scope = filterStateRef.current.scope;
-        savedFeedUiState.selectedTab = filterStateRef.current.selectedTab;
+        savedFeedUiState.selectedGroup = filterStateRef.current.selectedGroup;
+        savedFeedUiState.selectedTeam = filterStateRef.current.selectedTeam;
         savedFeedUiState.selectedRoomGroupId = selectedRoomGroupId;
         savedFeedUiState.msgTypeFilter = filterStateRef.current.msgTypeFilter;
         savedFeedUiState.keyword = filterStateRef.current.keyword;
@@ -895,6 +920,7 @@ export default function GlobalFeedScreen() {
       { key: 'all' as const, label: t('全部'), icon: 'format-list-bulleted' },
       { key: 'text' as const, label: t('文字'), icon: 'chat-processing-outline' },
       { key: 'image' as const, label: t('图片'), icon: 'image-outline' },
+      { key: 'video' as const, label: t('视频'), icon: 'video-outline' },
       { key: 'voice' as const, label: t('语音'), icon: 'microphone-outline' },
       { key: 'flip' as const, label: t('翻牌'), icon: 'comment-question-outline' },
       { key: 'live' as const, label: t('直播'), icon: 'broadcast' },
@@ -955,7 +981,7 @@ export default function GlobalFeedScreen() {
       const avatarUri = toSourceUrl(item.avatar);
       const teamColors = resolveTeamBadgeColors(item.teamColor, isDark);
       const isFollowed = Boolean(item.memberId && followedSet.has(item.memberId));
-      const shortTeam = item.team || resolveGroupTag(item);
+      const shortTeam = item.team || resolveGlobalFeedGroupTag(item);
       const typeBadge = resolveMsgTypeBadge(item.msgType, t, isDark);
       const hasValidTime = item.time > 0;
       const clockText = formatFeedTime(item.time);
@@ -1152,6 +1178,7 @@ export default function GlobalFeedScreen() {
 
         <View style={[styles.typeAndTeamRow, stagePadStyle]}>
           {(() => {
+            const showTeamMenu = selectedGroup !== 'ALL' && activeTeamTabs.length > 0;
             const activeTypeOpt =
               msgTypeOptions.find((o) => o.key === msgTypeFilter) ?? msgTypeOptions[0];
             const typeFiltered = msgTypeFilter !== 'all';
@@ -1163,157 +1190,248 @@ export default function GlobalFeedScreen() {
               selected: msgTypeFilter === opt.key,
               onPress: () => setMsgTypeFilter(opt.key),
             }));
+            const groupFiltered = selectedGroup !== 'ALL';
+            const groupLabel = groupFiltered ? selectedGroup : t('队伍');
+            const teamFiltered = selectedTeam !== 'ALL';
+            const teamLabel = teamFiltered ? selectedTeam : t('全部队伍');
             return (
-              <NativeLiquidMenuTrigger
-                nativeGlass={isIos}
-                glassCornerRadius={18}
-                glassTintColor={typeFiltered ? palette.tintSoft : undefined}
-                items={msgTypeMenuItems}
-                fallbackAlign="left"
-                fallbackWidth={220}
-                accessibilityLabel={typeLabel}
-                style={styles.filterMenuBtnFlex}
-              >
-                {isIos ? (
-                  <View pointerEvents="none" style={styles.filterMenuBtnIos}>
-                    <MaterialCommunityIcons
-                      name={activeTypeOpt.icon}
-                      size={15}
-                      color={typeFiltered ? palette.tint : palette.labelSecondary}
-                    />
-                    <Text
-                      numberOfLines={1}
+              <>
+                <NativeLiquidMenuTrigger
+                  nativeGlass={isIos}
+                  glassCornerRadius={18}
+                  glassTintColor={typeFiltered ? palette.tintSoft : undefined}
+                  items={msgTypeMenuItems}
+                  fallbackAlign="left"
+                  fallbackWidth={220}
+                  accessibilityLabel={typeLabel}
+                  style={styles.filterMenuBtnFlex}
+                >
+                  {isIos ? (
+                    <View
+                      pointerEvents="none"
                       style={[
-                        styles.iosGlassChipText,
-                        styles.filterMenuBtnLabel,
-                        { color: typeFiltered ? palette.tint : palette.label },
-                        typeFiltered && styles.iosGlassChipTextActive,
+                        styles.filterMenuBtnIos,
+                        showTeamMenu && styles.filterMenuBtnIosCompact,
                       ]}
                     >
-                      {typeLabel}
-                    </Text>
-                    <MaterialCommunityIcons
-                      name="chevron-down"
-                      size={14}
-                      color={typeFiltered ? palette.tint : palette.labelTertiary}
-                    />
-                  </View>
-                ) : (
-                  <View
-                    style={[
-                      styles.typeFilterChip,
-                      styles.filterMenuBtnAndroid,
-                      {
-                        backgroundColor: typeFiltered ? palette.tintSoft : palette.fill2,
-                        borderColor: typeFiltered ? palette.tintBorder : palette.hairline,
-                      },
-                    ]}
+                      <MaterialCommunityIcons
+                        name={activeTypeOpt.icon}
+                        size={15}
+                        color={typeFiltered ? palette.tint : palette.labelSecondary}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.iosGlassChipText,
+                          styles.filterMenuBtnLabel,
+                          { color: typeFiltered ? palette.tint : palette.label },
+                          typeFiltered && styles.iosGlassChipTextActive,
+                        ]}
+                      >
+                        {typeLabel}
+                      </Text>
+                      <MaterialCommunityIcons
+                        name="chevron-down"
+                        size={14}
+                        color={typeFiltered ? palette.tint : palette.labelTertiary}
+                      />
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.typeFilterChip,
+                        styles.filterMenuBtnAndroid,
+                        {
+                          backgroundColor: typeFiltered ? palette.tintSoft : palette.fill2,
+                          borderColor: typeFiltered ? palette.tintBorder : palette.hairline,
+                        },
+                      ]}
+                    >
+                      <MaterialCommunityIcons
+                        name={activeTypeOpt.icon}
+                        size={14}
+                        color={typeFiltered ? palette.tint : palette.labelSecondary}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.filterChipText,
+                          styles.filterMenuBtnLabel,
+                          { color: typeFiltered ? palette.tint : palette.labelSecondary },
+                        ]}
+                      >
+                        {typeLabel}
+                      </Text>
+                      <MaterialCommunityIcons
+                        name="chevron-down"
+                        size={13}
+                        color={typeFiltered ? palette.tint : palette.labelTertiary}
+                      />
+                    </View>
+                  )}
+                </NativeLiquidMenuTrigger>
+
+                <NativeLiquidMenuTrigger
+                  nativeGlass={isIos}
+                  glassCornerRadius={18}
+                  glassTintColor={groupFiltered ? palette.tintSoft : undefined}
+                  items={['ALL', ...activeGroupTabs].map((grp) => ({
+                    key: grp,
+                    label: grp === 'ALL' ? t('全部') : grp,
+                    selected: selectedGroup === grp,
+                    onPress: () => {
+                      setSelectedGroup(grp);
+                      setSelectedTeam('ALL');
+                    },
+                  }))}
+                  fallbackAlign={showTeamMenu ? 'left' : 'right'}
+                  fallbackWidth={220}
+                  accessibilityLabel={groupLabel}
+                  style={styles.filterMenuBtnFlex}
+                >
+                  {isIos ? (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.filterMenuBtnIos,
+                        showTeamMenu && styles.filterMenuBtnIosCompact,
+                      ]}
+                    >
+                      <MaterialCommunityIcons
+                        name="filter-variant"
+                        size={15}
+                        color={groupFiltered ? palette.tint : palette.labelSecondary}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.iosGlassChipText,
+                          styles.filterMenuBtnLabel,
+                          { color: groupFiltered ? palette.tint : palette.label },
+                          groupFiltered && styles.iosGlassChipTextActive,
+                        ]}
+                      >
+                        {groupLabel}
+                      </Text>
+                      <MaterialCommunityIcons
+                        name="chevron-down"
+                        size={14}
+                        color={groupFiltered ? palette.tint : palette.labelTertiary}
+                      />
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.typeFilterChip,
+                        styles.filterMenuBtnAndroid,
+                        {
+                          backgroundColor: groupFiltered ? palette.tintSoft : palette.fill2,
+                          borderColor: groupFiltered ? palette.tintBorder : palette.hairline,
+                        },
+                      ]}
+                    >
+                      <MaterialCommunityIcons
+                        name="filter-variant"
+                        size={14}
+                        color={groupFiltered ? palette.tint : palette.labelSecondary}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.filterChipText,
+                          styles.filterMenuBtnLabel,
+                          { color: groupFiltered ? palette.tint : palette.labelSecondary },
+                        ]}
+                      >
+                        {groupLabel}
+                      </Text>
+                      <MaterialCommunityIcons
+                        name="chevron-down"
+                        size={13}
+                        color={groupFiltered ? palette.tint : palette.labelTertiary}
+                      />
+                    </View>
+                  )}
+                </NativeLiquidMenuTrigger>
+
+                {showTeamMenu ? (
+                  <NativeLiquidMenuTrigger
+                    nativeGlass={isIos}
+                    glassCornerRadius={18}
+                    glassTintColor={teamFiltered ? palette.tintSoft : undefined}
+                    items={['ALL', ...activeTeamTabs].map((team) => ({
+                      key: team,
+                      label: team === 'ALL' ? t('全部队伍') : team,
+                      selected: selectedTeam === team,
+                      onPress: () => setSelectedTeam(team),
+                    }))}
+                    fallbackAlign="right"
+                    fallbackWidth={220}
+                    accessibilityLabel={teamLabel}
+                    style={styles.filterMenuBtnFlex}
                   >
-                    <MaterialCommunityIcons
-                      name={activeTypeOpt.icon}
-                      size={14}
-                      color={typeFiltered ? palette.tint : palette.labelSecondary}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.filterChipText,
-                        styles.filterMenuBtnLabel,
-                        { color: typeFiltered ? palette.tint : palette.labelSecondary },
-                      ]}
-                    >
-                      {typeLabel}
-                    </Text>
-                    <MaterialCommunityIcons
-                      name="chevron-down"
-                      size={13}
-                      color={typeFiltered ? palette.tint : palette.labelTertiary}
-                    />
-                  </View>
-                )}
-              </NativeLiquidMenuTrigger>
+                    {isIos ? (
+                      <View
+                        pointerEvents="none"
+                        style={[styles.filterMenuBtnIos, styles.filterMenuBtnIosCompact]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.iosGlassChipText,
+                            styles.filterMenuBtnLabel,
+                            { color: teamFiltered ? palette.tint : palette.label },
+                            teamFiltered && styles.iosGlassChipTextActive,
+                          ]}
+                        >
+                          {teamLabel}
+                        </Text>
+                        <MaterialCommunityIcons
+                          name="chevron-down"
+                          size={14}
+                          color={teamFiltered ? palette.tint : palette.labelTertiary}
+                        />
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.typeFilterChip,
+                          styles.filterMenuBtnAndroid,
+                          {
+                            backgroundColor: teamFiltered ? palette.tintSoft : palette.fill2,
+                            borderColor: teamFiltered ? palette.tintBorder : palette.hairline,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.filterChipText,
+                            styles.filterMenuBtnLabel,
+                            { color: teamFiltered ? palette.tint : palette.labelSecondary },
+                          ]}
+                        >
+                          {teamLabel}
+                        </Text>
+                        <MaterialCommunityIcons
+                          name="chevron-down"
+                          size={13}
+                          color={teamFiltered ? palette.tint : palette.labelTertiary}
+                        />
+                      </View>
+                    )}
+                  </NativeLiquidMenuTrigger>
+                ) : null}
+              </>
             );
           })()}
-
-          <NativeLiquidMenuTrigger
-            nativeGlass={isIos}
-            glassCornerRadius={18}
-            glassTintColor={selectedTab !== 'ALL' ? palette.tintSoft : undefined}
-            items={['ALL', ...groupTabs].map((tab) => ({
-              key: tab,
-              label: tab === 'ALL' ? t('全部') : tab,
-              selected: selectedTab === tab,
-              onPress: () => setSelectedTab(tab),
-            }))}
-            fallbackAlign="right"
-            fallbackWidth={220}
-            accessibilityLabel={selectedTab === 'ALL' ? t('队伍') : selectedTab}
-            style={styles.filterMenuBtnFlex}
-          >
-            {isIos ? (
-              <View pointerEvents="none" style={styles.filterMenuBtnIos}>
-                <MaterialCommunityIcons
-                  name="filter-variant"
-                  size={15}
-                  color={selectedTab !== 'ALL' ? palette.tint : palette.labelSecondary}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.iosGlassChipText,
-                    styles.filterMenuBtnLabel,
-                    { color: selectedTab !== 'ALL' ? palette.tint : palette.label },
-                    selectedTab !== 'ALL' && styles.iosGlassChipTextActive,
-                  ]}
-                >
-                  {selectedTab === 'ALL' ? t('队伍') : selectedTab}
-                </Text>
-                <MaterialCommunityIcons
-                  name="chevron-down"
-                  size={14}
-                  color={selectedTab !== 'ALL' ? palette.tint : palette.labelTertiary}
-                />
-              </View>
-            ) : (
-              <View
-                style={[
-                  styles.typeFilterChip,
-                  styles.filterMenuBtnAndroid,
-                  {
-                    backgroundColor: selectedTab !== 'ALL' ? palette.tintSoft : palette.fill2,
-                    borderColor: selectedTab !== 'ALL' ? palette.tintBorder : palette.hairline,
-                  },
-                ]}
-              >
-                <MaterialCommunityIcons
-                  name="filter-variant"
-                  size={14}
-                  color={selectedTab !== 'ALL' ? palette.tint : palette.labelSecondary}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.filterChipText,
-                    styles.filterMenuBtnLabel,
-                    { color: selectedTab !== 'ALL' ? palette.tint : palette.labelSecondary },
-                  ]}
-                >
-                  {selectedTab === 'ALL' ? t('队伍') : selectedTab}
-                </Text>
-                <MaterialCommunityIcons
-                  name="chevron-down"
-                  size={13}
-                  color={selectedTab !== 'ALL' ? palette.tint : palette.labelTertiary}
-                />
-              </View>
-            )}
-          </NativeLiquidMenuTrigger>
         </View>
       </View>
     ),
     [
+      activeGroupTabs,
+      activeTeamTabs,
       filteredItems.length,
-      groupTabs,
       isIos,
       keyword,
       msgTypeFilter,
@@ -1329,7 +1447,8 @@ export default function GlobalFeedScreen() {
       scope,
       scopeOptions,
       searchOpen,
-      selectedTab,
+      selectedGroup,
+      selectedTeam,
       snapshot.status,
       stagePadStyle,
       statusMeta.dot,
@@ -1342,19 +1461,22 @@ export default function GlobalFeedScreen() {
     () => (
       <View style={[styles.footerWrap, stagePadStyle]}>
         {filteredItems.length > 0 ? (
-          snapshot.loadingMore ? (
+          snapshot.loadingMore || qchatLoadingMore ? (
             <View style={styles.footerLoadingRow}>
               <ActivityIndicator size="small" color={palette.tint} />
               <Text style={[styles.footerMutedText, { color: palette.labelSecondary }]}>
                 {t('加载中…')}
               </Text>
             </View>
-          ) : snapshot.hasMoreHistory ? (
+          ) : snapshot.hasMoreHistory || (scope === 'followed' && followedSet.size > 0) ? (
             isIos ? (
               <Pressable
                 onPress={handleManualLoadMore}
-                disabled={snapshot.status !== 'connected'}
-                style={[styles.loadMoreGlassShadow, snapshot.status !== 'connected' && styles.loadMoreDisabled]}
+                disabled={snapshot.status !== 'connected' && scope !== 'followed'}
+                style={[
+                  styles.loadMoreGlassShadow,
+                  snapshot.status !== 'connected' && scope !== 'followed' && styles.loadMoreDisabled,
+                ]}
               >
                 <LiquidGlassView
                   variant="regular"
@@ -1371,13 +1493,18 @@ export default function GlobalFeedScreen() {
             ) : (
               <Pressable
                 onPress={handleManualLoadMore}
-                disabled={snapshot.status !== 'connected'}
+                disabled={snapshot.status !== 'connected' && scope !== 'followed'}
                 style={({ pressed }) => [
                   styles.loadMoreBtn,
                   {
                     backgroundColor: palette.fill1,
                     borderColor: palette.hairline,
-                    opacity: snapshot.status !== 'connected' ? 0.5 : pressed ? 0.8 : 1,
+                    opacity:
+                      snapshot.status !== 'connected' && scope !== 'followed'
+                        ? 0.5
+                        : pressed
+                          ? 0.8
+                          : 1,
                   },
                 ]}
               >
@@ -1398,6 +1525,7 @@ export default function GlobalFeedScreen() {
     ),
     [
       filteredItems.length,
+      followedSet.size,
       handleManualLoadMore,
       isIos,
       palette.fill1,
@@ -1406,6 +1534,8 @@ export default function GlobalFeedScreen() {
       palette.labelSecondary,
       palette.labelTertiary,
       palette.tint,
+      qchatLoadingMore,
+      scope,
       snapshot.hasMoreHistory,
       snapshot.loadingMore,
       snapshot.status,
@@ -1535,24 +1665,53 @@ export default function GlobalFeedScreen() {
           keyExtractor={(row) => row.key}
           renderItem={renderRow}
           ListHeaderComponent={headerComponent}
+          keyboardDismissMode="on-drag"
+          keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             <View style={stagePadStyle}>
-              <EmptyState
-                icon="broadcast"
-                title={
-                  snapshot.status === 'connecting'
-                    ? t('正在接收全团动态…')
-                    : scope === 'followed'
-                      ? t('暂无关注成员的实时动态')
-                      : t('暂无全团实时动态')
-                }
-                hint={
-                  snapshot.error ? snapshot.error : t('保持页面开启即可实时接收全团成员房间最新发言')
-                }
-                actionLabel={t('重新同步')}
-                onAction={() => void handleRefresh()}
-                style={styles.emptyWrap}
-              />
+              {snapshot.items.length > 0 && hasSearchOrFilter ? (
+                <EmptyState
+                  icon="filter-off-outline"
+                  title={t('当前筛选暂无内容')}
+                  hint={t('没有匹配的消息')}
+                  actionLabel={t('重置筛选')}
+                  onAction={handleResetFilters}
+                  style={styles.emptyWrap}
+                />
+              ) : (
+                <EmptyState
+                  icon="broadcast"
+                  title={
+                    snapshot.status === 'connecting'
+                      ? t('正在接收全团动态…')
+                      : scope === 'followed'
+                        ? t('暂无关注成员的实时动态')
+                        : t('暂无全团实时动态')
+                  }
+                  hint={
+                    snapshot.error
+                      ? snapshot.error
+                      : t('保持页面开启即可实时接收全团成员房间最新发言')
+                  }
+                  actionLabel={
+                    snapshot.items.length > 0 &&
+                    snapshot.hasMoreHistory &&
+                    snapshot.status === 'connected'
+                      ? snapshot.loadingMore
+                        ? t('加载中…')
+                        : t('加载更早消息')
+                      : t('重新同步')
+                  }
+                  onAction={
+                    snapshot.items.length > 0 &&
+                    snapshot.hasMoreHistory &&
+                    snapshot.status === 'connected'
+                      ? handleManualLoadMore
+                      : () => void handleRefresh()
+                  }
+                  style={styles.emptyWrap}
+                />
+              )}
             </View>
           }
           ListFooterComponent={footerComponent}
@@ -1560,7 +1719,7 @@ export default function GlobalFeedScreen() {
           onScroll={handleListScroll}
           onScrollBeginDrag={handleListScrollBeginDrag}
           scrollEventThrottle={100}
-          onEndReached={handleEndReached}
+          onEndReached={filteredItems.length > 0 ? handleEndReached : undefined}
           onEndReachedThreshold={0.35}
           refreshControl={
             <RefreshControl
@@ -1574,7 +1733,7 @@ export default function GlobalFeedScreen() {
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={8}
-          removeClippedSubviews={Platform.OS !== 'android'}
+          removeClippedSubviews={false}
         />
       </View>
     </View>
@@ -1632,6 +1791,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 6,
+  },
+  filterMenuBtnIosCompact: {
+    paddingHorizontal: 10,
+    gap: 4,
   },
   filterMenuBtnAndroid: {
     flex: 1,

@@ -739,7 +739,9 @@ const globalFeedMod = runModule(compileTs('src/services/globalRoomFeed.ts'), {
   },
   '../store': {
     useMemberStore: { getState: () => ({ members: feedMembers }) },
+    useSettingsStore: { getState: () => ({ settings: { p48Token: 'tok-test' } }) },
   },
+  '../utils/pocketToken': { normalizePocketToken: (raw) => String(raw || '').trim() },
   '../utils/runtimeLog': { logInfo: () => {}, logWarn: () => {} },
 });
 
@@ -1223,6 +1225,14 @@ assert.match(pollerKt, /status == 1 \|\| status == 5/);
   assert.match(pushSvcKt2, /private fun scheduleNimKickAuthProbe\(/);
   assert.match(pushSvcKt2, /override fun onNimKicked\(/);
   assert.match(pushSvcKt2, /private fun isAuthExpiredFor\(/);
+  assert.match(pushSvcKt2, /private fun isHiddenControlMsgType\(/);
+  assert.match(pushSvcKt2, /if \(isHiddenControlMsgType\(msgTypeStr\)\)/);
+
+  const pocketApiSrc = fs.readFileSync('src/api/pocket48.ts', 'utf8');
+  assert.match(pocketApiSrc, /非法授权\|未授权\|unauthorized/);
+  const roomsScreenSrc = fs.readFileSync('src/screens/FollowedRoomsScreen.tsx', 'utf8');
+  assert.match(roomsScreenSrc, /口袋登录已失效，请重新登录以恢复消息/);
+  assert.match(roomsScreenSrc, /const \[roomMsgError, setRoomMsgError\] = useState\(''\)/);
 
   const sessionResetSrc = fs.readFileSync('src/services/sessionReset.ts', 'utf8');
   const loginScreenSrc = fs.readFileSync('src/screens/LoginScreen.tsx', 'utf8');
@@ -1232,6 +1242,43 @@ assert.match(pollerKt, /status == 1 \|\| status == 5/);
   assert.match(loginScreenSrc, /退出登录/);
   assert.match(settingsScreenSrc, /logoutPocketAccount/);
   assert.match(settingsScreenSrc, /退出当前账号/);
+
+  const globalFeedSrc2 = fs.readFileSync('src/services/globalRoomFeed.ts', 'utf8');
+  assert.match(globalFeedSrc2, /connectSeq \+= 1;\s*clearSeedRetryTimer\(\);/);
+  assert.match(
+    globalFeedSrc2,
+    /normalizePocketToken\(useSettingsStore\.getState\(\)\.settings\.p48Token\)/,
+  );
+  assert.match(pocketApiSrc, /status === 401 \|\| \(status >= 401000 && status <= 401999\)/);
+  assert.match(
+    roomsScreenSrc,
+    /if \(!usedQChatSource\) \{\s*setFollowedError\(\(prev\) => \(isPocketAuthError\(prev\) \? '' : prev\)\);\s*\}/,
+  );
+  const qchatFbBlock = roomsScreenSrc.match(/if \(allowQChatFallback\) \{[\s\S]{0,1800}return;/);
+  assert.ok(qchatFbBlock, 'allowQChatFallback block must exist in FollowedRoomsScreen.tsx');
+  assert.doesNotMatch(
+    qchatFbBlock[0],
+    /setFollowedError\(/,
+    'QChat fallback must not clear 401004 followedError banner',
+  );
+}
+
+// 14. Background keepalive interval, half-open socket probe, and message wake-lock contracts
+{
+  const globalFeedHubKt = fs.readFileSync(new URL('NimGlobalFeedHub.kt', nimKtDir), 'utf8');
+  assert.match(globalFeedHubKt, /HEARTBEAT_BACKGROUND_MS = 40_000L/);
+  assert.match(globalFeedHubKt, /fun probeAlive\(/);
+
+  const qchatHubKt3 = fs.readFileSync(new URL('NimQChatHub.kt', nimKtDir), 'utf8');
+  assert.match(qchatHubKt3, /HEARTBEAT_BACKGROUND_MS = 40_000L/);
+  assert.match(qchatHubKt3, /fun probeAlive\(/);
+
+  const schedulerKt = fs.readFileSync(new URL('PushKeepAliveScheduler.kt', pushKtDir), 'utf8');
+  assert.match(schedulerKt, /REALTIME_HEARTBEAT_INTERVAL_MS = 4L \* 60L \* 1000L/);
+
+  const pushSvcKt3 = fs.readFileSync(new URL('PushKeepAliveService.kt', pushKtDir), 'utf8');
+  assert.match(pushSvcKt3, /MSG_WAKELOCK_TAG/);
+  assert.match(pushSvcKt3, /NimGlobalFeedHub\.probeAlive\(/);
 }
 
 console.log('✅ realtime-push.test.mjs passed');

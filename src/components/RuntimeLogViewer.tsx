@@ -155,22 +155,29 @@ export default function RuntimeLogViewer({
 
         <View
           style={[
-            styles.filterRow,
+            styles.filterBar,
             { backgroundColor: palette.surface, borderBottomColor: palette.hairline },
           ]}
         >
-          {LEVELS.map((lv) => {
-            const c = lv.key === 'all' ? entries.length : counts[lv.key as LogLevel];
-            const active = filter === lv.key;
-            return (
-              <Pill
-                key={lv.key}
-                label={`${t(lv.label)} ${c}`}
-                selected={active}
-                onPress={() => setFilter(lv.key)}
-              />
-            );
-          })}
+          <ScrollView
+            horizontal
+            nestedScrollEnabled
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}
+          >
+            {LEVELS.map((lv) => {
+              const c = lv.key === 'all' ? entries.length : counts[lv.key as LogLevel];
+              const active = filter === lv.key;
+              return (
+                <Pill
+                  key={lv.key}
+                  label={`${t(lv.label)} ${c}`}
+                  selected={active}
+                  onPress={() => setFilter(lv.key)}
+                />
+              );
+            })}
+          </ScrollView>
         </View>
 
         <ScrollView
@@ -287,13 +294,15 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   closeBtn: { paddingHorizontal: 10, paddingVertical: 6 },
+  filterBar: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   filterRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 6,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   list: { flex: 1 },
   listContent: { padding: spacing.sm, paddingBottom: 24 },

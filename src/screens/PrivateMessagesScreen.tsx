@@ -56,7 +56,7 @@ import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { formatTimestamp, toMs } from '../utils/format';
 import {
   errorMessage,
-  isDeletedMessage,
+  isHiddenControlMessage,
   messageText,
   normalizeUrl,
   pickText,
@@ -791,7 +791,9 @@ function buildPrivateIms(
     return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
   };
 
-  const visibleMsgs = (Array.isArray(msgs) ? msgs : []).filter((item) => !isDeletedMessage(item));
+  const visibleMsgs = (Array.isArray(msgs) ? msgs : []).filter(
+    (item) => !isHiddenControlMessage(item),
+  );
   const sortedOldest = oldestFirst(visibleMsgs, msgTimeNumber);
   const rawEntries = sortedOldest.map((item) => ({
     msgKey: `m-${msgId(item)}`,
@@ -1836,7 +1838,7 @@ export default function PrivateMessagesScreen() {
       setConvs((prev) =>
         prev.map((item) => (convTargetId(item) === targetId ? { ...item, noreadNum: 0 } : item)),
       );
-      const visibleList = list.filter((item) => Boolean(item) && !isDeletedMessage(item));
+      const visibleList = list.filter((item) => Boolean(item) && !isHiddenControlMessage(item));
       let latestVisible: PrivateMessageWire | null = null;
       for (const item of visibleList) {
         if (!latestVisible || msgTimeNumber(item) >= msgTimeNumber(latestVisible)) {
@@ -1901,7 +1903,7 @@ export default function PrivateMessagesScreen() {
         res?.content?.lastTime ?? res?.content?.nextTime ?? res?.data?.lastTime ?? 0,
       );
       const validNext = Number.isFinite(nextCursor) && nextCursor > 0 ? nextCursor : 0;
-      const visibleList = list.filter((item) => Boolean(item) && !isDeletedMessage(item));
+      const visibleList = list.filter((item) => Boolean(item) && !isHiddenControlMessage(item));
       setMsgs((prev) => {
         if (!visibleList.length) return prev;
         const mergedMap = new Map<string, PrivateMessageWire>();

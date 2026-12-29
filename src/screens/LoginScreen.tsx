@@ -1209,8 +1209,19 @@ export default function LoginScreen() {
                     />
                   )}
                   <TouchableOpacity
-                    onPress={() => handleRemoveSavedAccount(entry.id)}
+                    onPress={() => {
+                      showDialog(t('删除'), entry.label, [
+                        { text: t('取消'), style: 'cancel' },
+                        {
+                          text: t('删除'),
+                          style: 'destructive',
+                          onPress: () => void handleRemoveSavedAccount(entry.id),
+                        },
+                      ]);
+                    }}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('删除')}
                   >
                     <MaterialCommunityIcons
                       name="close-circle-outline"
