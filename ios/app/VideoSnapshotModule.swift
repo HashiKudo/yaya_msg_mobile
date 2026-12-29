@@ -269,7 +269,7 @@ final class VideoSnapshotModule: NSObject, RCTBridgeModule {
       resolve("")
       return
     }
-    DispatchQueue.global(qos: .utility).async { [weak self] in
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       guard let self else { return }
       do {
         let dir = try self.thumbCacheDir()
@@ -314,28 +314,67 @@ final class VideoSnapshotModule: NSObject, RCTBridgeModule {
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = CMTime(seconds: 2.0, preferredTimescale: 600)
 
-        var cgImage: CGImage?
-        for sec in [0.1, 0.0, 0.5] {
-          let t = CMTime(seconds: sec, preferredTimescale: 600)
-          if let img = try? generator.copyCGImage(at: t, actualTime: nil) {
-            cgImage = img
-            break
+        let times = [0.1, 0.0, 0.5].map { CMTime(seconds: $0, preferredTimescale: 600) }
+        self.extractFirstFrameAsync(generator: generator, candidateTimes: times) { [weak self] cgImage in
+          guard let self, let cg = cgImage else {
+            resolve("")
+            return
+          }
+          DispatchQueue.global(qos: .userInitiated).async {
+            do {
+              let uiImage = UIImage(cgImage: cg)
+              guard let jpeg = uiImage.jpegData(compressionQuality: 0.82) else {
+                resolve("")
+                return
+              }
+              try jpeg.write(to: outUrl, options: .atomic)
+              self.pruneCacheDirectory(dir, maxFiles: 200, extensionFilter: "jpg")
+              resolve(outUrl.absoluteString)
+            } catch {
+              resolve("")
+            }
           }
         }
-        guard let cg = cgImage else {
-          resolve("")
-          return
-        }
-        let uiImage = UIImage(cgImage: cg)
-        guard let jpeg = uiImage.jpegData(compressionQuality: 0.82) else {
-          resolve("")
-          return
-        }
-        try jpeg.write(to: outUrl, options: .atomic)
-        self.pruneCacheDirectory(dir, maxFiles: 200, extensionFilter: "jpg")
-        resolve(outUrl.absoluteString)
       } catch {
         resolve("")
+      }
+    }
+  }
+
+  private func extractFirstFrameAsync(
+    generator: AVAssetImageGenerator,
+    candidateTimes: [CMTime],
+    completion: @escaping (CGImage?) -> Void
+  ) {
+    guard !candidateTimes.isEmpty else {
+      completion(nil)
+      return
+    }
+    let values = candidateTimes.map { NSValue(time: $0) }
+    let stateLock = NSLock()
+    var remaining = values.count
+    var settled = false
+    generator.generateCGImagesAsynchronously(forTimes: values) { _, image, _, result, _ in
+      stateLock.lock()
+      if settled {
+        stateLock.unlock()
+        return
+      }
+      if result == .succeeded, let image {
+        settled = true
+        stateLock.unlock()
+        generator.cancelAllCGImageGeneration()
+        completion(image)
+        return
+      }
+      remaining -= 1
+      let done = remaining <= 0
+      if done {
+        settled = true
+      }
+      stateLock.unlock()
+      if done {
+        completion(nil)
       }
     }
   }
@@ -396,7 +435,7 @@ final class VideoSnapshotModule: NSObject, RCTBridgeModule {
       resolve(nil)
       return
     }
-    DispatchQueue.global(qos: .utility).async { [weak self] in
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       guard let self else {
         resolve(nil)
         return
@@ -435,27 +474,30 @@ final class VideoSnapshotModule: NSObject, RCTBridgeModule {
       gen.maximumSize = CGSize(width: 480, height: 480)
       gen.requestedTimeToleranceBefore = .positiveInfinity
       gen.requestedTimeToleranceAfter = .positiveInfinity
-      do {
-        let cgImage: CGImage
-        if let zeroImg = try? gen.copyCGImage(at: .zero, actualTime: nil) {
-          cgImage = zeroImg
-        } else {
-          cgImage = try gen.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil)
-        }
-        let uiImage = UIImage(cgImage: cgImage)
-        guard let jpegData = uiImage.jpegData(compressionQuality: 0.82) else {
+      let times = [CMTime.zero, CMTime(seconds: 0.1, preferredTimescale: 600)]
+      self.extractFirstFrameAsync(generator: gen, candidateTimes: times) { [weak self] cgImage in
+        guard let self, let cgImage else {
           resolve(nil)
           return
         }
-        try jpegData.write(to: fileURL, options: .atomic)
-        self.pruneCacheDirectory(thumbDir, maxFiles: 200, extensionFilter: "jpg")
-        resolve([
-          "uri": fileURL.absoluteString,
-          "width": cgImage.width,
-          "height": cgImage.height,
-        ])
-      } catch {
-        resolve(nil)
+        DispatchQueue.global(qos: .userInitiated).async {
+          do {
+            let uiImage = UIImage(cgImage: cgImage)
+            guard let jpegData = uiImage.jpegData(compressionQuality: 0.82) else {
+              resolve(nil)
+              return
+            }
+            try jpegData.write(to: fileURL, options: .atomic)
+            self.pruneCacheDirectory(thumbDir, maxFiles: 200, extensionFilter: "jpg")
+            resolve([
+              "uri": fileURL.absoluteString,
+              "width": cgImage.width,
+              "height": cgImage.height,
+            ])
+          } catch {
+            resolve(nil)
+          }
+        }
       }
     }
   }

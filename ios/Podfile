@@ -59,6 +59,7 @@ target 'app' do
   pod 'YayaSherpaOnnx', :path => './Frameworks'
 
   post_install do |installer|
+    system("node", File.join(__dir__, "..", "scripts", "patch-rn-video-ios.js"))
     react_native_post_install(
       installer,
       config[:reactNativePath],

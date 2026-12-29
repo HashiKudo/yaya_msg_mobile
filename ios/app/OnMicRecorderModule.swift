@@ -596,14 +596,22 @@ final class OnMicRecorderModule: RCTEventEmitter, URLSessionDataDelegate {
         if exporter.status == .completed, FileManager.default.fileExists(atPath: m4aURL.path) {
           try? FileManager.default.removeItem(at: srcURL)
           let size = (try? FileManager.default.attributesOfItem(atPath: m4aURL.path)[.size] as? NSNumber)?.int64Value ?? written
-          let sec = CMTimeGetSeconds(asset.duration)
-          let dur = (sec.isFinite && sec > 0) ? Int(round(sec)) : durationFallback
-          finishWithFiles([[
-            "localUri": m4aURL.absoluteString,
-            "name": m4aName,
-            "sizeBytes": size,
-            "durationSec": dur,
-          ]])
+          let exportedAsset = AVURLAsset(url: m4aURL)
+          exportedAsset.loadValuesAsynchronously(forKeys: ["duration"]) {
+            let sec: Double
+            if exportedAsset.statusOfValue(forKey: "duration", error: nil) == .loaded {
+              sec = CMTimeGetSeconds(exportedAsset.duration)
+            } else {
+              sec = 0
+            }
+            let dur = (sec.isFinite && sec > 0) ? Int(round(sec)) : durationFallback
+            finishWithFiles([[
+              "localUri": m4aURL.absoluteString,
+              "name": m4aName,
+              "sizeBytes": size,
+              "durationSec": dur,
+            ]])
+          }
         } else {
           let aacName = "\(safeName)_上麦_\(stamp).aac"
           let aacURL = self.recordsDir().appendingPathComponent(aacName)

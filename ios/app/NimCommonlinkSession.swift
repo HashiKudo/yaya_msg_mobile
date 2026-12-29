@@ -259,7 +259,7 @@ final class NimCommonlinkSession {
     self.onSyncPacket = onSyncPacket
     self.embedLoginInHandshake = embedLoginInHandshake
     self.endpoints = (endpoints?.isEmpty == false) ? endpoints! : [(host, port)]
-    self.workerQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.\(tag).\(UUID().uuidString)", qos: .utility)
+    self.workerQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.\(tag).\(UUID().uuidString)", qos: .userInitiated)
   }
 
   func setHeartbeatIntervalMs(_ ms: Int64) {

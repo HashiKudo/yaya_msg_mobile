@@ -21,7 +21,7 @@ final class PocketGiftEffectModule: NSObject, PAGViewListener {
   }
 
   private let lock = NSLock()
-  private let ioQueue = DispatchQueue(label: "com.yk1z.yayamsg.gift.pag.io", qos: .utility)
+  private let ioQueue = DispatchQueue(label: "com.yk1z.yayamsg.gift.pag.io", qos: .userInitiated)
   private var queue: [EffectItem] = []
   private var recentKeys: [String: TimeInterval] = [:]
   private var playing = false

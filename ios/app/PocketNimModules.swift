@@ -507,7 +507,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
 
   private let lock = NSLock()
   private let ioQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.io", qos: .userInitiated)
-  private let teardownQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.teardown", qos: .utility)
+  private let teardownQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.teardown", qos: .userInitiated)
   private var channels: [String: ChannelSlot] = [:]
   private var hasListeners = false
 

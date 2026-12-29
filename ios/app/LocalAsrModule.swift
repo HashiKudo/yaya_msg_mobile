@@ -204,7 +204,7 @@ final class LocalAsrModule: RCTEventEmitter {
   private var activeDownloadTask: URLSessionDataTask?
 
   private let asrQueue = DispatchQueue(label: "com.yk1z.yayamsg.asr.infer", qos: .userInitiated)
-  private let downloadQueue = DispatchQueue(label: "com.yk1z.yayamsg.asr.download", qos: .utility)
+  private let downloadQueue = DispatchQueue(label: "com.yk1z.yayamsg.asr.download", qos: .userInitiated)
   private let runnerLock = NSLock()
   private let runner = YayaSherpaOnnxRunner()
   private var idleReleaseWorkItem: DispatchWorkItem?
@@ -579,7 +579,7 @@ final class LocalAsrModule: RCTEventEmitter {
     }
     idleReleaseWorkItem = work
     runnerLock.unlock()
-    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
+    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay, execute: work)
   }
 
   private func cancelActiveDownloadLocked() {

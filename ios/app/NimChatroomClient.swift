@@ -82,7 +82,7 @@ final class NimChatroomClient {
     self.lbsUrl = lbsUrl
     self.autoReconnect = autoReconnect
     self.pollOnlineCount = pollOnlineCount
-    self.workerQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.\(roomId).\(UUID().uuidString)", qos: .utility)
+    self.workerQueue = DispatchQueue(label: "com.yk1z.yayamsg.nim.chatroom.\(roomId).\(UUID().uuidString)", qos: .userInitiated)
   }
 
   private func post(_ block: @escaping () -> Void) {

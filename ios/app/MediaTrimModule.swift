@@ -366,19 +366,27 @@ final class MediaTrimModule: NSObject {
       case .completed:
         let attrs = (try? FileManager.default.attributesOfItem(atPath: outURL.path)) ?? [:]
         let sizeBytes = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-        let exportedSec = AVURLAsset(url: outURL).duration.seconds
-        let actualDurationMs: Int64 = (exportedSec.isFinite && exportedSec > 0)
-          ? Int64(exportedSec * 1000.0)
-          : Int64(max(0.0, endMs - startMs))
-        self.pruneOldTrims(trimDir, exclude: outURL)
-        self.finishJob(jobId)
-        resolve([
-          "cacheUri": outURL.absoluteString,
-          "publicUri": audioOnly ? "" : outURL.absoluteString,
-          "fileName": fileName,
-          "durationMs": actualDurationMs,
-          "sizeBytes": sizeBytes,
-        ])
+        let exportedAsset = AVURLAsset(url: outURL)
+        exportedAsset.loadValuesAsynchronously(forKeys: ["duration"]) {
+          let exportedSec: Double
+          if exportedAsset.statusOfValue(forKey: "duration", error: nil) == .loaded {
+            exportedSec = exportedAsset.duration.seconds
+          } else {
+            exportedSec = 0
+          }
+          let actualDurationMs: Int64 = (exportedSec.isFinite && exportedSec > 0)
+            ? Int64(exportedSec * 1000.0)
+            : Int64(max(0.0, endMs - startMs))
+          self.pruneOldTrims(trimDir, exclude: outURL)
+          self.finishJob(jobId)
+          resolve([
+            "cacheUri": outURL.absoluteString,
+            "publicUri": audioOnly ? "" : outURL.absoluteString,
+            "fileName": fileName,
+            "durationMs": actualDurationMs,
+            "sizeBytes": sizeBytes,
+          ])
+        }
       default:
         try? FileManager.default.removeItem(at: outURL)
         if allowQualityFallback {

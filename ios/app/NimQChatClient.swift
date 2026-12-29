@@ -127,7 +127,7 @@ final class NimQChatClient {
     bootRunning = true
     stateLock.unlock()
 
-    DispatchQueue.global(qos: .utility).async { [weak self] in
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       self?.bootstrap()
     }
   }
@@ -166,7 +166,7 @@ final class NimQChatClient {
     stateLock.unlock()
 
     if shouldRestartBoot {
-      DispatchQueue.global(qos: .utility).async { [weak self] in
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
         self?.bootstrap()
       }
       return
@@ -320,7 +320,7 @@ final class NimQChatClient {
     qchatLinkRunning = true
     stateLock.unlock()
 
-    DispatchQueue.global(qos: .utility).async { [weak self] in
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       self?.startQChatBlocking(linkSeq: seq)
     }
   }
@@ -424,7 +424,7 @@ final class NimQChatClient {
             self.subLock.unlock()
 
             if !sids.isEmpty {
-              DispatchQueue.global(qos: .utility).async { [weak self, weak expected] in
+              DispatchQueue.global(qos: .userInitiated).async { [weak self, weak expected] in
                 guard let self, let expected else { return }
                 self.stateLock.lock()
                 let currentQ = self.qchatSession

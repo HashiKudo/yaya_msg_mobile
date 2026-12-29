@@ -103,7 +103,7 @@ final class HlsDownloaderModule: RCTEventEmitter {
     exporter.outputFileType = .mp4
     exporter.shouldOptimizeForNetworkUse = true
 
-    let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+    let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
     timer.schedule(deadline: .now() + 0.4, repeating: 0.5)
     timer.setEventHandler { [weak self, weak exporter] in
       guard let self, let exporter else { return }
