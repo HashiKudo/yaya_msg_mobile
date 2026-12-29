@@ -29,6 +29,7 @@ import { usePalette, radii, spacing } from '../theme';
 import { typography } from '../theme/typography';
 import { Pill } from './Pill';
 import { SearchBar } from './SearchBar';
+import { GlassSurface } from './GlassSurface';
 
 export interface MemberQuickItem {
   member: Member;
@@ -280,17 +281,9 @@ export default function MemberPicker({
     );
     return (
       <View style={[styles.wrap, sidePad === 0 && styles.wrapCompact]}>
-        <View
-          style={[
-            styles.pickedCard,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-            },
-          ]}
-        >
+        <GlassSurface radius={18} role="card" frostedOnly style={styles.pickedCard}>
           {pickedInner}
-        </View>
+        </GlassSurface>
       </View>
     );
   }

@@ -11,7 +11,6 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 
@@ -51,8 +50,8 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
               {t('公告')}
             </Text>
           </View>
-          <View style={styles.iosHeaderBtns}>
-            {onRefresh ? (
+          {onRefresh ? (
+            <View style={styles.iosHeaderBtns}>
               <ScalePressable
                 onPress={onRefresh}
                 pressedScale={0.94}
@@ -66,9 +65,8 @@ export const LiveAnnouncementSheet = React.memo(function LiveAnnouncementSheet({
                   {t('刷新')}
                 </Text>
               </ScalePressable>
-            ) : null}
-            <LiquidGlassCloseButton onPress={onClose} />
-          </View>
+            </View>
+          ) : null}
         </View>
 
         <View

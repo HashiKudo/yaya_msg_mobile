@@ -43,7 +43,6 @@ import {
 } from '../../components/DockPortal';
 import { FloatingHeaderAction } from '../../components/FloatingTabHeader';
 import { IosLiquidSheet } from '../../components/IosLiquidSheet';
-import { LiquidGlassCloseButton } from '../../components/LiquidGlassCloseButton';
 import { useKeyboardHeight } from '../../hooks/useKeyboardHeight';
 import {
   DownloadItem,
@@ -3327,7 +3326,6 @@ export function PlayerChrome({
               <Text style={[styles.iosSheetTitle, { color: palette.label }]}>
                 {t('播放速度')}
               </Text>
-              <LiquidGlassCloseButton onPress={() => setRateSheetVisible(false)} />
             </View>
             <View style={styles.iosRateGrid}>
               {RATES.map((r) => {
@@ -3673,10 +3671,6 @@ export function PlayerChrome({
                   <Text style={[styles.iosSheetTitle, { color: moreTextColor }]}>
                     {t('播放器功能')}
                   </Text>
-                  <LiquidGlassCloseButton
-                    onPress={() => setMoreVisible(false)}
-                    iconColor={moreTextColor}
-                  />
                 </View>
                 <View style={styles.iosMoreGrid}>
                   {menuItems.map((item) => {
@@ -3733,16 +3727,6 @@ export function PlayerChrome({
                       <Text style={[styles.moreTitle, { color: palette.label }]}>
                         {t('播放器功能')}
                       </Text>
-                      <TouchableOpacity
-                        onPress={() => setMoreVisible(false)}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <MaterialCommunityIcons
-                          name="close"
-                          size={20}
-                          color={palette.labelSecondary}
-                        />
-                      </TouchableOpacity>
                     </View>
                   )}
                   <ScrollView style={{ maxHeight: screenH * 0.6 }}>
@@ -3934,7 +3918,6 @@ export function PlayerChrome({
                 <Text style={[styles.moreTitleIos, { color: dmInk }]}>
                   {t('搜弹幕空降')}
                 </Text>
-                <LiquidGlassCloseButton onPress={() => setDanmakuSearchVisible(false)} />
               </View>
               {heatmapPeaks.length > 0 ? (
                 <View style={styles.peakSectionIos}>
@@ -4089,16 +4072,6 @@ export function PlayerChrome({
                   <Text style={[styles.moreTitle, { color: pocket ? '#fff' : palette.label }]}>
                     {t('搜弹幕空降')}
                   </Text>
-                  <TouchableOpacity
-                    onPress={() => setDanmakuSearchVisible(false)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <MaterialCommunityIcons
-                      name="close"
-                      size={20}
-                      color={pocket ? 'rgba(255,255,255,0.72)' : palette.labelSecondary}
-                    />
-                  </TouchableOpacity>
                 </View>
                 {heatmapPeaks.length > 0 ? (
                   <View style={styles.peakSection}>

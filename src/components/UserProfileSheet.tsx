@@ -13,7 +13,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { Palettes, usePalette, fontFamily } from '../theme';
 import { useI18n } from '../i18n';
 import { useSettingsStore, useUiStore } from '../store';
@@ -383,7 +382,6 @@ export function UserProfileSheet({
               </Text>
             ) : null}
           </View>
-          <LiquidGlassCloseButton onPress={onClose} iconColor={iosGlassInk} />
         </View>
 
         {card?.error ? (
@@ -555,17 +553,6 @@ export function UserProfileSheet({
                   </Text>
                 ) : null}
               </View>
-              <ScalePressable
-                onPress={onClose}
-                pressedScale={0.92}
-                activeOpacity={0.8}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityRole="button"
-                accessibilityLabel={t('关闭')}
-                style={[styles.closeBtn, { backgroundColor: p.fill2 }]}
-              >
-                <MaterialCommunityIcons name="close" size={18} color={p.labelSecondary} />
-              </ScalePressable>
             </View>
 
             {card?.error ? (
@@ -708,15 +695,6 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4 },
   avatar: { width: 56, height: 56, borderRadius: 28, borderCurve: 'continuous' },
   titleWrap: { flex: 1, minWidth: 0 },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-  },
   name: { fontSize: 17, fontFamily: fontFamily.system, fontWeight: '800' },
   meta: { fontSize: 12, marginTop: 3 },
   notice: { marginTop: 12, padding: 10, borderRadius: 12, borderCurve: 'continuous' },

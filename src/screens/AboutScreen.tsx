@@ -17,7 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenHeader from '../components/ScreenHeader';
 import { GlassSurface } from '../components/GlassSurface';
 import { IosLiquidSheet } from '../components/IosLiquidSheet';
-import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import { ListBottomSpacer } from '../components/ListBottomSpacer';
 import { Button } from '../components/Button';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
@@ -316,7 +315,6 @@ export default function AboutScreen() {
           >
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('问题与建议')}</Text>
-              <LiquidGlassCloseButton onPress={() => setFeedbackVisible(false)} />
             </View>
             <View style={styles.kindRow}>
               {(
@@ -410,7 +408,6 @@ export default function AboutScreen() {
           <IosLiquidSheet visible={donateVisible} onClose={() => setDonateVisible(false)}>
             <View style={styles.sheetHead}>
               <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('赞赏支持')}</Text>
-              <LiquidGlassCloseButton onPress={() => setDonateVisible(false)} />
             </View>
             {donateUri ? (
               <Image source={{ uri: donateUri }} style={styles.qr} resizeMode="contain" />
@@ -445,7 +442,6 @@ export default function AboutScreen() {
               <Text style={[styles.sheetTitle, { color: palette.label }]}>
                 {t('开源协议与隐私')}
               </Text>
-              <LiquidGlassCloseButton onPress={() => setPrivacyVisible(false)} />
             </View>
             <Text style={[styles.legalText, { color: palette.labelSecondary }]}>
               {PRIVACY_BODY}
@@ -501,9 +497,6 @@ export default function AboutScreen() {
                     <Text style={[styles.sheetTitle, { color: palette.label }]}>
                       {t('问题与建议')}
                     </Text>
-                    <TouchableOpacity onPress={() => setFeedbackVisible(false)}>
-                      <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-                    </TouchableOpacity>
                   </View>
                   <View style={styles.kindRow}>
                     {(
@@ -623,9 +616,6 @@ export default function AboutScreen() {
                 />
                 <View style={styles.sheetHead}>
                   <Text style={[styles.sheetTitle, { color: palette.label }]}>{t('赞赏支持')}</Text>
-                  <TouchableOpacity onPress={() => setDonateVisible(false)}>
-                    <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-                  </TouchableOpacity>
                 </View>
                 {donateUri ? (
                   <Image source={{ uri: donateUri }} style={styles.qr} resizeMode="contain" />
@@ -688,9 +678,6 @@ export default function AboutScreen() {
                   <Text style={[styles.sheetTitle, { color: palette.label }]}>
                     {t('开源协议与隐私')}
                   </Text>
-                  <TouchableOpacity onPress={() => setPrivacyVisible(false)}>
-                    <MaterialCommunityIcons name="close" size={20} color={palette.labelTertiary} />
-                  </TouchableOpacity>
                 </View>
                 <ScrollView style={{ maxHeight: 330 }} showsVerticalScrollIndicator={false}>
                   <Text style={[styles.legalText, { color: palette.labelSecondary }]}>

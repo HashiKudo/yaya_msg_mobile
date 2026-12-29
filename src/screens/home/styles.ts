@@ -220,16 +220,6 @@ export const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     overflow: 'visible',
   },
-  iosResumeGlass: {
-    padding: 12,
-    borderRadius: 22,
-    overflow: 'visible',
-  },
-  iosWatchGlass: {
-    padding: 11,
-    borderRadius: 20,
-    overflow: 'visible',
-  },
 
   liveStateCard: {
     flexDirection: 'row',

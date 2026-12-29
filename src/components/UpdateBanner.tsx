@@ -10,6 +10,7 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useAccessibilityPrefs } from '../hooks/useAccessibilityPrefs';
 import { useBottomDockVisible } from './DockPortal';
+import { GlassSurface } from './GlassSurface';
 import { useI18n } from '../i18n';
 import { usePalette } from '../theme';
 import { typography } from '../theme/typography';
@@ -123,11 +124,13 @@ export default function UpdateBanner({
         animStyle,
       ]}
     >
-      <View
+      <GlassSurface
+        radius={22}
+        role="card"
+        frostedOnly
         style={[
           styles.banner,
           {
-            backgroundColor: palette.surfaceElevated,
             borderColor: palette.hairline,
             shadowColor: palette.name === 'dark' ? '#000000' : '#404556',
           },
@@ -178,7 +181,7 @@ export default function UpdateBanner({
         >
           <MaterialCommunityIcons name="close" size={16} color={palette.labelTertiary} />
         </TouchableOpacity>
-      </View>
+      </GlassSurface>
     </Animated.View>
   );
 }

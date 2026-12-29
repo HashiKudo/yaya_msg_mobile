@@ -26,7 +26,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useFocusedBackHandler } from '../hooks/useFocusedBackHandler';
@@ -68,7 +67,11 @@ import { usePalette, getPageBackground, fontFamily, radii } from '../theme';
 import { useResolvedTheme } from '../hooks/useAppTheme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { translate, useI18n } from '../i18n';
-import { GlassSurface } from '../components/GlassSurface';
+import {
+  GlassSurface,
+  IOS_CARD_GLASS_TINT_SELECTED_DARK,
+  IOS_CARD_GLASS_TINT_SELECTED_LIGHT,
+} from '../components/GlassSurface';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { GlassSegmented } from '../components/GlassSegmented';
@@ -3145,7 +3148,6 @@ export default function PrivateMessagesScreen() {
   // Match StackScreenBackdrop's exact solidBase so the right vertical bar strip merges seamlessly
   // with the chat canvas (zero vertical color seam).
   const sheetBg = resolvedTheme === 'dark' ? '#0F1016' : '#E5E1F2';
-  const listCardBg = palette.surface;
   const composerTint = resolvedTheme === 'dark' ? 'rgba(24,24,30,0.86)' : 'rgba(244,245,251,0.90)';
   const composerBorder =
     resolvedTheme === 'dark' ? 'rgba(255,255,255,0.14)' : 'rgba(18,22,36,0.08)';
@@ -3322,32 +3324,45 @@ export default function PrivateMessagesScreen() {
               </>
             );
             return (
-              <TouchableOpacity
+              <Pressable
                 onPress={() => openConv(conv)}
                 onLongPress={() => setActionConv(conv)}
-                activeOpacity={0.86}
-                style={styles.convItemOuter}
+                style={({ pressed }) => [
+                  styles.convItemOuter,
+                  pressed &&
+                    (Platform.OS === 'ios'
+                      ? { transform: [{ scale: 0.992 }] }
+                      : { opacity: 0.86 }),
+                ]}
               >
-                <View
+                <GlassSurface
+                  radius={radii.lg}
+                  role="card"
+                  frostedOnly
+                  tintColor={
+                    isSelected
+                      ? Platform.OS === 'ios'
+                        ? resolvedTheme === 'dark'
+                          ? IOS_CARD_GLASS_TINT_SELECTED_DARK
+                          : IOS_CARD_GLASS_TINT_SELECTED_LIGHT
+                        : palette.tintSoft
+                      : undefined
+                  }
                   style={[
                     styles.convCard,
                     {
-                      backgroundColor: isSelected
-                        ? palette.tintSoft
-                        : Platform.OS === 'ios'
-                          ? palette.surface
-                          : listCardBg,
                       borderColor: isSelected
                         ? palette.tint
                         : Platform.OS === 'ios'
                           ? palette.hairline
                           : palette.innerStroke,
                     },
+                    isSelected && { borderWidth: 1.25 },
                   ]}
                 >
                   {convCardContent}
-                </View>
-              </TouchableOpacity>
+                </GlassSurface>
+              </Pressable>
             );
           }}
             ListEmptyComponent={

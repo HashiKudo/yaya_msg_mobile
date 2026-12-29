@@ -34,7 +34,6 @@ import {
 import { lyricIndexAt, lyricTimeForIndex } from '../utils/lyrics';
 import CoverArt from './CoverArt';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { NativeLiquidMenuTrigger } from './NativeLiquidMenu';
 import { NetworkImage } from './NetworkImage';
 import { ScalePressable } from './Motion';
@@ -1366,7 +1365,6 @@ function FullScreenPlayerInner({
               >
                 <Icon name="trash-can-outline" size={17} color={palette.labelSecondary} />
               </TouchableOpacity>
-              <LiquidGlassCloseButton onPress={() => setShowQueue(false)} size={32} iconSize={17} />
             </View>
           </View>
           <FlatList
@@ -1533,14 +1531,6 @@ function FullScreenPlayerInner({
                     style={styles.queueActionBtn}
                   >
                     <Icon name="trash-can-outline" size={17} color="rgba(255,255,255,0.75)" />
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setShowQueue(false)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    activeOpacity={0.6}
-                    style={styles.queueActionBtn}
-                  >
-                    <Icon name="close" size={17} color="rgba(255,255,255,0.75)" />
                   </TouchableOpacity>
                 </View>
               </View>

@@ -12,8 +12,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassToggle } from './GlassToggle';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
-import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useDanmakuSettings, DanmakuArea, DanmakuFeedHeight } from '../store/danmakuSettings';
 import { useI18n } from '../i18n';
 import { usePalette, radii, spacing, fontFamily } from '../theme';
@@ -117,7 +115,6 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
       <IosLiquidSheet visible={visible} onClose={onClose}>
         <View style={styles.iosHeader}>
           <Text style={[styles.iosTitle, { color: iosInk }]}>{t('弹幕设置')}</Text>
-          <LiquidGlassCloseButton onPress={onClose} iconColor={iosInk} />
         </View>
 
         <View style={styles.row}>
@@ -224,14 +221,6 @@ export default function DanmakuSettingsSheet({ visible, onClose, staticFeed = fa
           <View style={[styles.handle, { backgroundColor: palette.fill3 }]} />
           <View style={styles.header}>
             <Text style={[typography.headline, { color: palette.label }]}>{t('弹幕设置')}</Text>
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              activeOpacity={0.7}
-              style={[styles.closeBtn, { backgroundColor: palette.fill2 }]}
-            >
-              <MaterialCommunityIcons name="close" size={18} color={palette.labelSecondary} />
-            </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
@@ -348,14 +337,6 @@ const styles = StyleSheet.create({
   mask: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
   sheet: {
     maxHeight: '82%',
-  },
-  closeBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   handle: {
     width: 38,

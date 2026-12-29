@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
 import { useSafeAreaInsets } from '../hooks/useSafeAreaInsets';
 import { useDuoLayout } from '../hooks/useDuoLayout';
@@ -137,7 +136,6 @@ export const MemberDbFilterSheet = React.memo(function MemberDbFilterSheet({
             </Text>
           </View>
         </View>
-        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <ScrollView

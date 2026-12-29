@@ -12,6 +12,7 @@ import { useI18n } from '../i18n';
 import { fontFamily, radii, radiiAlias, usePalette } from '../theme';
 import type { RoomGateInfo } from '../utils/roomGate';
 import { ScalePressable } from './Motion';
+import { GlassSurface } from './GlassSurface';
 
 export interface RoomGateCardProps {
   gate: Exclude<RoomGateInfo, { kind: 'open' }>;
@@ -166,17 +167,9 @@ export function RoomGateCard({
           },
         ]}
       >
-        <View
-          style={[
-            styles.compactCard,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-            },
-          ]}
-        >
+        <GlassSurface radius={radii.md} role="card" frostedOnly style={styles.compactCard}>
           {compactContent}
-        </View>
+        </GlassSurface>
       </View>
     );
   }
@@ -187,15 +180,7 @@ export function RoomGateCard({
       contentContainerStyle={[styles.wrap, { paddingBottom: bottomPadding }]}
       keyboardShouldPersistTaps="handled"
     >
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: palette.surfaceGlassStrong,
-            borderColor: palette.hairline,
-          },
-        ]}
-      >
+      <GlassSurface radius={radiiAlias.card} role="card" frostedOnly style={styles.card}>
         <View style={[styles.iconWrap, { backgroundColor: palette.tintSoft }]}>
           <MaterialCommunityIcons name={gateIconName(gate.kind)} size={24} color={palette.tint} />
         </View>
@@ -311,7 +296,7 @@ export function RoomGateCard({
             </View>
           </>
         )}
-      </View>
+      </GlassSurface>
     </ScrollView>
   );
 }

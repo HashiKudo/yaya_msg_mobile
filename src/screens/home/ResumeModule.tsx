@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Platform, StyleSheet, Text, View } from 'react-native';
+import { AppState, Platform, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { NetworkImage } from '../../components/NetworkImage';
@@ -477,19 +477,9 @@ export default React.memo(function ResumeModule({
       />
       {hasMusic ? (
         Platform.OS === 'ios' ? (
-          <View
-            style={[
-              styles.iosResumeGlass,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderCurve: 'continuous',
-              },
-            ]}
-          >
+          <GlassCard strong padding={12} radius={22}>
             {musicCardBody}
-          </View>
+          </GlassCard>
         ) : (
           <FadeInView delay={0} duration={320}>
             <GlassCard strong padding={14} radius={22}>
@@ -501,20 +491,14 @@ export default React.memo(function ResumeModule({
 
       {recentWatch ? (
         Platform.OS === 'ios' ? (
-          <View
-            style={[
-              styles.iosWatchGlass,
-              hasMusic ? styles.watchCardGap : undefined,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderCurve: 'continuous',
-              },
-            ]}
+          <GlassCard
+            strong
+            padding={11}
+            radius={20}
+            style={hasMusic ? styles.watchCardGap : undefined}
           >
             {watchCardBody}
-          </View>
+          </GlassCard>
         ) : (
           <FadeInView delay={0} duration={320}>
             <GlassCard

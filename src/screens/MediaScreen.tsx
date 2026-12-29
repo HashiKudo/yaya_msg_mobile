@@ -3,7 +3,6 @@ import { NetworkImage } from '../components/NetworkImage';
 import { USER_AGENT } from '../constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
-import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { PerfFlatList } from '../components/PerfFlatList';
 
@@ -80,6 +79,7 @@ import { useLiveBarrage } from '../hooks/useLiveBarrage';
 import DanmakuSettingsSheet from '../components/DanmakuSettingsSheet';
 import { MediaCalendarSheet } from '../components/MediaCalendarSheet';
 import { GlassBackdropProvider } from '../components/GlassBackdropContext';
+import { GlassSurface } from '../components/GlassSurface';
 import { LiquidGlassBadge } from '../components/LiquidGlassBadge';
 import { formatMediaDateRange, type MediaDateRange } from '../utils/mediaCalendar';
 import DanmakuListSheet, {
@@ -3311,8 +3311,8 @@ export default function MediaScreen() {
                       </Text>
                     ) : null}
                   </View>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    {isGiftLandscape ? (
+                  {isGiftLandscape ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                       <TouchableOpacity
                         onPress={() => {
                           setGiftVisible(false);
@@ -3324,12 +3324,8 @@ export default function MediaScreen() {
                           {t('余额不足？去充值鸡腿')}
                         </Text>
                       </TouchableOpacity>
-                    ) : null}
-                    <LiquidGlassCloseButton
-                      onPress={() => setGiftVisible(false)}
-                      iconColor={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
-                    />
-                  </View>
+                    </View>
+                  ) : null}
                 </View>
                 {giftStatus && !gifts.length ? (
                   <Text
@@ -3638,10 +3634,6 @@ export default function MediaScreen() {
                     <Text style={[styles.giftTitle, { color: iosSheetInk }]}>
                       {t('贡献榜')}
                     </Text>
-                    <LiquidGlassCloseButton
-                      onPress={() => setRankVisible(false)}
-                      iconColor={Platform.OS === 'ios' ? iosSheetInk : liveSheetPalette.labelSecondary}
-                    />
                   </View>
                   <Text
                     style={[
@@ -4179,11 +4171,13 @@ export default function MediaScreen() {
               </ScrollView>
             ) : null}
             {error ? (
-              <View
+              <GlassSurface
+                radius={16}
+                role="card"
+                frostedOnly
                 style={[
                   styles.errorRow,
                   {
-                    backgroundColor: palette.surface,
                     borderColor: palette.hairline,
                     borderWidth: StyleSheet.hairlineWidth,
                   },
@@ -4193,7 +4187,7 @@ export default function MediaScreen() {
                   {error}
                 </Text>
                 <Button title={t('重试')} variant="tinted" size="sm" onPress={reloadList} />
-              </View>
+              </GlassSurface>
             ) : null}
           </View>
         ) : null}

@@ -3,7 +3,6 @@ import {
   LayoutAnimation,
   Platform,
   Pressable,
-  StyleSheet,
   Text,
   UIManager,
   View,
@@ -95,19 +94,16 @@ export default React.memo(function ToolsModule({
                 onPress={() => onPressItem(item)}
                 accessibilityRole="button"
                 accessibilityLabel={item.title}
-                style={({ pressed }) => ({ width: quickCellW, opacity: pressed ? 0.78 : 1 })}
+                style={({ pressed }) => ({
+                  width: quickCellW,
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
+                })}
               >
-                <View
-                  style={[
-                    compact ? styles.iosLiquidChipToolCompact : styles.iosLiquidChip,
-                    {
-                      backgroundColor: palette.surface,
-                      borderColor: palette.hairline,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderRadius: radii.lg,
-                      borderCurve: 'continuous',
-                    },
-                  ]}
+                <GlassSurface
+                  radius={radii.lg}
+                  role="card"
+                  frostedOnly
+                  style={compact ? styles.iosLiquidChipToolCompact : styles.iosLiquidChip}
                 >
                   <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
                     <MaterialCommunityIcons name={item.icon} color={palette.tint} size={17} />
@@ -122,7 +118,7 @@ export default React.memo(function ToolsModule({
                   >
                     {item.title}
                   </Text>
-                </View>
+                </GlassSurface>
               </Pressable>
             ) : (
               <ScalePressable

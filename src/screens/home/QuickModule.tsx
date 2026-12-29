@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { FadeInView, ScalePressable } from '../../components/Motion';
 import { SectionTitle } from '../../components/SectionTitle';
@@ -40,19 +40,16 @@ export default React.memo(function QuickModule({
                   onPress={() => onPressItem(item)}
                   accessibilityRole="button"
                   accessibilityLabel={item.title}
-                  style={({ pressed }) => [styles.quickCellInner, pressed && { opacity: 0.78 }]}
+                  style={({ pressed }) => [
+                    styles.quickCellInner,
+                    pressed && { transform: [{ scale: 0.97 }] },
+                  ]}
                 >
-                  <View
-                    style={[
-                      isTwoCol ? styles.iosLiquidChipWide : styles.iosLiquidChip,
-                      {
-                        backgroundColor: palette.surface,
-                        borderColor: palette.hairline,
-                        borderWidth: StyleSheet.hairlineWidth,
-                        borderRadius: radii.lg,
-                        borderCurve: 'continuous',
-                      },
-                    ]}
+                  <GlassSurface
+                    radius={radii.lg}
+                    role="card"
+                    frostedOnly
+                    style={isTwoCol ? styles.iosLiquidChipWide : styles.iosLiquidChip}
                   >
                     <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
                       <MaterialCommunityIcons
@@ -75,7 +72,7 @@ export default React.memo(function QuickModule({
                     >
                       {item.title}
                     </Text>
-                  </View>
+                  </GlassSurface>
                 </Pressable>
               </View>
             );

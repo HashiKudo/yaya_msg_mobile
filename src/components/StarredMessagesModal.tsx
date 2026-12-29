@@ -189,7 +189,6 @@ export function StarredMessagesModal({
               <Text style={[styles.exportBtnText, { color: palette.tint }]}>{t('导出全部')}</Text>
             </ScalePressable>
           )}
-          <LiquidGlassCloseButton onPress={onClose} />
         </View>
       </View>
 

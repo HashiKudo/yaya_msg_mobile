@@ -6,7 +6,6 @@ import { useSystemInsets } from '../hooks/useSafeAreaInsets';
 import { fontFamily, radii, usePalette } from '../theme';
 import { formatLocalDateKey, type RoomMessageDateFilter } from '../utils/roomTimeline';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
 
 export interface RoomDateJumpModalProps {
@@ -140,7 +139,6 @@ export function RoomDateJumpModal({
                 {t('按日期跳转消息')}
               </Text>
             </View>
-            <LiquidGlassCloseButton onPress={onClose} />
           </View>
 
           <View style={styles.iosQuickRow}>
@@ -306,15 +304,6 @@ export function RoomDateJumpModal({
                 />
                 <Text style={[styles.title, { color: palette.label }]}>{t('按日期跳转消息')}</Text>
               </View>
-              <ScalePressable
-                pressedScale={0.9}
-                onPress={onClose}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityLabel={t('关闭')}
-                style={[styles.closeBtn, { backgroundColor: palette.fill2 }]}
-              >
-                <MaterialCommunityIcons name="close" size={16} color={palette.labelSecondary} />
-              </ScalePressable>
             </View>
 
             <View style={styles.quickRow}>
@@ -481,14 +470,6 @@ const styles = StyleSheet.create({
     fontSize: Platform.OS === 'ios' ? 21 : 15,
     fontFamily: fontFamily.system,
     fontWeight: '800',
-  },
-  closeBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   quickRow: {
     flexDirection: 'row',

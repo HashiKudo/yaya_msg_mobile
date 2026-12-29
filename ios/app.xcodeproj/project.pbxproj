@@ -33,8 +33,6 @@
 		E2174E022D0307B40044C1D9 /* MediaTrimModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2174E012D0307B40044C1D9 /* MediaTrimModule.swift */; };
 		E2174F022D0307B40044C1D9 /* VideoSnapshotModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2174F012D0307B40044C1D9 /* VideoSnapshotModule.swift */; };
 		E21750022D0307B40044C1D9 /* LocalAsrModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21750012D0307B40044C1D9 /* LocalAsrModule.swift */; };
-		E21759022D0307B40044C1D9 /* YayaSherpaOnnxRunner.m in Sources */ = {isa = PBXBuildFile; fileRef = E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */; };
-		E21759042D0307B40044C1D9 /* YayaZipExtractor.m in Sources */ = {isa = PBXBuildFile; fileRef = E21759032D0307B40044C1D9 /* YayaZipExtractor.m */; };
 		E21751022D0307B40044C1D9 /* HlsDownloaderModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21751012D0307B40044C1D9 /* HlsDownloaderModule.swift */; };
 		E21752022D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21752012D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift */; };
 		E21753022D0307B40044C1D9 /* YayaPlayerControlModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21753012D0307B40044C1D9 /* YayaPlayerControlModule.swift */; };
@@ -43,6 +41,8 @@
 		E21756022D0307B40044C1D9 /* OnMicRecorderModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21756012D0307B40044C1D9 /* OnMicRecorderModule.swift */; };
 		E21757022D0307B40044C1D9 /* PocketGiftEffectModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21757012D0307B40044C1D9 /* PocketGiftEffectModule.swift */; };
 		E21758022D0307B40044C1D9 /* NetfaceRtcModule.m in Sources */ = {isa = PBXBuildFile; fileRef = E21758012D0307B40044C1D9 /* NetfaceRtcModule.m */; };
+		E21759022D0307B40044C1D9 /* YayaSherpaOnnxRunner.m in Sources */ = {isa = PBXBuildFile; fileRef = E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */; };
+		E21759042D0307B40044C1D9 /* YayaZipExtractor.m in Sources */ = {isa = PBXBuildFile; fileRef = E21759032D0307B40044C1D9 /* YayaZipExtractor.m */; };
 		F11748422D0307B40044C1D9 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11748412D0307B40044C1D9 /* AppDelegate.swift */; };
 		F4CACEC5CA120ED2C1F9A6FA /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 693D6CC25AFE95F6A78EEE87 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -78,10 +78,6 @@
 		E2174E012D0307B40044C1D9 /* MediaTrimModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MediaTrimModule.swift; path = app/MediaTrimModule.swift; sourceTree = "<group>"; };
 		E2174F012D0307B40044C1D9 /* VideoSnapshotModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VideoSnapshotModule.swift; path = app/VideoSnapshotModule.swift; sourceTree = "<group>"; };
 		E21750012D0307B40044C1D9 /* LocalAsrModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalAsrModule.swift; path = app/LocalAsrModule.swift; sourceTree = "<group>"; };
-		E21759002D0307B40044C1D9 /* YayaSherpaOnnxRunner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YayaSherpaOnnxRunner.h; path = app/YayaSherpaOnnxRunner.h; sourceTree = "<group>"; };
-		E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = YayaSherpaOnnxRunner.m; path = app/YayaSherpaOnnxRunner.m; sourceTree = "<group>"; };
-		E21759052D0307B40044C1D9 /* YayaZipExtractor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YayaZipExtractor.h; path = app/YayaZipExtractor.h; sourceTree = "<group>"; };
-		E21759032D0307B40044C1D9 /* YayaZipExtractor.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = YayaZipExtractor.m; path = app/YayaZipExtractor.m; sourceTree = "<group>"; };
 		E21751012D0307B40044C1D9 /* HlsDownloaderModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HlsDownloaderModule.swift; path = app/HlsDownloaderModule.swift; sourceTree = "<group>"; };
 		E21752012D0307B40044C1D9 /* YayaAirPlayPickerViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YayaAirPlayPickerViewManager.swift; path = app/YayaAirPlayPickerViewManager.swift; sourceTree = "<group>"; };
 		E21753012D0307B40044C1D9 /* YayaPlayerControlModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = YayaPlayerControlModule.swift; path = app/YayaPlayerControlModule.swift; sourceTree = "<group>"; };
@@ -90,6 +86,10 @@
 		E21756012D0307B40044C1D9 /* OnMicRecorderModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OnMicRecorderModule.swift; path = app/OnMicRecorderModule.swift; sourceTree = "<group>"; };
 		E21757012D0307B40044C1D9 /* PocketGiftEffectModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PocketGiftEffectModule.swift; path = app/PocketGiftEffectModule.swift; sourceTree = "<group>"; };
 		E21758012D0307B40044C1D9 /* NetfaceRtcModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = NetfaceRtcModule.m; path = app/NetfaceRtcModule.m; sourceTree = "<group>"; };
+		E21759002D0307B40044C1D9 /* YayaSherpaOnnxRunner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YayaSherpaOnnxRunner.h; path = app/YayaSherpaOnnxRunner.h; sourceTree = "<group>"; };
+		E21759012D0307B40044C1D9 /* YayaSherpaOnnxRunner.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = YayaSherpaOnnxRunner.m; path = app/YayaSherpaOnnxRunner.m; sourceTree = "<group>"; };
+		E21759032D0307B40044C1D9 /* YayaZipExtractor.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = YayaZipExtractor.m; path = app/YayaZipExtractor.m; sourceTree = "<group>"; };
+		E21759052D0307B40044C1D9 /* YayaZipExtractor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YayaZipExtractor.h; path = app/YayaZipExtractor.h; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		F11748412D0307B40044C1D9 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = app/AppDelegate.swift; sourceTree = "<group>"; };
 		F11748442D0722820044C1D9 /* app-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "app-Bridging-Header.h"; path = "app/app-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -348,12 +348,16 @@
 				"${PODS_ROOT}/Target Support Files/Pods-app/Pods-app-frameworks.sh",
 				"${PODS_XCFRAMEWORKS_BUILD_DIR}/React-Core-prebuilt/React.framework/React",
 				"${PODS_XCFRAMEWORKS_BUILD_DIR}/ReactNativeDependencies/ReactNativeDependencies.framework/ReactNativeDependencies",
+				"${PODS_XCFRAMEWORKS_BUILD_DIR}/YayaSherpaOnnx/SherpaOnnxC.framework/SherpaOnnxC",
+				"${PODS_XCFRAMEWORKS_BUILD_DIR}/ZegoExpressEngine/ZegoExpressEngine.framework/ZegoExpressEngine",
 				"${PODS_XCFRAMEWORKS_BUILD_DIR}/hermes-engine/Pre-built/hermesvm.framework/hermesvm",
 			);
 			name = "[CP] Embed Pods Frameworks";
 			outputPaths = (
 				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/React.framework",
 				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/ReactNativeDependencies.framework",
+				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/SherpaOnnxC.framework",
+				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/ZegoExpressEngine.framework",
 				"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/hermesvm.framework",
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -18,7 +18,6 @@ import { useUiStore } from '../store';
 import { fontFamily, usePalette } from '../theme';
 import { showDialog } from './AppDialog';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { ScalePressable } from './Motion';
 
 export interface RoomGroupMemberOption {
@@ -436,7 +435,6 @@ export function RoomGroupsModal({
           </Text>
         ) : null}
       </View>
-      <LiquidGlassCloseButton onPress={onClose} />
     </View>
   );
 

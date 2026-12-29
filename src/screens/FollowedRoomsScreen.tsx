@@ -350,7 +350,11 @@ import {
 import { refreshMemberRoomMapping, seedRoomMapFromMembers } from '../services/roomMapCache';
 import { thumbUrl, AVATAR_THUMB_WIDTH } from '../utils/imageThumb';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
-import { GlassSurface } from '../components/GlassSurface';
+import {
+  GlassSurface,
+  IOS_CARD_GLASS_TINT_SELECTED_DARK,
+  IOS_CARD_GLASS_TINT_SELECTED_LIGHT,
+} from '../components/GlassSurface';
 import { SearchBar } from '../components/SearchBar';
 import RoomStickerPanel from '../components/RoomStickerPanel';
 import RoomFlipQuestion from '../components/RoomFlipQuestion';
@@ -9974,14 +9978,11 @@ export default function FollowedRoomsScreen() {
     }
     return (
       <View style={styles.roomFilterEmptyWrap} pointerEvents="box-none">
-        <View
-          style={[
-            styles.roomFilterEmptyCard,
-            {
-              backgroundColor: palette.surface,
-              borderColor: palette.hairline,
-            },
-          ]}
+        <GlassSurface
+          radius={22}
+          role="card"
+          frostedOnly
+          style={styles.roomFilterEmptyCard}
         >
           <MaterialCommunityIcons
             name={searchScanState.scanning ? 'radar' : 'filter-off-outline'}
@@ -10040,7 +10041,7 @@ export default function FollowedRoomsScreen() {
               </Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </GlassSurface>
       </View>
     );
   }, [
@@ -11681,17 +11682,7 @@ export default function FollowedRoomsScreen() {
       if (Platform.OS === 'ios') {
         return (
           <View style={[styles.memberGridItem, styles.memberGridItemIos]}>
-            <TouchableOpacity
-              style={[
-                styles.memberHitCard,
-                styles.memberHitCardIos,
-                {
-                  backgroundColor: palette.surface,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: palette.hairline,
-                  borderCurve: 'continuous',
-                },
-              ]}
+            <Pressable
               onPress={() => {
                 if (hasRoom) {
                   void openRoom(member);
@@ -11699,10 +11690,17 @@ export default function FollowedRoomsScreen() {
                   showToast(t('该成员暂无房间，可先点击右侧关注'));
                 }
               }}
-              activeOpacity={0.88}
+              style={({ pressed }) => [pressed && { transform: [{ scale: 0.992 }] }]}
             >
-              {rowInner}
-            </TouchableOpacity>
+              <GlassSurface
+                radius={18}
+                role="card"
+                frostedOnly
+                style={[styles.memberHitCard, styles.memberHitCardIos]}
+              >
+                {rowInner}
+              </GlassSurface>
+            </Pressable>
           </View>
         );
       }
@@ -12600,10 +12598,6 @@ export default function FollowedRoomsScreen() {
                           <Text style={[styles.roomRankTitle, { color: iosSheetInk }]}>
                             {t('贡献榜')}
                           </Text>
-                          <LiquidGlassCloseButton
-                            onPress={() => setRankVisible(false)}
-                            iconColor={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
-                          />
                         </View>
                         <Text
                           style={[
@@ -12969,10 +12963,6 @@ export default function FollowedRoomsScreen() {
                               </Text>
                             ) : null}
                           </View>
-                          <LiquidGlassCloseButton
-                            onPress={() => setGiftVisible(false)}
-                            iconColor={Platform.OS === 'ios' ? iosSheetInk : palette.labelSecondary}
-                          />
                         </View>
                         {(giftMode === 'room' && giftTarget?.memberName) ||
                         (giftStatus && !giftList.length) ? (
@@ -13494,7 +13484,6 @@ export default function FollowedRoomsScreen() {
                             </>
                           );
                         })()}
-                        <LiquidGlassCloseButton onPress={() => setUserCard(null)} />
                       </View>
                       {userCard?.error ? (
                         <View style={[styles.userCardNotice, { backgroundColor: cardNoticeBg }]}>
@@ -13732,21 +13721,6 @@ export default function FollowedRoomsScreen() {
                               </>
                             );
                           })()}
-                          <ScalePressable
-                            onPress={() => setUserCard(null)}
-                            pressedScale={0.92}
-                            activeOpacity={0.8}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                            accessibilityRole="button"
-                            accessibilityLabel={t('关闭')}
-                            style={[styles.userCardCloseBtn, { backgroundColor: palette.fill2 }]}
-                          >
-                            <MaterialCommunityIcons
-                              name="close"
-                              size={18}
-                              color={palette.labelSecondary}
-                            />
-                          </ScalePressable>
                         </View>
                         {userCard?.error ? (
                           <View
@@ -14136,7 +14110,6 @@ export default function FollowedRoomsScreen() {
                         </View>
                       ) : null}
                     </View>
-                    <LiquidGlassCloseButton onPress={() => setEssenceSheetOpen(false)} />
                   </View>
                   {roomEssences.length === 0 ? (
                     <Text style={[styles.essenceEmpty, { color: palette.labelSecondary }]}>
@@ -14229,13 +14202,6 @@ export default function FollowedRoomsScreen() {
                         {t('精华消息')}
                         {roomEssences.length ? ` · ${roomEssences.length}` : ''}
                       </Text>
-                      <TouchableOpacity onPress={() => setEssenceSheetOpen(false)} hitSlop={10}>
-                        <MaterialCommunityIcons
-                          name="close"
-                          size={20}
-                          color={palette.labelTertiary}
-                        />
-                      </TouchableOpacity>
                     </View>
                     {roomEssences.length === 0 ? (
                       <Text style={[styles.essenceEmpty, { color: palette.labelTertiary }]}>
@@ -16416,19 +16382,24 @@ const FollowedRoomRowCard = React.memo(function FollowedRoomRowCard({
     <View style={styles.roomRow}>
       {Platform.OS === 'ios' ? (
         <View style={styles.roomRowCardShadow}>
-          <View
+          <GlassSurface
+            radius={20}
+            role="card"
+            frostedOnly
+            tintColor={
+              isSelected
+                ? isDark
+                  ? IOS_CARD_GLASS_TINT_SELECTED_DARK
+                  : IOS_CARD_GLASS_TINT_SELECTED_LIGHT
+                : undefined
+            }
             style={[
               styles.roomRowCardGlass,
-              {
-                backgroundColor: isSelected ? palette.tintSoft : palette.surface,
-                borderWidth: isSelected ? 1.25 : StyleSheet.hairlineWidth,
-                borderColor: isSelected ? palette.tint : palette.hairline,
-                overflow: 'hidden',
-              },
+              isSelected ? { borderWidth: 1.25, borderColor: palette.tint } : null,
             ]}
           >
             {cardInner}
-          </View>
+          </GlassSurface>
           {isLiveNow ? (
             <View pointerEvents="none" style={styles.roomCardLiveBadgeCorner}>
               <LiquidGlassBadge label={t('直播中')} live size="xs" tone="clear" />

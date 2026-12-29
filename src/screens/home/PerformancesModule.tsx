@@ -54,15 +54,7 @@ export default React.memo(function PerformancesModule({
       />
       {!gongyanOk && !gongyanError ? null : gongyanError && !gongyanOk ? (
         Platform.OS === 'ios' ? (
-          <View
-            style={[
-              styles.liveStateCard,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-              },
-            ]}
-          >
+          <GlassSurface radius={20} role="card" frostedOnly style={styles.liveStateCard}>
             <MaterialCommunityIcons name="wifi-off" size={20} color={palette.labelTertiary} />
             <Text
               style={[styles.liveStateText, { color: palette.labelSecondary }]}
@@ -71,7 +63,7 @@ export default React.memo(function PerformancesModule({
               {t('公演直播加载失败')}
             </Text>
             <Button title={t('重试')} variant="tinted" size="sm" onPress={onRetry} />
-          </View>
+          </GlassSurface>
         ) : (
           <FadeInView delay={0} duration={300}>
             <GlassSurface
@@ -96,20 +88,12 @@ export default React.memo(function PerformancesModule({
         )
       ) : liveRooms.length === 0 ? (
         Platform.OS === 'ios' ? (
-          <View
-            style={[
-              styles.liveStateCard,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.hairline,
-              },
-            ]}
-          >
+          <GlassSurface radius={20} role="card" frostedOnly style={styles.liveStateCard}>
             <MaterialCommunityIcons name="broadcast-off" size={20} color={palette.labelTertiary} />
             <Text style={[styles.liveStateText, { color: palette.labelSecondary }]}>
               {t('此时段暂无公演直播')}
             </Text>
-          </View>
+          </GlassSurface>
         ) : (
           <FadeInView delay={0} duration={320}>
             <GlassSurface
@@ -137,18 +121,10 @@ export default React.memo(function PerformancesModule({
               style={({ pressed }) => ({
                 marginBottom: 12,
                 position: 'relative',
-                opacity: pressed ? 0.82 : 1,
+                transform: [{ scale: pressed ? 0.992 : 1 }],
               })}
             >
-              <View
-                style={[
-                  styles.liveRow,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: palette.hairline,
-                  },
-                ]}
-              >
+              <GlassSurface radius={radii.lg} role="card" frostedOnly style={styles.liveRow}>
                 <View style={[styles.liveRowThumb, { backgroundColor: palette.tintSoft }]}>
                   {gongyanInfo[room.roomId]?.cover ? (
                     <NetworkImage
@@ -187,7 +163,7 @@ export default React.memo(function PerformancesModule({
                   color={palette.labelSecondary}
                   size={18}
                 />
-              </View>
+              </GlassSurface>
               <View pointerEvents="none" style={styles.gongyanLiveBadgeCorner}>
                 <LiquidGlassBadge label={t('直播中')} live size="xs" tone="clear" />
               </View>

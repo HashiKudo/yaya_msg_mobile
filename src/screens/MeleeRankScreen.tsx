@@ -1245,7 +1245,13 @@ const RankRow = React.memo(function RankRow({
       accessibilityRole="button"
       accessibilityLabel={name}
       onPress={() => onPress?.(item)}
-      style={({ pressed }) => (pressed ? { opacity: 0.78 } : undefined)}
+      style={({ pressed }) =>
+        pressed
+          ? Platform.OS === 'ios'
+            ? { transform: [{ scale: 0.992 }] }
+            : { opacity: 0.78 }
+          : undefined
+      }
     >
       <GlassSurface
         radius={radiiAlias.card}
@@ -1499,7 +1505,13 @@ const ScanHitRow = React.memo(function ScanHitRow({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={hit.week.weekRankName}
-      style={({ pressed }) => (pressed ? { opacity: 0.82 } : undefined)}
+      style={({ pressed }) =>
+        pressed
+          ? Platform.OS === 'ios'
+            ? { transform: [{ scale: 0.992 }] }
+            : { opacity: 0.82 }
+          : undefined
+      }
     >
       <GlassSurface
         radius={radiiAlias.cardCompact}
@@ -1654,7 +1666,6 @@ const ContributionRow = React.memo(function ContributionRow({
 });
 
 function WeekSkeleton({ showRail = true }: { showRail?: boolean }) {
-  const palette = usePalette();
   return (
     <View style={styles.skeletonWrap}>
       {showRail ? (
@@ -1666,7 +1677,7 @@ function WeekSkeleton({ showRail = true }: { showRail?: boolean }) {
           ))}
         </View>
       ) : null}
-      <View style={[styles.skeletonPodium, { backgroundColor: palette.surface }]}>
+      <GlassSurface radius={radiiAlias.card} role="card" frostedOnly style={styles.skeletonPodium}>
         <Skeleton width="30%" height={14} radius={6} />
         <View style={styles.skeletonPodiumRow}>
           {[0, 1, 2].map((index) => (
@@ -1682,10 +1693,16 @@ function WeekSkeleton({ showRail = true }: { showRail?: boolean }) {
             </View>
           ))}
         </View>
-      </View>
+      </GlassSurface>
       <View style={{ gap: 6 }}>
         {[0, 1, 2].map((index) => (
-          <View key={index} style={[styles.skeletonRow, { backgroundColor: palette.surface }]}>
+          <GlassSurface
+            key={index}
+            radius={radiiAlias.card}
+            role="card"
+            frostedOnly
+            style={styles.skeletonRow}
+          >
             <Skeleton width={28} height={28} radius={9} />
             <Skeleton width={42} height={42} radius={21} />
             <View style={styles.skeletonRowInfo}>
@@ -1693,7 +1710,7 @@ function WeekSkeleton({ showRail = true }: { showRail?: boolean }) {
               <Skeleton width="82%" height={4} radius={2} style={{ marginTop: 8 }} />
             </View>
             <Skeleton width={48} height={13} radius={6} />
-          </View>
+          </GlassSurface>
         ))}
       </View>
     </View>
@@ -1701,12 +1718,17 @@ function WeekSkeleton({ showRail = true }: { showRail?: boolean }) {
 }
 
 function SkeletonRankList() {
-  const palette = usePalette();
   return (
     <View style={styles.skeletonWrap}>
       <View style={{ gap: 6 }}>
         {[0, 1, 2, 3, 4, 5].map((index) => (
-          <View key={index} style={[styles.skeletonRow, { backgroundColor: palette.surface }]}>
+          <GlassSurface
+            key={index}
+            radius={radiiAlias.card}
+            role="card"
+            frostedOnly
+            style={styles.skeletonRow}
+          >
             <Skeleton width={28} height={28} radius={9} />
             <Skeleton width={42} height={42} radius={21} />
             <View style={styles.skeletonRowInfo}>
@@ -1714,7 +1736,7 @@ function SkeletonRankList() {
               <Skeleton width="80%" height={4} radius={2} style={{ marginTop: 8 }} />
             </View>
             <Skeleton width={48} height={13} radius={6} />
-          </View>
+          </GlassSurface>
         ))}
       </View>
     </View>

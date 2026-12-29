@@ -123,7 +123,6 @@ import { useDockInset } from '../hooks/useDockInset';
 import { computeDuoStageInsets, useDuoLayout } from '../hooks/useDuoLayout';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { IosLiquidSheet } from '../components/IosLiquidSheet';
-import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { usePalette, radii, radiiAlias, fontFamily } from '../theme';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -3666,7 +3665,6 @@ export default function FlipScreen() {
                 <Text style={[styles.sheetTitleIos, { color: palette.label }]}>
                   {t('筛选成员')}
                 </Text>
-                <LiquidGlassCloseButton onPress={() => setMemberSheetOpen(false)} />
               </View>
               <SearchBar
                 value={memberSheetQuery}
@@ -3800,17 +3798,6 @@ export default function FlipScreen() {
                   <Text style={[styles.groupLabel, { color: palette.label }]}>
                     {t('筛选成员')}
                   </Text>
-                  <ScalePressable
-                    pressedScale={0.94}
-                    onPress={() => setMemberSheetOpen(false)}
-                    style={[styles.sheetCloseBtn, { backgroundColor: palette.fill2 }]}
-                  >
-                    <MaterialCommunityIcons
-                      name="close"
-                      size={18}
-                      color={palette.labelSecondary}
-                    />
-                  </ScalePressable>
                 </View>
                 <SearchBar
                   value={memberSheetQuery}
@@ -4245,14 +4232,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
-  },
-  sheetCloseBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   sheetIosContentZero: {
     paddingHorizontal: 0,

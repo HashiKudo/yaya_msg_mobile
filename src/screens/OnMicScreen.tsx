@@ -2,6 +2,8 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { NetworkImage } from '../components/NetworkImage';
 import {
   AppState,
+  Platform,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -143,16 +145,18 @@ const OnMicRow = memo(function OnMicRow({
 
   return (
     <View style={{ marginHorizontal: 16, marginTop: index === 0 ? 10 : 8 }}>
-      <TouchableOpacity
+      <Pressable
         onPress={() => onPress(item, member)}
-        activeOpacity={0.9}
+        style={({ pressed }) => [
+          pressed &&
+            (Platform.OS === 'ios' ? { transform: [{ scale: 0.992 }] } : { opacity: 0.9 }),
+        ]}
         accessibilityRole="button"
         accessibilityLabel={item.name}
       >
         <GlassSurface
           radius={22}
           role="card"
-          interactive
           frostedOnly
           style={[
             styles.row,
@@ -332,7 +336,7 @@ const OnMicRow = memo(function OnMicRow({
             color={isListening ? palette.tint : palette.labelTertiary}
           />
         </GlassSurface>
-      </TouchableOpacity>
+      </Pressable>
     </View>
   );
 });

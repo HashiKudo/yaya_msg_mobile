@@ -12,7 +12,6 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { fontFamily, usePalette } from '../theme';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import {
   LiquidGlassPopoverMenu,
   type PopoverAnchorRect,
@@ -103,21 +102,22 @@ export const IosGlassActionMenu = React.memo(function IosGlassActionMenu({
       maxWidth={460}
       maxHeightRatio={0.78}
     >
-      <View style={styles.sheetHeader}>
-        <View style={styles.sheetTitleCol}>
-          {title ? (
-            <Text style={[styles.sheetTitle, { color: iosInk }]} numberOfLines={1}>
-              {title}
-            </Text>
-          ) : null}
-          {subtitle ? (
-            <Text style={[styles.sheetSubtitle, { color: iosInk }]} numberOfLines={1}>
-              {subtitle}
-            </Text>
-          ) : null}
+      {title || subtitle ? (
+        <View style={styles.sheetHeader}>
+          <View style={styles.sheetTitleCol}>
+            {title ? (
+              <Text style={[styles.sheetTitle, { color: iosInk }]} numberOfLines={1}>
+                {title}
+              </Text>
+            ) : null}
+            {subtitle ? (
+              <Text style={[styles.sheetSubtitle, { color: iosInk }]} numberOfLines={1}>
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
         </View>
-        <LiquidGlassCloseButton onPress={onClose} size={36} iconColor={iosInk} />
-      </View>
+      ) : null}
 
       {header ? <View style={styles.sheetCustomHeader}>{header}</View> : null}
 

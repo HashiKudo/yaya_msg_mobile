@@ -1085,23 +1085,9 @@ export default function GlobalFeedScreen() {
               pressed && (isIos ? styles.pressedIos : styles.pressed),
             ]}
           >
-            {isIos ? (
-              <View style={styles.cardGlassShadow}>
-                <LiquidGlassView
-                  variant="regular"
-                  interactive={false}
-                  borderRadius={18}
-                  tintColor={isDark ? 'rgba(26,28,38,0.44)' : 'rgba(255,255,255,0.56)'}
-                  style={[styles.card, styles.cardIosGlass]}
-                >
-                  {cardInner}
-                </LiquidGlassView>
-              </View>
-            ) : (
-              <GlassSurface radius={18} role="card" frostedOnly style={styles.card}>
-                {cardInner}
-              </GlassSurface>
-            )}
+            <GlassSurface radius={18} role="card" frostedOnly style={styles.card}>
+              {cardInner}
+            </GlassSurface>
           </Pressable>
         </View>
       );
@@ -1741,17 +1727,6 @@ const styles = StyleSheet.create({
   cardWrap: { marginBottom: 9 },
   pressed: { opacity: 0.88, transform: [{ scale: 0.992 }] },
   pressedIos: { transform: [{ scale: 0.992 }] },
-  cardGlassShadow: {
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
-  },
-  cardIosGlass: {
-    overflow: 'visible',
-  },
   card: { paddingHorizontal: 13, paddingVertical: 11 },
   cardRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
   avatarWrap: {

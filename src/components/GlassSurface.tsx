@@ -20,6 +20,107 @@ import { GlassBackdropProvider, useInsideGlassBackdrop } from './GlassBackdropCo
 export type GlassRole =
   'card' | 'chip' | 'bar' | 'dock' | 'header' | 'selector' | 'toast' | 'modal' | 'hero';
 
+export const IOS_CARD_GLASS_TINT_LIGHT = 'rgba(255,255,255,0.56)';
+export const IOS_CARD_GLASS_TINT_DARK = 'rgba(26,28,38,0.44)';
+export const IOS_CARD_GLASS_TINT_SELECTED_LIGHT = 'rgba(255,228,236,0.70)';
+export const IOS_CARD_GLASS_TINT_SELECTED_DARK = 'rgba(72,30,44,0.56)';
+
+const CARD_OUTER_LAYOUT_KEYS = new Set<string>([
+  'margin',
+  'marginTop',
+  'marginBottom',
+  'marginLeft',
+  'marginRight',
+  'marginHorizontal',
+  'marginVertical',
+  'marginStart',
+  'marginEnd',
+  'flex',
+  'flexGrow',
+  'flexShrink',
+  'flexBasis',
+  'width',
+  'minWidth',
+  'maxWidth',
+  'height',
+  'minHeight',
+  'maxHeight',
+  'aspectRatio',
+  'alignSelf',
+  'position',
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'start',
+  'end',
+  'zIndex',
+  'transform',
+]);
+
+const CARD_STRIP_STYLE_KEYS = new Set<string>([
+  'backgroundColor',
+  'borderWidth',
+  'borderColor',
+  'borderTopWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'borderRightWidth',
+  'borderStartWidth',
+  'borderEndWidth',
+  'borderRadius',
+  'borderTopLeftRadius',
+  'borderTopRightRadius',
+  'borderBottomLeftRadius',
+  'borderBottomRightRadius',
+  'borderCurve',
+  'overflow',
+  'shadowColor',
+  'shadowOffset',
+  'shadowOpacity',
+  'shadowRadius',
+  'elevation',
+  'opacity',
+]);
+
+function splitIosCardStyle(incoming: ViewStyle | undefined): {
+  outerLayout: ViewStyle;
+  innerContent: ViewStyle;
+  fillOuterHeight: boolean;
+} {
+  const outerLayout: Record<string, unknown> = {};
+  const innerContent: Record<string, unknown> = {};
+  if (incoming) {
+    for (const [k, v] of Object.entries(incoming)) {
+      if (v === undefined || CARD_STRIP_STYLE_KEYS.has(k)) continue;
+      if (CARD_OUTER_LAYOUT_KEYS.has(k)) {
+        outerLayout[k] = v;
+      } else {
+        innerContent[k] = v;
+      }
+    }
+  }
+  const fillOuterHeight =
+    outerLayout.flex !== undefined ||
+    outerLayout.flexGrow !== undefined ||
+    outerLayout.height !== undefined ||
+    outerLayout.aspectRatio !== undefined ||
+    (outerLayout.position === 'absolute' &&
+      outerLayout.top !== undefined &&
+      outerLayout.bottom !== undefined);
+  if (outerLayout.minHeight !== undefined) {
+    innerContent.minHeight = outerLayout.minHeight;
+  }
+  if (outerLayout.maxHeight !== undefined) {
+    innerContent.maxHeight = outerLayout.maxHeight;
+  }
+  return {
+    outerLayout: outerLayout as ViewStyle,
+    innerContent: innerContent as ViewStyle,
+    fillOuterHeight,
+  };
+}
+
 interface Material {
   intensity: number;
 
@@ -211,15 +312,17 @@ export function GlassSurface({
   const insideGlass = useInsideGlassBackdrop();
   const isLiveGlassRole =
     role === 'bar' || role === 'dock' || role === 'header' || role === 'toast' || role === 'modal';
-  // Keep content cards (role === 'card' | 'hero') and chat bubbles (role === 'chip') flat/clean;
-  // reserve native iOS 26/27 LiquidGlassView for top-level chrome, switchers, toasts, and modal backdrops
-  // — and never stack Liquid Glass inside an existing Liquid Glass modal/popover backdrop.
+  const isCardRole = role === 'card' || role === 'hero';
+  // On iOS 26/27, render top-level cards (role === 'card' | 'hero') with the unified
+  // high-readability tinted Liquid Glass style (matching GlobalFeedScreen) while keeping
+  // chat bubbles (role === 'chip') flat and never stacking Liquid Glass inside modals/sheets.
   const useIosLiquidGlass =
     Platform.OS === 'ios' &&
     !asBackground &&
     !reduceTransparency &&
     (!insideGlass || role === 'modal') &&
-    (role === 'bar' ||
+    (isCardRole ||
+      role === 'bar' ||
       role === 'dock' ||
       role === 'header' ||
       role === 'modal' ||
@@ -287,6 +390,99 @@ export function GlassSurface({
     : [{ borderRadius: r, borderCurve: 'continuous', overflow: 'hidden' }, outerStyle];
 
   if (useIosLiquidGlass) {
+    if (isCardRole) {
+      const { outerLayout, innerContent, fillOuterHeight } = splitIosCardStyle(incoming);
+      const resolvedCardTint =
+        tintColor ?? (isDark ? IOS_CARD_GLASS_TINT_DARK : IOS_CARD_GLASS_TINT_LIGHT);
+      const rawBorderColor =
+        typeof incoming?.borderColor === 'string' ? incoming.borderColor : undefined;
+      const isAccentBorder =
+        Boolean(rawBorderColor) &&
+        rawBorderColor !== 'transparent' &&
+        rawBorderColor !== palette.hairline &&
+        rawBorderColor !== palette.innerStroke &&
+        rawBorderColor !== m.stroke;
+      const accentBorderWidth =
+        typeof incoming?.borderWidth === 'number' && incoming.borderWidth > 0
+          ? incoming.borderWidth
+          : 1.25;
+      const rawOpacity = typeof incoming?.opacity === 'number' ? incoming.opacity : undefined;
+      const hasDimOpacity = rawOpacity !== undefined && rawOpacity < 1;
+
+      const shadowBaseStyle: ViewStyle = {
+        borderRadius: r,
+        borderCurve: 'continuous',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.08,
+        shadowRadius: 12,
+      };
+      const glassContentStyle: ViewStyle = hasDimOpacity
+        ? {
+            ...(fillOuterHeight ? { flex: 1 } : null),
+            backgroundColor: 'transparent',
+            overflow: 'visible',
+          }
+        : {
+            ...innerContent,
+            ...(fillOuterHeight ? { flex: 1 } : null),
+            backgroundColor: 'transparent',
+            overflow: 'visible',
+          };
+      const cardInnerNode = hasDimOpacity ? (
+        <View style={[innerContent, fillOuterHeight ? { flex: 1 } : null, { opacity: rawOpacity }]}>
+          {children}
+        </View>
+      ) : (
+        children
+      );
+      const accentRing = isAccentBorder ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: r,
+              borderCurve: 'continuous',
+              borderWidth: accentBorderWidth,
+              borderColor: rawBorderColor,
+            },
+          ]}
+        />
+      ) : null;
+      const glassNode = (
+        <LiquidGlassView
+          variant={variant}
+          interactive={false}
+          borderRadius={r}
+          tintColor={resolvedCardTint}
+          style={glassContentStyle}
+          {...rest}
+        >
+          {cardInnerNode}
+          {accentRing}
+        </LiquidGlassView>
+      );
+      if (onPress || onLongPress) {
+        return (
+          <Pressable
+            onPress={onPress}
+            onLongPress={onLongPress}
+            disabled={disabled}
+            style={({ pressed }) => [
+              outerLayout,
+              pressed && { transform: [{ scale: 0.992 }] },
+            ]}
+          >
+            <View style={[shadowBaseStyle, fillOuterHeight ? { flex: 1 } : null]}>
+              {glassNode}
+            </View>
+          </Pressable>
+        );
+      }
+      return <View style={[outerLayout, shadowBaseStyle]}>{glassNode}</View>;
+    }
+
     // Strip border/corner style keys so Fabric never overwrites iOS 26/27 UICornerConfiguration
     // after `glassCornerRadius` is applied, while keeping overflow:'visible' so interactive
     // UIGlassEffect native liquid bloom & rim magnification are never clipped.

@@ -234,12 +234,50 @@ function main() {
       try {
         const payloadDir = path.join(stageDir, 'Payload');
         fs.mkdirSync(payloadDir, { recursive: true });
-        run('ditto', [appBundlePath, path.join(payloadDir, 'app.app')]);
-        // Strip any stray code signature folder so SideStore / AltStore re-signs cleanly.
-        fs.rmSync(path.join(payloadDir, 'app.app', '_CodeSignature'), {
-          recursive: true,
-          force: true,
-        });
+        const stagedApp = path.join(payloadDir, 'app.app');
+        run('ditto', [appBundlePath, stagedApp]);
+        // Strip all stray _CodeSignature dirs (including embedded Frameworks like SherpaOnnxC /
+        // ZegoExpressEngine) and remove any prebuilt LC_CODE_SIGNATURE load commands so SideStore /
+        // AltStore / TrollStore can re-sign cleanly.
+        const removeCodeSigDirs = (dir) => {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+              if (entry.name === '_CodeSignature') {
+                fs.rmSync(full, { recursive: true, force: true });
+              } else {
+                removeCodeSigDirs(full);
+              }
+            }
+          }
+        };
+        removeCodeSigDirs(stagedApp);
+        const stripBinarySig = (binPath) => {
+          if (!fs.existsSync(binPath)) return;
+          try {
+            const info = execFileSync('file', [binPath], { encoding: 'utf8' });
+            if (info.includes('universal binary')) {
+              const thinPath = `${binPath}.arm64`;
+              run('lipo', ['-thin', 'arm64', binPath, '-output', thinPath]);
+              fs.renameSync(thinPath, binPath);
+            }
+          } catch {}
+          try {
+            execFileSync('codesign', ['--remove-signature', binPath], { stdio: 'ignore' });
+          } catch {}
+          try {
+            fs.chmodSync(binPath, 0o755);
+          } catch {}
+        };
+        stripBinarySig(path.join(stagedApp, 'app'));
+        const frameworksDir = path.join(stagedApp, 'Frameworks');
+        if (fs.existsSync(frameworksDir)) {
+          for (const entry of fs.readdirSync(frameworksDir, { withFileTypes: true })) {
+            if (!entry.isDirectory() || !entry.name.endsWith('.framework')) continue;
+            const fwName = entry.name.slice(0, -'.framework'.length);
+            stripBinarySig(path.join(frameworksDir, entry.name, fwName));
+          }
+        }
         fs.rmSync(finalIpaPath, { force: true });
         run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', payloadDir, finalIpaPath]);
       } finally {

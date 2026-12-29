@@ -2444,7 +2444,9 @@ PODS:
   - SDWebImageWebPCoder (0.14.6):
     - libwebp (~> 1.0)
     - SDWebImage/Core (~> 5.17)
+  - YayaSherpaOnnx (2.0.3)
   - Yoga (0.0.0)
+  - ZegoExpressEngine (3.25.0)
 
 DEPENDENCIES:
   - EXConstants (from `../node_modules/expo-constants/ios`)
@@ -2550,7 +2552,9 @@ DEPENDENCIES:
   - RNScreens (from `../node_modules/react-native-screens`)
   - RNVectorIcons (from `../node_modules/react-native-vector-icons`)
   - RNWorklets (from `../node_modules/react-native-worklets`)
+  - YayaSherpaOnnx (from `./Frameworks`)
   - Yoga (from `../node_modules/react-native/ReactCommon/yoga`)
+  - ZegoExpressEngine (= 3.25.0)
 
 SPEC REPOS:
   trunk:
@@ -2561,6 +2565,7 @@ SPEC REPOS:
     - SDWebImageAVIFCoder
     - SDWebImageSVGCoder
     - SDWebImageWebPCoder
+    - ZegoExpressEngine
 
 EXTERNAL SOURCES:
   EXConstants:
@@ -2768,6 +2773,8 @@ EXTERNAL SOURCES:
     :path: "../node_modules/react-native-vector-icons"
   RNWorklets:
     :path: "../node_modules/react-native-worklets"
+  YayaSherpaOnnx:
+    :path: "./Frameworks"
   Yoga:
     :path: "../node_modules/react-native/ReactCommon/yoga"
 
@@ -2881,8 +2888,10 @@ SPEC CHECKSUMS:
   SDWebImageAVIFCoder: afe194a084e851f70228e4be35ef651df0fc5c57
   SDWebImageSVGCoder: 15a300a97ec1c8ac958f009c02220ac0402e936c
   SDWebImageWebPCoder: e38c0a70396191361d60c092933e22c20d5b1380
+  YayaSherpaOnnx: a2fd9d5f5f93b03ea87247ffd9f550ee4305f391
   Yoga: 3a3ee5afb97f3a990839cfae6092b0540c7441a4
+  ZegoExpressEngine: a95ea045a302a4157f730dfee5a569d447f6a976
 
-PODFILE CHECKSUM: 110d0eec11e648864360fff2cf431b14d205a63f
+PODFILE CHECKSUM: 5f7adfa236d0543ac213f6a657d83c1461f4bc01
 
 COCOAPODS: 1.17.0

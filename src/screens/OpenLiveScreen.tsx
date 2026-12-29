@@ -30,7 +30,6 @@ import { Skeleton } from '../components/Skeleton';
 import { EmptyState, ErrorState } from '../components/StateViews';
 import { GlassBackdropProvider } from '../components/GlassBackdropContext';
 import { GlassSurface } from '../components/GlassSurface';
-import { LiquidGlassCloseButton } from '../components/LiquidGlassCloseButton';
 import pocketApi from '../api/pocket48';
 import { translate, useI18n } from '../i18n';
 import {
@@ -943,7 +942,6 @@ export default function OpenLiveScreen() {
                         {participantsLabel}
                       </Text>
                     </View>
-                    <LiquidGlassCloseButton onPress={closeParticipants} />
                   </View>
                   {participants?.loading ? (
                     <ActivityIndicator color={palette.tint} style={styles.participantsSpinner} />
@@ -994,16 +992,6 @@ export default function OpenLiveScreen() {
                     {participantsLabel}
                   </Text>
                 </View>
-                <ScalePressable
-                  pressedScale={0.88}
-                  hitSlop={6}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('关闭')}
-                  onPress={closeParticipants}
-                  style={[styles.closeBtn, { backgroundColor: palette.fill2 }]}
-                >
-                  <MaterialCommunityIcons name="close" size={20} color={palette.labelSecondary} />
-                </ScalePressable>
               </View>
               {participants?.loading ? (
                 <ActivityIndicator color={palette.tint} style={styles.participantsSpinner} />
@@ -1195,14 +1183,6 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.system,
     fontWeight: '600',
     lineHeight: 20,
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   participantsSpinner: { marginVertical: 24 },
   participantsMessage: {

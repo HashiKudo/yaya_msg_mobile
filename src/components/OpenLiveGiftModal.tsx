@@ -26,7 +26,6 @@ import { normalizePocketToken } from '../utils/pocketToken';
 import { NetworkImage } from './NetworkImage';
 import { Button } from './Button';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { SearchBar } from './SearchBar';
 
 export interface OpenLiveGiftModalProps {
@@ -482,7 +481,6 @@ export default function OpenLiveGiftModal({
             </Text>
           </TouchableOpacity>
         ) : null}
-        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       {!token ? (

@@ -3,7 +3,6 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { ScalePressable } from './Motion';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { fontFamily, usePalette } from '../theme';
 import { useI18n } from '../i18n';
 import type { RoomMessageDateFilter, RoomMessageTypeFilter } from '../utils/roomTimeline';
@@ -80,7 +79,6 @@ export const RoomFilterSheet = React.memo(function RoomFilterSheet({
             </Text>
           </View>
         </View>
-        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <Text style={[styles.sectionLabel, { color: palette.labelSecondary }]}>{t('消息类型')}</Text>

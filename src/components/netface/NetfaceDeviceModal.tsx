@@ -14,7 +14,6 @@ import {
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { GlassToggle } from '../GlassToggle';
 import { IosLiquidSheet } from '../IosLiquidSheet';
-import { LiquidGlassCloseButton } from '../LiquidGlassCloseButton';
 import pocketApi from '../../api/pocket48';
 import {
   createNetfaceEngine,
@@ -372,7 +371,6 @@ export default function NetfaceDeviceModal({
     <>
       <View style={styles.headerRow}>
         <Text style={[styles.title, { color: palette.label }]}>{t('检查麦克风 / 摄像头')}</Text>
-        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <View style={[styles.previewBox, { height: previewHeight }]}>

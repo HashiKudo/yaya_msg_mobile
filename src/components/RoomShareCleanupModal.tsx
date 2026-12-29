@@ -19,7 +19,6 @@ import { Button } from './Button';
 import { GlassSegmented } from './GlassSegmented';
 import { GlassSurface } from './GlassSurface';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { LiquidGlassBadge } from './LiquidGlassBadge';
 import { ScalePressable } from './Motion';
 import { SearchBar } from './SearchBar';
@@ -1305,7 +1304,6 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     <>
       <View style={styles.header}>
         <Text style={[styles.title, { color: palette.label }]}>{t('清理房间转发消息')}</Text>
-        <LiquidGlassCloseButton onPress={onClose} />
       </View>
 
       <Text style={[styles.desc, { color: palette.labelSecondary }]}>

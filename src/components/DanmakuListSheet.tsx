@@ -21,7 +21,6 @@ import { fontFamily, usePalette } from '../theme';
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { GlassSegmented } from './GlassSegmented';
 import { IosLiquidSheet } from './IosLiquidSheet';
-import { LiquidGlassCloseButton } from './LiquidGlassCloseButton';
 import { SearchBar } from './SearchBar';
 import { findMemberBySender } from '../utils/members';
 
@@ -588,7 +587,6 @@ export function DanmakuListSheet({
               </Text>
             </TouchableOpacity>
           ) : null}
-          <LiquidGlassCloseButton onPress={onClose} iconColor={iosGlassInk} />
         </View>
 
         <GlassSegmented
@@ -762,15 +760,6 @@ export function DanmakuListSheet({
             </Text>
           </TouchableOpacity>
         ) : null}
-        <TouchableOpacity
-          onPress={onClose}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityRole="button"
-          accessibilityLabel={t('关闭')}
-          activeOpacity={0.7}
-        >
-          <MaterialCommunityIcons name="close" size={18} color="rgba(255,255,255,0.85)" />
-        </TouchableOpacity>
       </View>
 
       <View style={styles.tabRow}>

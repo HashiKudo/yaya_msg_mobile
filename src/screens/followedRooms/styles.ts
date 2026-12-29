@@ -645,12 +645,7 @@ export const styles = StyleSheet.create({
 
   roomRow: { paddingHorizontal: 14, paddingTop: 4, marginBottom: 8 },
   roomRowCardShadow: {
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 12,
+    position: 'relative',
   },
   roomRowCardGlass: {
     borderRadius: 20,
@@ -1429,15 +1424,6 @@ export const styles = StyleSheet.create({
   userCardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 6 },
   userCardAvatar: { width: 64, height: 64, borderRadius: 32, borderCurve: 'continuous' },
   userCardTitleWrap: { flex: 1, minWidth: 0 },
-  userCardCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderCurve: 'continuous',
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-  },
   userCardName: { fontSize: 19, fontFamily: fontFamily.system, fontWeight: '800' },
   userCardMeta: { marginTop: 5, fontSize: 12 },
   userCardNotice: { marginTop: 12, padding: 10, borderRadius: 12, borderCurve: 'continuous' },
