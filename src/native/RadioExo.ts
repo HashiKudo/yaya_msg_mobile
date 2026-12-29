@@ -209,7 +209,7 @@ export function exoSetCacheLimitMb(mb: number): void {
 
 export function exoSetR2MusicHeaders(userAgent: string, referer: string): void {
   const mod = getModule();
-  if (Platform.OS !== 'android' || !mod?.setR2MusicHeaders) return;
+  if (!IS_SUPPORTED_OS || !mod?.setR2MusicHeaders) return;
   try {
     mod.setR2MusicHeaders(String(userAgent || ''), String(referer || ''));
   } catch {}

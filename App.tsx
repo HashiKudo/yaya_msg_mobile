@@ -110,6 +110,7 @@ import {
   getTrackVolume,
   hydratePersistedResolvedUrls,
   isExoRecentlyArmed,
+  isGnzMusicUrl,
   isPlayableHost,
   noteExoArmed,
   noteExoProgress,
@@ -907,15 +908,21 @@ function MusicForegroundBridge({
                 consecutiveErrors: rec.consecutiveErrors,
               };
               clearRetryTimer();
+              const failedUrl = String(p?.url || st.url || '');
               retryTimerRef.current = setTimeout(() => {
                 retryTimerRef.current = null;
-                const sNow = useMusicPlayerStore.getState();
-                const trNow = sNow.queue[sNow.currentIndex];
-                if (trNow && sNow.playbackState !== 'idle') {
-                  resetExoArm();
-                  lastPushKeyRef.current = '';
-                  void MusicEngine.playTrack(trNow, sNow.queue).catch(() => {});
-                }
+                void (async () => {
+                  if (isGnzMusicUrl(failedUrl)) {
+                    await refreshR2MusicConfig({ force: true }).catch(() => {});
+                  }
+                  const sNow = useMusicPlayerStore.getState();
+                  const trNow = sNow.queue[sNow.currentIndex];
+                  if (trNow && sNow.playbackState !== 'idle') {
+                    resetExoArm();
+                    lastPushKeyRef.current = '';
+                    await MusicEngine.playTrack(trNow, sNow.queue).catch(() => {});
+                  }
+                })();
               }, 800);
             }
           } else if (type === 'cache_updated') {

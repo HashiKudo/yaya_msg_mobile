@@ -418,3 +418,23 @@ test('public buildChannel.ts keeps empty default R2 music header constants', () 
   assert.match(src, /export const BUILD_R2_MUSIC_UA = '';/);
   assert.match(src, /export const BUILD_R2_MUSIC_REFERER = '';/);
 });
+
+test('iOS RadioExo routes R2 music headers and strips foreign Referer/Origin', () => {
+  const radioExoTs = readFileSync(new URL('../src/native/RadioExo.ts', import.meta.url), 'utf8');
+  assert.match(
+    radioExoTs,
+    /export function exoSetR2MusicHeaders[\s\S]*?if \(!IS_SUPPORTED_OS \|\| !mod\?\.setR2MusicHeaders\) return;/,
+  );
+  const bridgeM = readFileSync(new URL('../ios/app/CoreNativeModules.m', import.meta.url), 'utf8');
+  assert.match(
+    bridgeM,
+    /RCT_EXTERN_METHOD\(setR2MusicHeaders:\(NSString \*\)userAgent referer:\(NSString \*\)referer\)/,
+  );
+  const engineSwift = readFileSync(
+    new URL('../ios/app/RadioAudioEngine.swift', import.meta.url),
+    'utf8',
+  );
+  assert.match(engineSwift, /func setR2MusicHeaders\(/);
+  assert.match(engineSwift, /private func resolvedHeaders\(for url: URL\)/);
+  assert.match(engineSwift, /lower == "referer" \|\| lower == "origin"/);
+});

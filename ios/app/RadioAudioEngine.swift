@@ -33,6 +33,8 @@ final class RadioAudioCoordinator {
   private var queue: [ExoQueueTrack] = []
   private var currentPosInWindow: Int = -1
   private var headers: [String: String] = [:]
+  private var r2MusicUserAgent: String = ""
+  private var r2MusicReferer: String = ""
   private var repeatMode: Int = 0 // 0=off, 1=single, 2=all
   private var playbackSpeed: Float = 1.0
   private var baseVolume: Float = 1.0
@@ -403,6 +405,56 @@ final class RadioAudioCoordinator {
     cacheLimitMb = max(100, min(1024, mb))
   }
 
+  func setR2MusicHeaders(userAgent: String, referer: String) {
+    r2MusicUserAgent = Self.sanitizeHeaderValue(userAgent, maxLen: 200)
+    r2MusicReferer = Self.sanitizeHeaderValue(referer, maxLen: 256)
+  }
+
+  private static func sanitizeHeaderValue(_ raw: String, maxLen: Int) -> String {
+    guard maxLen > 0 else { return "" }
+    let filtered = raw.unicodeScalars.filter { scalar in
+      scalar.value >= 0x20 && scalar.value != 0x7f
+    }
+    let trimmed = String(String.UnicodeScalarView(filtered)).trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.count <= maxLen { return trimmed }
+    return String(trimmed.prefix(maxLen))
+  }
+
+  private static func isR2MusicUrl(_ url: URL) -> Bool {
+    guard let host = url.host?.lowercased(), !host.isEmpty else { return false }
+    return host == "music.gnz.hk"
+      || host == "gnz.hk"
+      || host.hasSuffix(".r2.dev")
+      || host.hasSuffix(".r2.cloudflarestorage.com")
+  }
+
+  private func resolvedHeaders(for url: URL) -> [String: String] {
+    guard Self.isR2MusicUrl(url) else {
+      return headers
+    }
+    var out: [String: String] = [:]
+    var fallbackUa = ""
+    for (k, v) in headers {
+      let lower = k.lowercased()
+      if lower == "user-agent" {
+        fallbackUa = v
+        continue
+      }
+      if lower == "referer" || lower == "origin" {
+        continue
+      }
+      out[k] = v
+    }
+    let effectiveUa = !r2MusicUserAgent.isEmpty ? r2MusicUserAgent : fallbackUa
+    if !effectiveUa.isEmpty {
+      out["User-Agent"] = effectiveUa
+    }
+    if !r2MusicReferer.isEmpty {
+      out["Referer"] = r2MusicReferer
+    }
+    return out
+  }
+
   func clearCache() -> [String: Any] {
     URLCache.shared.removeAllCachedResponses()
     artworkCache.removeAll()
@@ -526,9 +578,10 @@ final class RadioAudioCoordinator {
       return
     }
 
+    let reqHeaders = resolvedHeaders(for: url)
     var options: [String: Any] = [:]
-    if !headers.isEmpty {
-      options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+    if !reqHeaders.isEmpty {
+      options["AVURLAssetHTTPHeaderFieldsKey"] = reqHeaders
     }
     let asset = AVURLAsset(url: url, options: options.isEmpty ? nil : options)
     let item = AVPlayerItem(asset: asset)
@@ -1074,6 +1127,15 @@ final class RadioExoModule: RCTEventEmitter {
   func setMusicCacheLimitMb(_ mb: Int) {
     Task { @MainActor in
       RadioAudioCoordinator.shared.setCacheLimitMb(mb)
+    }
+  }
+
+  @objc(setR2MusicHeaders:referer:)
+  func setR2MusicHeaders(_ userAgent: String?, referer: String?) {
+    let ua = userAgent ?? ""
+    let ref = referer ?? ""
+    Task { @MainActor in
+      RadioAudioCoordinator.shared.setR2MusicHeaders(userAgent: ua, referer: ref)
     }
   }
 

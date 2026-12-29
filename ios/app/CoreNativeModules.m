@@ -77,6 +77,7 @@ RCT_EXTERN_METHOD(removeCachedTrack:(NSString *)url
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setMusicCacheLimitMb:(NSInteger)mb)
+RCT_EXTERN_METHOD(setR2MusicHeaders:(NSString *)userAgent referer:(NSString *)referer)
 RCT_EXTERN_METHOD(clearMusicCache:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(consumePendingOpenFullScreen:(RCTPromiseResolveBlock)resolve
