@@ -1,7 +1,7 @@
 name: iOS Release IPA
 
 # 每次 push 到 feat/ios-duo 时自动在本机 Mac (self-hosted runner, Xcode 27) 构建无签名 Release .ipa，
-# 并滚动更新 GitHub Pre-release（tag: ios-latest），方便 SideStore / AltStore / TrollStore 下载。
+# 并直接发布一条正式 GitHub Release（按 v<version>-b<run_number> 命名并标记 Latest），方便 SideStore / AltStore / TrollStore 下载。
 on:
   push:
     branches:
@@ -73,14 +73,12 @@ jobs:
           CI: 'true'
         run: node scripts/build-ipa.js
 
-      - name: Prepare rolling release (ios-latest)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare GitHub Release metadata
         run: |
           set -euo pipefail
 
-          TAG="ios-latest"
           VERSION=$(node -p "require('./app.json').expo.version")
+          RELEASE_TAG="v${VERSION}-b${GITHUB_RUN_NUMBER}"
           SHORT_SHA="${GITHUB_SHA::7}"
           BUILD_TIME=$(TZ=Asia/Shanghai date "+%Y-%m-%d %H:%M:%S CST")
           COMMIT_MSG=$(git log -1 --pretty=%s)
@@ -90,16 +88,13 @@ jobs:
           IPA_SIZE=$(du -h "$IPA_FILE" | awk '{print $1}')
           SHA256_VAL=$(awk '{print $1}' "$SUM_FILE")
 
-          echo "RELEASE_TITLE=iOS Latest (v${VERSION} · ${SHORT_SHA})" >> "$GITHUB_ENV"
-
-          # 将滚动 tag ios-latest 指向当前最新提交
-          git tag -f "$TAG" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$TAG"
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=iOS v${VERSION} (Build #${GITHUB_RUN_NUMBER} · ${SHORT_SHA})" >> "$GITHUB_ENV"
 
           cat > /tmp/release-notes.md <<EOF
-          ## 牙牙消息 iOS 滚动测试版（v${VERSION}）
+          ## 牙牙消息 iOS 正式发布版（v${VERSION}）
 
-          > 本 Release 由 GitHub Actions 在每次推送 \`feat/ios-duo\` 时自动覆盖更新。
+          > 本 Release 由 GitHub Actions 在推送 \`feat/ios-duo\` 时自动构建并直接发布（标记为 Latest）。
           > 产物为**无签名 Release IPA**（不含任何开发者账号信息），请使用 **SideStore / AltStore / Sideloadly / TrollStore** 安装。
 
           - **版本**：\`v${VERSION}\` (Build #${GITHUB_RUN_NUMBER})
@@ -109,39 +104,15 @@ jobs:
           - **SHA-256**：\`${SHA256_VAL}\`
           EOF
 
-          # 清理旧版本残余附件（不依赖本机安装 gh CLI，直接用 Node 内置 fetch）
-          node -e '
-          (async () => {
-            const token = process.env.GH_TOKEN;
-            const repo = process.env.GITHUB_REPOSITORY;
-            const tag = "ios-latest";
-            const headers = {
-              Authorization: `Bearer ${token}`,
-              Accept: "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-            };
-            const res = await fetch(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers });
-            if (!res.ok) return;
-            const rel = await res.json();
-            for (const asset of rel.assets || []) {
-              const del = await fetch(`https://api.github.com/repos/${repo}/releases/assets/${asset.id}`, {
-                method: "DELETE",
-                headers,
-              });
-              console.log(`Deleted old asset ${asset.name}: ${del.status}`);
-            }
-          })().catch((err) => {
-            console.warn("Cleanup old assets skipped:", err?.message || err);
-          });
-          '
-
-      - name: Publish rolling GitHub Release (ios-latest)
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ios-latest
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           name: ${{ env.RELEASE_TITLE }}
           body_path: /tmp/release-notes.md
-          prerelease: true
+          prerelease: false
+          make_latest: 'true'
           files: |
             dist/ios/*.ipa
             dist/ios/SHA256SUMS-*.txt
