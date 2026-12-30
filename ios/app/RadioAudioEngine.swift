@@ -60,6 +60,7 @@ final class RadioAudioCoordinator {
   private var artworkCache: [String: MPMediaItemArtwork] = [:]
   private var remoteCommandsInstalled = false
   private var sessionObserversInstalled = false
+  private var isAudioInterrupted = false
 
   private init() {
     installSessionObservers()
@@ -71,6 +72,10 @@ final class RadioAudioCoordinator {
   )
 
   private func configureAudioSession() {
+    guard !isAudioInterrupted else {
+      installRemoteCommandsIfNeeded()
+      return
+    }
     Self.audioSessionQueue.async {
       let session = AVAudioSession.sharedInstance()
       do {
@@ -117,11 +122,28 @@ final class RadioAudioCoordinator {
         }
       }
     }
+    nc.addObserver(
+      forName: AVAudioSession.mediaServicesWereResetNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      Task { @MainActor in
+        self.isAudioInterrupted = false
+        if self.isExoActive || self.radioIsPlaying {
+          self.configureAudioSession()
+          if !self.isExoActive {
+            self.applyRadioNowPlaying()
+          }
+        }
+      }
+    }
   }
 
   private func handleAudioInterruption(type: AVAudioSession.InterruptionType, userInfo: [AnyHashable: Any]) {
     switch type {
     case .began:
+      isAudioInterrupted = true
       if isExoActive {
         player?.pause()
         isPlayingDesired = false
@@ -130,6 +152,7 @@ final class RadioAudioCoordinator {
         serviceEmitter?.emitControl(action: "pause", value: 0)
       }
     case .ended:
+      isAudioInterrupted = false
       let rawOpts = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
       let opts = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
       if opts.contains(.shouldResume) {
@@ -494,7 +517,11 @@ final class RadioAudioCoordinator {
     duration: Double
   ) {
     guard !isExoActive else { return }
-    configureAudioSession()
+    if isPlaying {
+      configureAudioSession()
+    } else {
+      installRemoteCommandsIfNeeded()
+    }
     radioTitle = title
     radioArtist = artist
     radioAlbum = album
@@ -529,6 +556,7 @@ final class RadioAudioCoordinator {
 
   func endRadioService() {
     guard !isExoActive else { return }
+    isAudioInterrupted = false
     radioIsPlaying = false
     radioTitle = ""
     radioArtist = ""

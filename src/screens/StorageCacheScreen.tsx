@@ -316,7 +316,7 @@ export default function StorageCacheScreen() {
                 <View style={styles.cacheActionRow}>
                   <ScalePressable
                     onPress={async () => {
-                      if (clearingCache) return;
+                      if (clearingCache || clearingAllCache) return;
                       setClearingCache(true);
                       try {
                         const stats = await exoClearCache();
@@ -334,14 +334,14 @@ export default function StorageCacheScreen() {
                         if (mountedRef.current) setClearingCache(false);
                       }
                     }}
-                    disabled={clearingCache}
+                    disabled={clearingCache || clearingAllCache}
                     pressedScale={0.96}
                     style={[
                       styles.clearCacheBtn,
                       {
                         backgroundColor: palette.fill2,
                         borderColor: palette.hairline,
-                        opacity: clearingCache ? 0.6 : 1,
+                        opacity: clearingCache || clearingAllCache ? 0.6 : 1,
                       },
                     ]}
                   >
@@ -407,7 +407,7 @@ export default function StorageCacheScreen() {
             <View style={[styles.cacheActionRow, { gap: 10, flexWrap: 'wrap' }]}>
               <ScalePressable
                 onPress={async () => {
-                  if (clearingRoomCache || !settings.p48Token) return;
+                  if (clearingRoomCache || clearingAllCache || !settings.p48Token) return;
                   setClearingRoomCache(true);
                   try {
                     await clearRoomCache(settings.p48Token);
@@ -424,14 +424,14 @@ export default function StorageCacheScreen() {
                     if (mountedRef.current) setClearingRoomCache(false);
                   }
                 }}
-                disabled={clearingRoomCache || !settings.p48Token}
+                disabled={clearingRoomCache || clearingAllCache || !settings.p48Token}
                 pressedScale={0.96}
                 style={[
                   styles.clearCacheBtn,
                   {
                     backgroundColor: palette.fill2,
                     borderColor: palette.hairline,
-                    opacity: clearingRoomCache || !settings.p48Token ? 0.55 : 1,
+                    opacity: clearingRoomCache || clearingAllCache || !settings.p48Token ? 0.55 : 1,
                   },
                 ]}
               >
@@ -442,7 +442,7 @@ export default function StorageCacheScreen() {
               </ScalePressable>
               <ScalePressable
                 onPress={async () => {
-                  if (clearingFlipCache || !settings.p48Token) return;
+                  if (clearingFlipCache || clearingAllCache || !settings.p48Token) return;
                   setClearingFlipCache(true);
                   try {
                     await clearFlipCache(settings.p48Token);
@@ -458,14 +458,14 @@ export default function StorageCacheScreen() {
                     if (mountedRef.current) setClearingFlipCache(false);
                   }
                 }}
-                disabled={clearingFlipCache || !settings.p48Token}
+                disabled={clearingFlipCache || clearingAllCache || !settings.p48Token}
                 pressedScale={0.96}
                 style={[
                   styles.clearCacheBtn,
                   {
                     backgroundColor: palette.fill2,
                     borderColor: palette.hairline,
-                    opacity: clearingFlipCache || !settings.p48Token ? 0.55 : 1,
+                    opacity: clearingFlipCache || clearingAllCache || !settings.p48Token ? 0.55 : 1,
                   },
                 ]}
               >
@@ -476,7 +476,7 @@ export default function StorageCacheScreen() {
               </ScalePressable>
               <ScalePressable
                 onPress={async () => {
-                  if (clearingAsrCache) return;
+                  if (clearingAsrCache || clearingAllCache) return;
                   setClearingAsrCache(true);
                   try {
                     await clearVoiceAsrCache();
@@ -493,14 +493,14 @@ export default function StorageCacheScreen() {
                     if (mountedRef.current) setClearingAsrCache(false);
                   }
                 }}
-                disabled={clearingAsrCache}
+                disabled={clearingAsrCache || clearingAllCache}
                 pressedScale={0.96}
                 style={[
                   styles.clearCacheBtn,
                   {
                     backgroundColor: palette.fill2,
                     borderColor: palette.hairline,
-                    opacity: clearingAsrCache ? 0.55 : 1,
+                    opacity: clearingAsrCache || clearingAllCache ? 0.55 : 1,
                   },
                 ]}
               >

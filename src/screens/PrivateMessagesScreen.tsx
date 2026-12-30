@@ -57,6 +57,7 @@ import { formatTimestamp, toMs } from '../utils/format';
 import {
   errorMessage,
   isHiddenControlMessage,
+  messagePayload,
   messageText,
   normalizeUrl,
   pickText,
@@ -76,7 +77,14 @@ import { LiquidGlassView } from 'react-native-liquid-glassmorphism';
 import { useBottomDockVisible } from '../components/DockPortal';
 import { GlassSegmented } from '../components/GlassSegmented';
 import { RichEmojiText } from '../components/RichEmojiText';
-import { sumPrivateConversationUnread } from '../utils/privateUnread';
+import {
+  clearConversationUnread,
+  getConversationUnreadCount,
+  resolvePrivateUnreadCount,
+  sumPrivateConversationUnread,
+} from '../utils/privateUnread';
+import { syncPmUnreadNow } from '../services/pmUnreadSync';
+import { markFlipQuestionsSeen } from '../services/flipUnread';
 import { AVATAR_THUMB_WIDTH } from '../utils/imageThumb';
 import { NetworkImage } from '../components/NetworkImage';
 import ZoomImageModal from '../components/ZoomImageModal';
@@ -266,6 +274,78 @@ function isMineMessage(msg: PrivateMessageWire, targetId: string, currentUserId 
   if (['out', 'outgoing', 'send', 'sent', '1'].includes(d)) return true;
   if (['in', 'incoming', 'receive', 'received', '0'].includes(d)) return false;
   return false;
+}
+
+function parseRecordMaybe(raw: unknown): WireRecord | null {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw as WireRecord;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object') return parsed as WireRecord;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+function extractAnsweredFlipQuestionIds(
+  items: PrivateMessageWire[],
+  targetId: string,
+  currentUid: string,
+): string[] {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (!item || isPrivateFlipQuestionMessage(item)) continue;
+    const mine = isMineMessage(item, targetId, currentUid);
+    const flipCard = extractPrivateFlipCard(item, privateMessageMedia(item), mine);
+    if (!flipCard) continue;
+    const content = parseRecordMaybe(item.content);
+    const payload = parseRecordMaybe(messagePayload(item));
+    const extInfo = parseRecordMaybe(
+      (item as WireRecord).extInfo ?? content?.extInfo ?? payload?.extInfo,
+    );
+    const containers: WireRecord[] = [item as WireRecord];
+    if (content) containers.push(content);
+    if (payload) containers.push(payload);
+    if (extInfo) containers.push(extInfo);
+    for (const box of [...containers]) {
+      for (const key of [
+        'flipCardInfo',
+        'filpCardInfo',
+        'flipCardAudioInfo',
+        'filpCardAudioInfo',
+        'flipCardVideoInfo',
+        'filpCardVideoInfo',
+        'flipCard',
+        'flipcard',
+        'qa',
+        'questionInfo',
+        'answerInfo',
+        'body',
+      ]) {
+        const nested = parseRecordMaybe(box[key]);
+        if (nested) containers.push(nested);
+      }
+    }
+    let foundId = '';
+    for (const box of containers) {
+      for (const raw of [box.questionId, box.qid]) {
+        const id = raw !== undefined && raw !== null ? String(raw).trim() : '';
+        if (id && id !== '0' && id !== 'null' && id !== 'undefined') {
+          foundId = id;
+          break;
+        }
+      }
+      if (foundId) {
+        ids.add(foundId);
+        break;
+      }
+    }
+  }
+  return Array.from(ids);
 }
 
 type MediaInfo = PrivateMediaInfo;
@@ -927,11 +1007,22 @@ export default function PrivateMessagesScreen() {
   const showToast = useUiStore((s) => s.showToast);
   const setPmUnread = useUiStore((s) => s.setPmUnread);
   const [convs, setConvs] = useState<PrivateConversationWire[]>([]);
+  const convsRef = useRef<PrivateConversationWire[]>(convs);
+  convsRef.current = convs;
   const convsLoadedOnceRef = useRef(false);
+  const serverUnreadFloorRef = useRef(0);
+  const unreadFloorEpochRef = useRef(0);
+  const clearedUnreadIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!convsLoadedOnceRef.current) return;
-    const total = sumPrivateConversationUnread(convs);
-    if (total !== null) setPmUnread(total);
+    if (useSettingsStore.getState().settings.yaya_pm_unread_badge === false) {
+      setPmUnread(0);
+      return;
+    }
+    const listTotal = sumPrivateConversationUnread(convs);
+    if (listTotal !== null) {
+      setPmUnread(Math.max(listTotal, serverUnreadFloorRef.current));
+    }
   }, [convs, setPmUnread]);
   const [hasMoreConvs, setHasMoreConvs] = useState(false);
   const convCursorRef = useRef(0);
@@ -1047,7 +1138,7 @@ export default function PrivateMessagesScreen() {
     const visibleConvs = convs.filter((c) => {
       const target = convTargetId(c);
       if (convFilter === 'pinned' && (!target || !pinnedSet.has(target))) return false;
-      if (convFilter === 'unread' && !(Number(c.noreadNum) > 0)) return false;
+      if (convFilter === 'unread' && !(getConversationUnreadCount(c) > 0)) return false;
       if (!q) return true;
       const m = target ? memberById.get(target) : undefined;
       const hay = `${convName(c)} ${m?.team || ''} ${m?.groupName || ''} ${target}`.toLowerCase();
@@ -1089,7 +1180,7 @@ export default function PrivateMessagesScreen() {
     return flat;
   }, [convs, todayStr, yesterdayStr, t, pinnedConvs, convFilter, convSearch, memberById]);
   const unreadConvCount = useMemo(
-    () => convs.reduce((sum, c) => sum + (Number(c.noreadNum) > 0 ? 1 : 0), 0),
+    () => convs.reduce((sum, c) => sum + (getConversationUnreadCount(c) > 0 ? 1 : 0), 0),
     [convs],
   );
   const [sel, setSel] = useState<PrivateConversationWire | null>(null);
@@ -1160,6 +1251,8 @@ export default function PrivateMessagesScreen() {
   const effectiveUid = uid || myAccount?.userId || '';
   const msgCursorRef = useRef(0);
   const msgLoadMoreRef = useRef(false);
+  const msgLoadMoreSeqRef = useRef(0);
+  const postCloseRefreshHandleRef = useRef<{ cancel?: () => void } | null>(null);
   const [hasMoreMsgs, setHasMoreMsgs] = useState(false);
   const [loadingEarlierMsgs, setLoadingEarlierMsgs] = useState(false);
 
@@ -1306,6 +1399,8 @@ export default function PrivateMessagesScreen() {
       mountedRef.current = false;
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
       if (convCloseTimerRef.current) clearTimeout(convCloseTimerRef.current);
+      postCloseRefreshHandleRef.current?.cancel?.();
+      postCloseRefreshHandleRef.current = null;
       if (convEnterRafRef.current !== null) {
         cancelAnimationFrame(convEnterRafRef.current);
         convEnterRafRef.current = null;
@@ -1347,6 +1442,19 @@ export default function PrivateMessagesScreen() {
   }, []);
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' || !navigation.isFocused()) return;
+      const activeToken = String(tokenRef.current || '').trim();
+      if (!activeToken) return;
+      if (!selRef.current && !convClosingRef.current) {
+        void loadConvsRef.current(true);
+        void syncPmUnreadNow();
+      }
+    });
+    return () => sub.remove();
+  }, [navigation]);
+
+  useEffect(() => {
     const trimmed = String(token || '').trim();
     setFlipSyncEntries(peekFlipSyncEntries(trimmed));
     if (!trimmed) return;
@@ -1381,10 +1489,14 @@ export default function PrivateMessagesScreen() {
     convCloseSeqRef.current += 1;
     convClosingRef.current = false;
     convsLoadedOnceRef.current = false;
+    serverUnreadFloorRef.current = 0;
+    unreadFloorEpochRef.current += 1;
+    clearedUnreadIdsRef.current.clear();
     convCursorRef.current = 0;
     convLoadingRef.current = false;
     msgCursorRef.current = 0;
     msgLoadMoreRef.current = false;
+    msgLoadMoreSeqRef.current += 1;
     setLoading(false);
     setConvLoading(false);
     setConvRefreshing(false);
@@ -1640,6 +1752,10 @@ export default function PrivateMessagesScreen() {
   const loadConvs = async (initial = true, refreshing = false) => {
     if (!initial && convLoadingRef.current) return;
     const requestId = ++requestIdRef.current;
+    const floorEpoch = unreadFloorEpochRef.current;
+    if (initial && refreshing) {
+      clearedUnreadIdsRef.current.clear();
+    }
     convLoadingRef.current = true;
     if (initial) {
       setConvLoading(true);
@@ -1650,12 +1766,15 @@ export default function PrivateMessagesScreen() {
     }
     setConvError('');
     try {
-      let cursor = initial ? Date.now() : convCursorRef.current || Date.now();
+      const numPromise = initial
+        ? pocketApi.getUnreadMessageCount().catch(() => null)
+        : Promise.resolve(null);
+      let cursor = initial ? 0 : convCursorRef.current || 0;
       let all: PrivateConversationWire[] = [];
       let loops = 0;
       const maxLoops = initial ? 5 : 10;
       while (loops < maxLoops) {
-        const res = await pocketApi.getPrivateMessageList(cursor);
+        const res = await pocketApi.getPrivateMessageList(cursor, 20);
         if (requestId !== requestIdRef.current) return;
         const list = unwrapList(res, [
           'content.userMessageList',
@@ -1676,14 +1795,31 @@ export default function PrivateMessagesScreen() {
           ),
         );
         const nextCursor = Number(res?.content?.lastTime || res?.data?.lastTime || 0);
-        if (!nextCursor || !incoming.length) break;
+        if (!nextCursor || !incoming.length || (cursor > 0 && nextCursor === cursor)) break;
         cursor = nextCursor;
         loops += 1;
+      }
+      const numRes = await numPromise;
+      if (requestId !== requestIdRef.current) return;
+      const clearedSet = clearedUnreadIdsRef.current;
+      const sanitizedAll =
+        clearedSet.size > 0
+          ? all.map((item) =>
+              clearedSet.has(convTargetId(item)) ? clearConversationUnread(item) : item,
+            )
+          : all;
+      if (initial && floorEpoch === unreadFloorEpochRef.current) {
+        const serverUnread = resolvePrivateUnreadCount(null, numRes);
+        if (serverUnread !== null) {
+          serverUnreadFloorRef.current = Math.max(0, serverUnread);
+        } else if (refreshing || sumPrivateConversationUnread(sanitizedAll) === 0) {
+          serverUnreadFloorRef.current = 0;
+        }
       }
       convCursorRef.current = cursor;
       convsLoadedOnceRef.current = true;
       setConvs((prev) => {
-        const merged = initial ? all : [...prev, ...all];
+        const merged = initial ? sanitizedAll : [...prev, ...sanitizedAll];
         const seen = new Set<string>();
         return merged
           .filter((it) => {
@@ -1723,6 +1859,7 @@ export default function PrivateMessagesScreen() {
       convEnter.value = 0;
       msgCursorRef.current = 0;
       msgLoadMoreRef.current = false;
+      msgLoadMoreSeqRef.current += 1;
       setHasMoreMsgs(false);
       setLoadingEarlierMsgs(false);
       setLoading(false);
@@ -1745,8 +1882,19 @@ export default function PrivateMessagesScreen() {
       setSendingPendingImage(false);
       setActionMsg(null);
       setActionSheetFlipLoading(false);
-      InteractionManager.runAfterInteractions(() => {
-        void loadConvsRef.current();
+      const closeEpoch = ++unreadFloorEpochRef.current;
+      void syncPmUnreadNow({ force: true }).then((synced) => {
+        if (mountedRef.current && synced !== null && unreadFloorEpochRef.current === closeEpoch) {
+          serverUnreadFloorRef.current = synced;
+        }
+      });
+      postCloseRefreshHandleRef.current?.cancel?.();
+      postCloseRefreshHandleRef.current = InteractionManager.runAfterInteractions(() => {
+        postCloseRefreshHandleRef.current = null;
+        if (!selRef.current) {
+          clearedUnreadIdsRef.current.clear();
+          void loadConvsRef.current(true);
+        }
       });
     },
     [convEnter],
@@ -1765,6 +1913,8 @@ export default function PrivateMessagesScreen() {
         cancelAnimationFrame(convEnterRafRef.current);
         convEnterRafRef.current = null;
       }
+      postCloseRefreshHandleRef.current?.cancel?.();
+      postCloseRefreshHandleRef.current = null;
       convCloseSeqRef.current += 1;
       convClosingRef.current = false;
       if (shouldAnimateEnter) {
@@ -1773,6 +1923,7 @@ export default function PrivateMessagesScreen() {
       }
       msgCursorRef.current = 0;
       msgLoadMoreRef.current = false;
+      msgLoadMoreSeqRef.current += 1;
       setHasMoreMsgs(false);
       setLoadingEarlierMsgs(false);
       setSel(c);
@@ -1835,10 +1986,44 @@ export default function PrivateMessagesScreen() {
       const nextCursor = Number(
         res?.content?.lastTime ?? res?.content?.nextTime ?? res?.data?.lastTime ?? 0,
       );
+      if (targetId) {
+        clearedUnreadIdsRef.current.add(targetId);
+      }
+      const openEpoch = ++unreadFloorEpochRef.current;
+      const matchedConvs = convsRef.current.filter((item) => convTargetId(item) === targetId);
+      if (matchedConvs.length > 0) {
+        const clearedUnread = matchedConvs.reduce(
+          (sum, item) => sum + getConversationUnreadCount(item),
+          0,
+        );
+        if (clearedUnread > 0) {
+          serverUnreadFloorRef.current = Math.max(0, serverUnreadFloorRef.current - clearedUnread);
+        }
+      } else {
+        serverUnreadFloorRef.current = 0;
+      }
       setConvs((prev) =>
-        prev.map((item) => (convTargetId(item) === targetId ? { ...item, noreadNum: 0 } : item)),
+        prev.map((item) =>
+          convTargetId(item) === targetId ? clearConversationUnread(item) : item,
+        ),
       );
+      void syncPmUnreadNow({ force: true }).then((synced) => {
+        if (mountedRef.current && synced !== null && unreadFloorEpochRef.current === openEpoch) {
+          serverUnreadFloorRef.current = synced;
+        }
+      });
       const visibleList = list.filter((item) => Boolean(item) && !isHiddenControlMessage(item));
+      const activeToken = String(tokenRef.current || '').trim();
+      if (activeToken) {
+        const answeredFlipQids = extractAnsweredFlipQuestionIds(
+          visibleList,
+          targetId,
+          String(resolvedUid || effectiveUid),
+        );
+        if (answeredFlipQids.length > 0) {
+          void markFlipQuestionsSeen(activeToken, answeredFlipQids).catch(() => {});
+        }
+      }
       let latestVisible: PrivateMessageWire | null = null;
       for (const item of visibleList) {
         if (!latestVisible || msgTimeNumber(item) >= msgTimeNumber(latestVisible)) {
@@ -1885,13 +2070,14 @@ export default function PrivateMessagesScreen() {
     const activeConv = selRef.current;
     const sentCursor = msgCursorRef.current;
     if (!activeConv || msgLoadMoreRef.current || !hasMoreMsgs || !sentCursor) return;
-    const requestId = convRequestIdRef.current;
+    const loadEarlierSeq = ++msgLoadMoreSeqRef.current;
+    const targetId = convTargetId(activeConv);
     msgLoadMoreRef.current = true;
     setLoadingEarlierMsgs(true);
     try {
-      const targetId = convTargetId(activeConv);
       const res = await pocketApi.getPrivateMessageDetail(targetId, sentCursor);
-      if (requestId !== convRequestIdRef.current) return;
+      if (loadEarlierSeq !== msgLoadMoreSeqRef.current || convTargetId(selRef.current) !== targetId)
+        return;
       const list = unwrapList(res, [
         'content.messageList',
         'content.messages',
@@ -1915,11 +2101,14 @@ export default function PrivateMessagesScreen() {
       msgCursorRef.current = advanced ? validNext : 0;
       setHasMoreMsgs(list.length > 0 && advanced);
     } catch (e) {
-      if (requestId === convRequestIdRef.current) {
+      if (
+        loadEarlierSeq === msgLoadMoreSeqRef.current &&
+        convTargetId(selRef.current) === targetId
+      ) {
         showToast(t('加载失败：{msg}', { msg: errorMessage(e) }));
       }
     } finally {
-      if (requestId === convRequestIdRef.current) {
+      if (loadEarlierSeq === msgLoadMoreSeqRef.current) {
         msgLoadMoreRef.current = false;
         setLoadingEarlierMsgs(false);
       }
@@ -1939,6 +2128,7 @@ export default function PrivateMessagesScreen() {
     }
     Keyboard.dismiss();
     ++convRequestIdRef.current;
+    msgLoadMoreSeqRef.current += 1;
     const closeToken = ++convCloseSeqRef.current;
     convClosingRef.current = true;
     convCloseTimerRef.current = setTimeout(() => {
@@ -3246,7 +3436,7 @@ export default function PrivateMessagesScreen() {
             const conv = item.item;
             if (!conv) return null;
             const name = convName(conv);
-            const unread = Number(conv.noreadNum);
+            const unread = getConversationUnreadCount(conv);
             const latestTime = convTimeNumber(conv);
             const isPinned = pinnedConvs.includes(convTargetId(conv));
             const convTarget = String(convTargetId(conv));
@@ -3316,7 +3506,7 @@ export default function PrivateMessagesScreen() {
                     </Text>
                     {unread > 0 ? (
                       <View style={[styles.badge, { backgroundColor: palette.tint }]}>
-                        <Text style={[styles.badgeT, { color: palette.onTint }]}>
+                        <Text allowFontScaling={false} style={[styles.badgeT, { color: palette.onTint }]}>
                           {unread > 99 ? '99+' : unread}
                         </Text>
                       </View>
@@ -4521,7 +4711,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 6,
   },
-  badgeT: { fontSize: 11, fontFamily: fontFamily.system, fontWeight: '700' },
+  badgeT: {
+    fontSize: 11,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
 
   timelineWrap: {
     alignItems: 'center',

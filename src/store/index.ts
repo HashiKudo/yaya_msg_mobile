@@ -149,12 +149,14 @@ interface UiState {
 
   screenBackdrop: { uri: string; scrim: string } | null;
   pmUnread: number;
+  flipUnread: number;
   setTabBarHidden: (hidden: boolean, route: 'Media' | 'Rooms') => void;
   setActiveRoomOpen: (open: boolean) => void;
   showToast: (message: string, tone?: 'success' | 'error' | 'info', action?: ToastAction) => void;
   hideToast: (expectedId?: number) => void;
   setScreenBackdrop: (v: { uri: string; scrim: string } | null) => void;
   setPmUnread: (count: number) => void;
+  setFlipUnread: (count: number) => void;
 }
 
 export const useUiStore = create<UiState>((set, get) => ({
@@ -166,6 +168,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   toastId: 0,
   screenBackdrop: null,
   pmUnread: 0,
+  flipUnread: 0,
   setTabBarHidden: (hidden, route) =>
     set((state) =>
       state.tabBarHiddenByRoute[route] === hidden
@@ -217,6 +220,11 @@ export const useUiStore = create<UiState>((set, get) => ({
     set((state) => {
       const normalized = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
       return state.pmUnread === normalized ? state : { pmUnread: normalized };
+    }),
+  setFlipUnread: (count) =>
+    set((state) => {
+      const normalized = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
+      return state.flipUnread === normalized ? state : { flipUnread: normalized };
     }),
 }));
 

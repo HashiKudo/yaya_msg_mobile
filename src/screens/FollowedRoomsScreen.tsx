@@ -923,8 +923,18 @@ function computeRoomMedia(item: RoomMessageWire): RoomMedia | null {
     return null;
   }
 
-  if (msgType === 'EXPRESSIMAGE' || msgType === 'EXPRESS') {
-    const exprUrl = normalizeUrl(body?.expressImgInfo?.emotionRemote || body?.url || '');
+  const exprInfo = (body?.expressImgInfo || ext?.expressImgInfo) as WireRecord | undefined;
+  const bodyMsgType = String(body?.messageType || body?.msgType || '').toUpperCase();
+  if (
+    msgType === 'EXPRESSIMAGE' ||
+    msgType === 'EXPRESS' ||
+    bodyMsgType === 'EXPRESSIMAGE' ||
+    bodyMsgType === 'EXPRESS' ||
+    Boolean(exprInfo)
+  ) {
+    const exprUrl = normalizeUrl(
+      String(exprInfo?.emotionRemote || exprInfo?.emotionPattern || body?.url || ''),
+    );
     if (exprUrl) return { type: 'image' as const, url: exprUrl, title: t('表情') };
   }
 
@@ -3006,6 +3016,7 @@ export default function FollowedRoomsScreen() {
   const [pinned, setPinned] = useState<string[]>([]);
 
   const pinnedRef = useRef<string[]>([]);
+  const pinnedDirtyRef = useRef(false);
   const pinnedWriteRef = useRef<Promise<void>>(Promise.resolve());
   const [roomClosing, setRoomClosing] = useState(false);
   const roomClosingRef = useRef(false);
@@ -3438,15 +3449,19 @@ export default function FollowedRoomsScreen() {
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const hasMoreMessagesRef = useRef(false);
   const lastLoadMoreAtRef = useRef(0);
-  const historyInFlightRef = useRef<Promise<{
-    added: number;
-    fetched: number;
-    hasMore: boolean;
-    newItems?: RoomMessage[];
-    merged?: RoomMessage[];
-    error?: boolean;
-    errorMessage?: string;
-  }> | null>(null);
+  const historyInFlightRef = useRef<{
+    channelId: string;
+    seq: number;
+    promise: Promise<{
+      added: number;
+      fetched: number;
+      hasMore: boolean;
+      newItems?: RoomMessage[];
+      merged?: RoomMessage[];
+      error?: boolean;
+      errorMessage?: string;
+    }>;
+  } | null>(null);
 
   useEffect(() => {
     const trimmed = roomSearchQuery.trim();
@@ -5227,6 +5242,7 @@ export default function FollowedRoomsScreen() {
 
   const persistPinned = useCallback(
     (next: string[]) => {
+      pinnedDirtyRef.current = true;
       pinnedRef.current = next;
       setPinned(next);
       pinnedWriteRef.current = pinnedWriteRef.current.then(async () => {
@@ -5331,18 +5347,21 @@ export default function FollowedRoomsScreen() {
   );
 
   useEffect(() => {
-    AsyncStorage.getItem('yaya_pinned_rooms').then((v) => {
-      if (!v) return;
-      try {
-        const parsed = JSON.parse(v);
-        const next = Array.isArray(parsed) ? parsed.map(String) : [];
-        pinnedRef.current = next;
-        setPinned(next);
-      } catch {
-        pinnedRef.current = [];
-        setPinned([]);
-      }
-    });
+    AsyncStorage.getItem('yaya_pinned_rooms')
+      .then((v) => {
+        if (!v || pinnedDirtyRef.current) return;
+        try {
+          const parsed = JSON.parse(v);
+          const next = Array.isArray(parsed) ? parsed.map(String) : [];
+          pinnedRef.current = next;
+          setPinned(next);
+        } catch {
+          if (pinnedDirtyRef.current) return;
+          pinnedRef.current = [];
+          setPinned([]);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const loadFollowed = useCallback(
@@ -6462,6 +6481,7 @@ export default function FollowedRoomsScreen() {
       roomPushCountRef.current = 0;
       const openSeq = ++roomSeqRef.current;
       searchScanSeqRef.current += 1;
+      historyInFlightRef.current = null;
       loadingMoreMessagesRef.current = false;
       setLoadingMoreMessages(false);
       const prevChannel = activeChannelRef.current;
@@ -6846,8 +6866,12 @@ export default function FollowedRoomsScreen() {
           ? pocketApi.getNimLoginInfo().catch(() => null)
           : Promise.resolve(null);
         const canUseQChat = isValidQChatIdPair(room.serverId, channelId);
+        // 「只看成员」优先走口袋官方 /homeowner 服务端直滤接口（并并行补齐本人发言），避免热闹大房 QChat 被粉丝消息刷屏截断；
+        // HTTP 异常时再自动降级 QChat；「含粉丝」模式优先走 QChat 完整流。
         const useQChatDirect =
-          canUseQChat && !(nextMode === 'small' && smallRoomQuestionEnabledRef.current);
+          canUseQChat &&
+          includeFans &&
+          !(nextMode === 'small' && smallRoomQuestionEnabledRef.current);
         let usedQChatSource = false;
         let qchatMeta: {
           nextTime: number;
@@ -7332,7 +7356,6 @@ export default function FollowedRoomsScreen() {
 
   const fetchSingleOlderPage = useCallback(
     async (options?: { silent?: boolean; suppressErrorToast?: boolean }) => {
-      if (historyInFlightRef.current) return historyInFlightRef.current;
       const room = selectedRoomRef.current;
       const modeNow = roomModeRef.current;
       const includeFans = showFanMessagesRef.current;
@@ -7347,6 +7370,13 @@ export default function FollowedRoomsScreen() {
         return { added: 0, fetched: 0, hasMore: false, newItems: [] as RoomMessage[] };
       }
       const seq = roomSeqRef.current;
+      if (
+        historyInFlightRef.current &&
+        historyInFlightRef.current.channelId === channelId &&
+        historyInFlightRef.current.seq === seq
+      ) {
+        return historyInFlightRef.current.promise;
+      }
 
       let promise: Promise<{
         added: number;
@@ -7365,7 +7395,9 @@ export default function FollowedRoomsScreen() {
             ? qchatHistoryCursorRef.current
             : null;
         const useQChatPaging =
-          canUseQChat && !(modeNow === 'small' && smallRoomQuestionEnabledRef.current);
+          canUseQChat &&
+          includeFans &&
+          !(modeNow === 'small' && smallRoomQuestionEnabledRef.current);
 
         const commitPage = (
           visible: RoomMessage[],
@@ -7587,13 +7619,13 @@ export default function FollowedRoomsScreen() {
             errorMessage: errMsg,
           };
         } finally {
-          if (historyInFlightRef.current === promise) {
+          if (historyInFlightRef.current?.promise === promise) {
             historyInFlightRef.current = null;
           }
         }
       })();
 
-      historyInFlightRef.current = promise;
+      historyInFlightRef.current = { channelId, seq, promise };
       return promise;
     },
     [fetchQChatRoomHistoryPage, handleSmallRoomAccessError, rememberDeletedMsgIds, showToast, t],
@@ -7649,8 +7681,12 @@ export default function FollowedRoomsScreen() {
         await searchBurstPromiseRef.current.catch(() => undefined);
         if (!isStillRelevant()) return;
       }
-      if (historyInFlightRef.current) {
-        await historyInFlightRef.current.catch(() => undefined);
+      if (
+        historyInFlightRef.current &&
+        historyInFlightRef.current.channelId === channelId &&
+        historyInFlightRef.current.seq === roomToken
+      ) {
+        await historyInFlightRef.current.promise.catch(() => undefined);
       }
       if (!isStillRelevant() || loadingMoreMessagesRef.current) return;
 
@@ -8008,7 +8044,9 @@ export default function FollowedRoomsScreen() {
     const seq = roomSeqRef.current;
     const canUseQChat = isValidQChatIdPair(selectedRoom.serverId, channelId);
     const useQChatRefresh =
-      canUseQChat && !(roomMode === 'small' && smallRoomQuestionEnabledRef.current);
+      canUseQChat &&
+      showFanMessages &&
+      !(roomMode === 'small' && smallRoomQuestionEnabledRef.current);
     refreshingRef.current = true;
     try {
       const cacheKey = `${channelId}_${showFanMessages ? 'all' : 'idol'}`;
@@ -8388,6 +8426,7 @@ export default function FollowedRoomsScreen() {
       }));
       const channelOwnerMap = followedChannelOwnerMapRef.current;
       const byChannel = new Map<string, RoomMessageWire>();
+      const deletedByChannel = new Map<string, Set<string>>();
       const deletedInActiveChannel = new Set<string>();
       const visibleFresh: RoomMessageWire[] = [];
       for (const { raw, mapped } of mappedPairs) {
@@ -8396,12 +8435,24 @@ export default function FollowedRoomsScreen() {
           useOnMicStore.getState().applyVoiceEvent(voiceEvent);
           continue;
         }
+        const msgCid = String(raw.channelId || '').trim();
         if (isDeletedMessage(raw) || isDeletedMessage(mapped)) {
           const delIds = Array.from(
             new Set([...extractDeletedMessageIds(raw), ...extractDeletedMessageIds(mapped)]),
           );
-          if (delIds.length) rememberDeletedMsgIds(delIds);
-          if (cid && String(raw.channelId) === String(cid)) {
+          if (delIds.length) {
+            rememberDeletedMsgIds(delIds);
+            markQChatCacheDeleted(delIds);
+            if (msgCid) {
+              let chDel = deletedByChannel.get(msgCid);
+              if (!chDel) {
+                chDel = new Set<string>();
+                deletedByChannel.set(msgCid, chDel);
+              }
+              delIds.forEach((id) => chDel!.add(id));
+            }
+          }
+          if (cid && msgCid === String(cid)) {
             delIds.forEach((id) => deletedInActiveChannel.add(id));
           }
           continue;
@@ -8410,12 +8461,14 @@ export default function FollowedRoomsScreen() {
         if (
           cid &&
           selectedRoomRef.current &&
-          String(raw.channelId) === String(cid) &&
-          !matchesDeletedMessageId(mapped, deletedRoomMsgIdsRef.current)
+          msgCid === String(cid) &&
+          !matchesDeletedMessageId(mapped, deletedRoomMsgIdsRef.current) &&
+          (showFanMessagesRef.current ||
+            isIdolMessage(mapped, selectedRoomRef.current, true) ||
+            isSelfRoomMessage(mapped, selectedRoomRef.current, currentUserIdRef.current))
         ) {
           visibleFresh.push(mapped);
         }
-        const msgCid = String(raw.channelId || '').trim();
         if (!msgCid) continue;
         const roomOwner = channelOwnerMap.get(msgCid) || channelMemberRef.current.get(msgCid);
 
@@ -8426,6 +8479,103 @@ export default function FollowedRoomsScreen() {
           byChannel.set(msgCid, mapped);
         }
         if (msgTs > 0) recordRoomPreviewTime(msgCid, msgTs, messagePreviewText(mapped));
+      }
+      if (deletedByChannel.size > 0) {
+        const tk = tokenRef.current;
+        const limitMb = roomCacheLimitRef.current;
+        let timeCacheChanged = false;
+        let scheduledTimeCacheFlush = false;
+        deletedByChannel.forEach((delSet, delCid) => {
+          const delArr = Array.from(delSet);
+          if (!delArr.length) return;
+          const pending = pendingQChatByChannelRef.current.get(delCid);
+          if (pending && matchesDeletedMessageId(pending, delSet)) {
+            pendingQChatByChannelRef.current.delete(delCid);
+          }
+          for (const scope of ['idol', 'all'] as const) {
+            const key = `${delCid}_${scope}`;
+            const entry = roomMessagesCache.current[key];
+            if (entry) {
+              const filtered = entry.messages.filter((m) => !matchesDeletedMessageId(m, delSet));
+              if (filtered.length !== entry.messages.length) {
+                roomMessagesCache.current[key] = { ...entry, messages: filtered };
+                delete lastPersistedCacheSigRef.current[key];
+              }
+            }
+          }
+          if (tk) {
+            void removeCachedRoomMessages(tk, delCid, delArr, limitMb);
+          }
+        });
+        setFollowed((prev) => {
+          let changed = false;
+          const next = prev.map((entry) => {
+            const bigCid = String(entry.member?.channelId || '').trim();
+            const smallCid = String(entry.member?.yklzId || '').trim();
+            const bigDel = bigCid ? deletedByChannel.get(bigCid) : undefined;
+            const smallDel = smallCid ? deletedByChannel.get(smallCid) : undefined;
+            const bigRecalled = Boolean(
+              bigDel && entry.lastMessage && matchesDeletedMessageId(entry.lastMessage, bigDel),
+            );
+            const smallRecalled = Boolean(
+              smallDel &&
+                entry.lastSmallMessage &&
+                matchesDeletedMessageId(entry.lastSmallMessage, smallDel),
+            );
+            if (!bigRecalled && !smallRecalled) return entry;
+            changed = true;
+            const bigFallback = bigRecalled
+              ? ((roomMessagesCache.current[`${bigCid}_idol`]?.messages?.[0] as
+                  | RoomMessageWire
+                  | undefined) ?? null)
+              : undefined;
+            const smallFallback = smallRecalled
+              ? ((roomMessagesCache.current[`${smallCid}_idol`]?.messages?.[0] as
+                  | RoomMessageWire
+                  | undefined) ?? null)
+              : undefined;
+            if (bigRecalled && bigCid) {
+              const fbTs = bigFallback ? getMessageTime(bigFallback) : 0;
+              if (bigFallback && fbTs > 0) {
+                roomTimeCacheRef.current[bigCid] = {
+                  timeMs: fbTs,
+                  preview: messagePreviewText(bigFallback),
+                };
+              } else {
+                delete roomTimeCacheRef.current[bigCid];
+              }
+              timeCacheChanged = true;
+            }
+            if (smallRecalled && smallCid) {
+              const fbTs = smallFallback ? getMessageTime(smallFallback) : 0;
+              if (smallFallback && fbTs > 0) {
+                roomTimeCacheRef.current[smallCid] = {
+                  timeMs: fbTs,
+                  preview: messagePreviewText(smallFallback),
+                };
+              } else {
+                delete roomTimeCacheRef.current[smallCid];
+              }
+              timeCacheChanged = true;
+            }
+            return {
+              ...entry,
+              ...(bigRecalled ? { lastMessage: bigFallback } : null),
+              ...(smallRecalled ? { lastSmallMessage: smallFallback } : null),
+            };
+          });
+          if (timeCacheChanged && !scheduledTimeCacheFlush) {
+            scheduledTimeCacheFlush = true;
+            setTimeout(() => {
+              AsyncStorage.setItem(
+                ROOM_LAST_TIME_CACHE_KEY,
+                JSON.stringify(roomTimeCacheRef.current),
+              ).catch(() => {});
+              setRoomTimeCacheVer((v) => v + 1);
+            }, 0);
+          }
+          return changed ? next : prev;
+        });
       }
       if (byChannel.size > 0) {
         if (!isRoomsFocusedRef.current && !selectedRoomRef.current) {
@@ -14365,13 +14515,29 @@ export default function FollowedRoomsScreen() {
                         onPress={() => {
                           setRoomToolsSheetOpen(false);
                           const cid = activeChannelRef.current;
+                          const roomSnapshot = selectedRoom;
+                          const modeSnapshot = roomMode;
+                          const fansSnapshot = showFanMessages;
                           if (token && cid) {
+                            delete roomMessagesCache.current[`${cid}_all`];
+                            delete roomMessagesCache.current[`${cid}_idol`];
                             delete contiguousSyncedNewestRef.current[`${cid}_all`];
                             delete contiguousSyncedNewestRef.current[`${cid}_idol`];
                             delete lastPersistedCacheSigRef.current[`${cid}_all`];
                             delete lastPersistedCacheSigRef.current[`${cid}_idol`];
+                            roomMessagesChannelRef.current = '';
+                            roomMessagesRef.current = [];
+                            roomNextTimeRef.current = 0;
+                            hasMoreMessagesRef.current = true;
+                            setRoomLoadedOnce(false);
+                            setRoomMessages([]);
+                            setRoomNextTime(0);
+                            setHasMoreMessages(true);
                             void clearRoomCache(token, cid).then(() => {
                               showToast(t('已清除本房本地缓存'));
+                              if (roomSnapshot && activeChannelRef.current === cid) {
+                                void openRoom(roomSnapshot, modeSnapshot, fansSnapshot, 'internal');
+                              }
                             });
                           }
                         }}

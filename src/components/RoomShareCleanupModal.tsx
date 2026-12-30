@@ -360,7 +360,12 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
       } catch {}
       if (lastRun?.at && lastRun.items.some((x) => x.shared)) {
         const sharedCount = lastRun.items.filter((x) => x.shared).length;
-        logHints.push(`本机记录：${formatTimestamp(lastRun.at)} 曾触发 ${sharedCount} 条分享`);
+        logHints.push(
+          t('本机记录：{time} 曾触发 {count} 条分享', {
+            time: formatTimestamp(lastRun.at),
+            count: sharedCount,
+          }),
+        );
       }
       setLocalHintText(logHints.join(' · '));
 
@@ -384,7 +389,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
       if (lastRun?.at && lastRun.items.some((x) => x.shared)) {
         const hasNear = points.some((p) => Math.abs(p.timeMs - lastRun.at) < 180_000);
         if (!hasNear) {
-          points.unshift({ timeMs: lastRun.at, sourceName: '本机任务记录', addExp: 0 });
+          points.unshift({ timeMs: lastRun.at, sourceName: t('本机任务记录'), addExp: 0 });
         }
       }
       setShareExpPoints(points);
@@ -393,7 +398,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     return () => {
       alive = false;
     };
-  }, [token, visible]);
+  }, [t, token, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -459,7 +464,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         memberName: meta?.memberName || baseName,
         channelId: cid,
         serverId: sid,
-        roomName: i === 0 ? `${baseName}（默认转发目标）` : baseName,
+        roomName: i === 0 ? t('{name}（默认转发目标）', { name: baseName }) : baseName,
         isSmallRoom: Boolean(meta?.isSmallRoom),
         isShareTarget: true,
         followed: true,
@@ -494,7 +499,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
           memberName: mName,
           channelId: smallId,
           serverId: sid,
-          roomName: `${mName}（小房间）`,
+          roomName: t('{name}（小房间）', { name: mName }),
           isSmallRoom: true,
           isShareTarget: false,
           followed,
@@ -504,7 +509,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     }
 
     return out;
-  }, [memberRoomList, shareTargets]);
+  }, [memberRoomList, shareTargets, t]);
 
   const followedScanTargets = useMemo(
     () => allScanTargets.filter((r) => r.followed || r.isShareTarget),
@@ -523,7 +528,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     let targetRooms: ScanTargetRoom[] = [];
     if (scanScope === 'single') {
       if (!selectedRoom) {
-        showToast('请先选择一个成员房间');
+        showToast(t('请先选择一个成员房间'));
         return;
       }
       const mKey = cleanNonZeroId(selectedRoom.id || selectedRoom.userId || selectedRoom.channelId);
@@ -550,7 +555,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
           memberName: mName,
           channelId: smallId,
           serverId: sid,
-          roomName: `${mName}（小房间）`,
+          roomName: t('{name}（小房间）', { name: mName }),
           isSmallRoom: true,
           isShareTarget: false,
           followed: true,
@@ -560,13 +565,13 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     } else if (scanScope === 'followed') {
       targetRooms = followedScanTargets;
       if (!targetRooms.length) {
-        showToast('暂无已关注房间，可切换「全团房间」');
+        showToast(t('暂无已关注房间，可切换「全团房间」'));
         return;
       }
     } else {
       targetRooms = allScanTargets;
       if (!targetRooms.length) {
-        showToast('成员房间库为空，请先刷新成员列表');
+        showToast(t('成员房间库为空，请先刷新成员列表'));
         return;
       }
     }
@@ -581,7 +586,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     setOtherShareCards([]);
     setOtherCardsOpen(false);
     setSelectedMsgIds(new Set());
-    setScanStatus('正在校验账号身份…');
+    setScanStatus(t('正在校验账号身份…'));
 
     try {
       let targetUid = cleanNonZeroId(overrideUid);
@@ -615,7 +620,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
       }
 
       if (!targetUid && !targetAccId) {
-        setScanStatus('未获取到有效数字 UID，请先重新登录口袋48或在高级排查中手动填写 UID');
+        setScanStatus(t('未获取到有效数字 UID，请先重新登录口袋48或在高级排查中手动填写 UID'));
         return;
       }
 
@@ -663,15 +668,33 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         if (!force && now - lastUiUpdateAt < 180) return;
         lastUiUpdateAt = now;
         const suspected = computeBlocked();
-        const activeSuffix = activeRoomProgress ? ` · ${activeRoomProgress}` : '';
-        const sourceSuffix =
-          httpFallbackPages > 0
-            ? ` · QChat ${qchatPages} 页 / HTTP回退 ${httpFallbackPages} 页`
-            : qchatPages > 0
-              ? ` · QChat ${qchatPages} 页`
-              : '';
+        const extraParts: string[] = [];
+        if (suspected.length) extraParts.push(t('疑似拉黑 {count}', { count: suspected.length }));
+        if (httpFallbackPages > 0) {
+          extraParts.push(
+            t('QChat {qchat} 页 / HTTP回退 {http} 页', {
+              qchat: qchatPages,
+              http: httpFallbackPages,
+            }),
+          );
+        } else if (qchatPages > 0) {
+          extraParts.push(t('QChat {qchat} 页', { qchat: qchatPages }));
+        }
+        if (activeRoomProgress) extraParts.push(activeRoomProgress);
+        const extra = extraParts.length ? ` · ${extraParts.join(' · ')}` : '';
         setScanStatus(
-          `[UID ${targetUid || '-'}] 探查 ${doneRooms}/${totalRooms} 频道（已扫 ${totalMsgs} 条 · 命中本人 ${matched.length} · 他人转发卡 ${otherShares.length}${suspected.length ? ` · 疑似拉黑 ${suspected.length}` : ''}${sourceSuffix}${activeSuffix}）`,
+          t(
+            '[UID {uid}] 探查 {done}/{total} 频道（已扫 {msgs} 条 · 命中本人 {mine} · 他人转发卡 {other}{extra}）',
+            {
+              uid: targetUid || '-',
+              done: doneRooms,
+              total: totalRooms,
+              msgs: totalMsgs,
+              mine: matched.length,
+              other: otherShares.length,
+              extra,
+            },
+          ),
         );
       };
 
@@ -894,7 +917,11 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
             }
 
             if (page > 1 || scanScope === 'single' || isUnlimitedDepth) {
-              activeRoomProgress = `当前 ${room.roomName} 第${page}页(${roomMsgsScanned}条)`;
+              activeRoomProgress = t('当前 {name} 第{page}页({count}条)', {
+                name: room.roomName,
+                page,
+                count: roomMsgsScanned,
+              });
               flushProgress(false);
             }
 
@@ -1016,19 +1043,44 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         setFoundItems(finalItems);
         setOtherShareCards(finalOthers);
         setBlockedRooms(finalBlocked);
-        const prefix = cancelScanRef.current ? '已停止探查' : '探查完成';
-        const sourceNote =
-          httpFallbackPages > 0
-            ? ` · QChat ${qchatPages} 页 / HTTP回退 ${httpFallbackPages} 页`
-            : qchatPages > 0
-              ? ` · QChat ${qchatPages} 页`
-              : '';
+        const prefix = cancelScanRef.current ? t('已停止探查') : t('探查完成');
+        const extraParts: string[] = [];
+        if (finalOthers.length) {
+          extraParts.push(t('全房他人转发卡 {count} 条', { count: finalOthers.length }));
+        }
+        extraParts.push(
+          finalBlocked.length
+            ? t('疑似拉黑 {count} 位成员', { count: finalBlocked.length })
+            : t('无大小房均 403 成员'),
+        );
+        if (httpFallbackPages > 0) {
+          extraParts.push(
+            t('QChat {qchat} 页 / HTTP回退 {http} 页', {
+              qchat: qchatPages,
+              http: httpFallbackPages,
+            }),
+          );
+        } else if (qchatPages > 0) {
+          extraParts.push(t('QChat {qchat} 页', { qchat: qchatPages }));
+        }
+        const extra = extraParts.length ? ` · ${extraParts.join(' · ')}` : '';
         setScanStatus(
-          `${prefix}（UID ${targetUid || '-'}）：共扫 ${doneRooms}/${totalRooms} 频道（${totalMsgs} 条消息），命中本人转发 ${finalItems.length} 条${finalOthers.length ? ` · 全房他人转发卡 ${finalOthers.length} 条` : ''}${finalBlocked.length ? ` · 疑似拉黑 ${finalBlocked.length} 位成员` : ' · 无大小房均 403 成员'}${sourceNote}`,
+          t(
+            '{prefix}（UID {uid}）：共扫 {done}/{total} 频道（{msgs} 条消息），命中本人转发 {mine} 条{extra}',
+            {
+              prefix,
+              uid: targetUid || '-',
+              done: doneRooms,
+              total: totalRooms,
+              msgs: totalMsgs,
+              mine: finalItems.length,
+              extra,
+            },
+          ),
         );
       }
     } catch (err: any) {
-      setScanStatus(`探查失败：${errorMessage(err)}`);
+      setScanStatus(t('探查失败：{msg}', { msg: errorMessage(err) }));
     } finally {
       setScanning(false);
     }
@@ -1044,6 +1096,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     selfUid,
     shareExpPoints,
     showToast,
+    t,
     token,
   ]);
 
@@ -1087,8 +1140,12 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     if (!selectedTargets.length) return;
     const text = formatDeleteSpecBatch(selectedTargets);
     Clipboard.setString(text);
-    showToast(`已复制 ${selectedTargets.length} 条删帖参数，可切回原号在「按参数直删」粘贴批量删除`);
-  }, [selectedTargets, showToast]);
+    showToast(
+      t('已复制 {count} 条删帖参数，可切回原号在「按参数直删」粘贴批量删除', {
+        count: selectedTargets.length,
+      }),
+    );
+  }, [selectedTargets, showToast, t]);
 
   const deleteSingleItem = useCallback(async (item: ScannedShareItem): Promise<boolean> => {
     const key = itemCompositeKey(item.channelId, item.msgIdClient);
@@ -1162,8 +1219,11 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                 }
                 showToast(
                   failCount === 0
-                    ? `已删除所选 ${okCount} 条转发消息`
-                    : `删除完成：成功 ${okCount} 条，失败 ${failCount} 条`,
+                    ? t('已删除所选 {count} 条转发消息', { count: okCount })
+                    : t('删除完成：成功 {ok} 条，失败 {fail} 条', {
+                        ok: okCount,
+                        fail: failCount,
+                      }),
                 );
               } finally {
                 setDeletingSelected(false);
@@ -1188,26 +1248,26 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         setDirectResult(null);
         showToast(
           batch.length > 1
-            ? `已自动识别 ${batch.length} 条删帖参数，可直接批量尝试删除`
-            : '已自动识别并填入删帖参数',
+            ? t('已自动识别 {count} 条删帖参数，可直接批量尝试删除', { count: batch.length })
+            : t('已自动识别并填入删帖参数'),
         );
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const handlePasteFromClipboard = useCallback(async () => {
     try {
       const text = await Clipboard.getString();
       if (!text.trim()) {
-        showToast('剪贴板为空');
+        showToast(t('剪贴板为空'));
         return;
       }
       applyPastedSpec(text);
     } catch {
-      showToast('读取剪贴板失败');
+      showToast(t('读取剪贴板失败'));
     }
-  }, [applyPastedSpec, showToast]);
+  }, [applyPastedSpec, showToast, t]);
 
   const handleDirectDelete = useCallback(async () => {
     if (directBusy) return;
@@ -1229,8 +1289,12 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
           ok: failLines.length === 0,
           text:
             failLines.length === 0
-              ? `批量删除完成：${okCount} 条全部成功。`
-              : `批量完成：成功 ${okCount} 条，失败 ${failLines.length} 条。\n${failLines.slice(0, 5).join('\n')}`,
+              ? t('批量删除完成：{count} 条全部成功。', { count: okCount })
+              : t('批量完成：成功 {ok} 条，失败 {fail} 条。\n{lines}', {
+                  ok: okCount,
+                  fail: failLines.length,
+                  lines: failLines.slice(0, 5).join('\n'),
+                }),
         });
       } finally {
         setDirectBusy(false);
@@ -1242,15 +1306,15 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
     const mid = directMsgId.trim();
     const ms = parseFlexibleTimeMs(directMsgTime);
     if (!/^\d+$/.test(cid)) {
-      showToast('请填写正确的数字 channelId');
+      showToast(t('请填写正确的数字 channelId'));
       return;
     }
     if (!mid) {
-      showToast('请填写消息 ID（msgIdClient）');
+      showToast(t('请填写消息 ID（msgIdClient）'));
       return;
     }
     if (!ms) {
-      showToast('请填写消息时间（毫秒时间戳或 YYYY-MM-DD HH:mm:ss）');
+      showToast(t('请填写消息时间（毫秒时间戳或 YYYY-MM-DD HH:mm:ss）'));
       return;
     }
 
@@ -1262,17 +1326,17 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         msgIdClient: mid,
         msgTime: ms,
       });
-      setDirectResult({ ok: true, text: '服务端已返回成功，该转发消息已删除。' });
-      showToast('已删除');
+      setDirectResult({ ok: true, text: t('服务端已返回成功，该转发消息已删除。') });
+      showToast(t('已删除'));
     } catch (err: any) {
       setDirectResult({
         ok: false,
-        text: `服务端拒绝删除：${errorMessage(err)}`,
+        text: t('服务端拒绝删除：{msg}', { msg: errorMessage(err) }),
       });
     } finally {
       setDirectBusy(false);
     }
-  }, [batchSpecs, directBusy, directChannelId, directMsgId, directMsgTime, showToast]);
+  }, [batchSpecs, directBusy, directChannelId, directMsgId, directMsgTime, showToast, t]);
 
   const modeOptions = useMemo(
     () => [
@@ -1332,39 +1396,47 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         >
           <View style={styles.clueRow}>
             <Text style={[styles.clueText, { color: palette.label }]}>
-              当前账号 UID：{selfUid || '获取中…'}
+              {t('当前账号 UID：{uid}', { uid: selfUid || t('获取中…') })}
             </Text>
             {selfUid ? (
               <ScalePressable
                 pressedScale={0.95}
                 onPress={() => {
                   Clipboard.setString(selfUid);
-                  showToast(`已复制 UID：${selfUid}`);
+                  showToast(t('已复制 UID：{uid}', { uid: selfUid }));
                 }}
                 style={[styles.miniPill, { backgroundColor: palette.tintSoft }]}
               >
-                <Text style={[styles.miniPillText, { color: palette.tint }]}>复制 UID</Text>
+                <Text style={[styles.miniPillText, { color: palette.tint }]}>{t('复制 UID')}</Text>
               </ScalePressable>
             ) : null}
           </View>
           {shareTargets.length > 0 ? (
             <Text style={[styles.clueSub, { color: palette.tint }]}>
-              旧版默认转发频道：{shareTargets[0].serverName || shareTargets[0].channelId}
-              （已置顶优先探查，共 {shareTargets.length} 个官方分享频道）
+              {t('旧版默认转发频道：{name}（已置顶优先探查，共 {count} 个官方分享频道）', {
+                name: shareTargets[0].serverName || shareTargets[0].channelId,
+                count: shareTargets.length,
+              })}
             </Text>
           ) : null}
           {shareExpPoints.length > 0 ? (
             <Text style={[styles.clueSub, { color: palette.labelSecondary }]}>
-              经验流水检测到 {shareExpPoints.length} 个分享时间点（最近：
-              {shareExpPoints
-                .slice(0, 3)
-                .map((p) => formatTimestamp(p.timeMs))
-                .join('、')}
-              ），探查时将自动直跳这些时间窗口。
+              {t(
+                '经验流水检测到 {count} 个分享时间点（最近：{times}），探查时将自动直跳这些时间窗口。',
+                {
+                  count: shareExpPoints.length,
+                  times: shareExpPoints
+                    .slice(0, 3)
+                    .map((p) => formatTimestamp(p.timeMs))
+                    .join(', '),
+                },
+              )}
             </Text>
           ) : (
             <Text style={[styles.clueSub, { color: palette.labelTertiary }]}>
-              纯只读查询历史消息（绝不往房间发消息）；大房通小房 403 自动略过，仅展示大小房均 403 的疑似拉黑成员。
+              {t(
+                '纯只读查询历史消息（绝不往房间发消息）；大房通小房 403 自动略过，仅展示大小房均 403 的疑似拉黑成员。',
+              )}
             </Text>
           )}
           {localHintText ? (
@@ -1404,8 +1476,15 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
             ]}
           >
             {overrideUid || customJumpTime
-              ? `高级排查已启用（${[overrideUid ? `代查 ${overrideUid}` : '', customJumpTime ? `直跳 ${customJumpTime}` : ''].filter(Boolean).join(' · ')}）`
-              : '高级排查：小号代查大号 / 指定历史时间直跳'}
+              ? t('高级排查已启用（{details}）', {
+                  details: [
+                    overrideUid ? t('代查 {uid}', { uid: overrideUid }) : '',
+                    customJumpTime ? t('直跳 {time}', { time: customJumpTime }) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                })
+              : t('高级排查：小号代查大号 / 指定历史时间直跳')}
           </Text>
           <MaterialCommunityIcons
             name={advancedOpen ? 'chevron-up' : 'chevron-down'}
@@ -1488,14 +1567,14 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                       { color: active ? palette.tint : palette.labelSecondary },
                     ]}
                   >
-                    {opt.label}
+                    {t(opt.label)}
                   </Text>
                 </ScalePressable>
               );
             })}
           </View>
           <Text style={[styles.depthHint, { color: palette.labelTertiary }]}>
-            {DEPTH_OPTIONS.find((o) => o.key === scanDepth)?.hint}
+            {t(DEPTH_OPTIONS.find((o) => o.key === scanDepth)?.hint || '')}
           </Text>
         </View>
 
@@ -1588,7 +1667,10 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
             style={[styles.hintCard, { backgroundColor: palette.warningSoft }]}
           >
             <Text style={[styles.hintCardText, { color: palette.warning }]}>
-              检测到 {blockedRooms.length} 位成员大小房间均返回 403（已自动过滤仅小房无权限的成员）。可切未拉黑的小号登录，在「高级排查」填入大号 UID {selfUid || ''} 扫出后复制删帖参数再切回原号直删：
+              {t(
+                '检测到 {count} 位成员大小房间均返回 403（已自动过滤仅小房无权限的成员）。可切未拉黑的小号登录，在「高级排查」填入大号 UID {uid} 扫出后复制删帖参数再切回原号直删：',
+                { count: blockedRooms.length, uid: selfUid || '' },
+              )}
             </Text>
             <View style={styles.roomChipsWrap}>
               {blockedRooms.slice(0, 30).map((b) => (
@@ -1627,7 +1709,9 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
               style={styles.otherCardsHeader}
             >
               <Text style={[styles.otherCardsTitle, { color: palette.label }]}>
-                全房扫到其他账号转发卡（{otherShareCards.length} 条）· 点击查看是谁发的
+                {t('全房扫到其他账号转发卡（{count} 条）· 点击查看是谁发的', {
+                  count: otherShareCards.length,
+                })}
               </Text>
               <MaterialCommunityIcons
                 name={otherCardsOpen ? 'chevron-up' : 'chevron-down'}
@@ -1644,9 +1728,14 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                   >
                     <View style={styles.itemMain}>
                       <Text style={[styles.otherCardMeta, { color: palette.labelSecondary }]}>
-                        {card.roomName} · {formatTimestamp(card.msgTime)} · 发件人：
-                        {card.senderName || '未知'}
-                        {card.senderUid ? ` (UID ${card.senderUid})` : ' (UID未携带)'}
+                        {t('{room} · {time} · 发件人：{sender}{uidInfo}', {
+                          room: card.roomName,
+                          time: formatTimestamp(card.msgTime),
+                          sender: card.senderName || t('未知'),
+                          uidInfo: card.senderUid
+                            ? t(' (UID {uid})', { uid: card.senderUid })
+                            : t(' (UID未携带)'),
+                        })}
                       </Text>
                       <Text
                         numberOfLines={2}
@@ -1659,11 +1748,13 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                       pressedScale={0.94}
                       onPress={() => {
                         Clipboard.setString(formatDeleteSpecBatch([card]));
-                        showToast('已复制该条参数');
+                        showToast(t('已复制该条参数'));
                       }}
                       style={[styles.miniPill, { backgroundColor: palette.surface }]}
                     >
-                      <Text style={[styles.miniPillText, { color: palette.tint }]}>复制参数</Text>
+                      <Text style={[styles.miniPillText, { color: palette.tint }]}>
+                        {t('复制参数')}
+                      </Text>
                     </ScalePressable>
                   </View>
                 ))}
@@ -1685,17 +1776,22 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                 color={allSelected ? palette.tint : palette.labelTertiary}
               />
               <Text style={[styles.selectAllText, { color: palette.label }]}>
-                {allSelected ? '取消全选' : '全选'}
+                {allSelected ? t('取消全选') : t('全选')}
               </Text>
             </TouchableOpacity>
             <View style={styles.selectRightRow}>
               {!isProxyMode && selectedTargets.length > 0 ? (
                 <TouchableOpacity onPress={handleCopySelectedSpecs} activeOpacity={0.75}>
-                  <Text style={[styles.copyParamLink, { color: palette.tint }]}>复制参数</Text>
+                  <Text style={[styles.copyParamLink, { color: palette.tint }]}>
+                    {t('复制参数')}
+                  </Text>
                 </TouchableOpacity>
               ) : null}
               <Text style={[styles.selectCountText, { color: palette.labelTertiary }]}>
-                已选 {selectedTargets.length} / {selectableItems.length} 条
+                {t('已选 {selected} / {total} 条', {
+                  selected: selectedTargets.length,
+                  total: selectableItems.length,
+                })}
               </Text>
             </View>
           </View>
@@ -1766,7 +1862,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                         },
                       ]}
                     >
-                      {isLiveCard ? '直播/回放' : '帖子'}
+                      {isLiveCard ? t('直播/回放') : t('帖子')}
                     </Text>
                   </View>
                   <Text style={[styles.itemMeta, { color: palette.labelTertiary }]}>
@@ -1785,14 +1881,14 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                   pressedScale={0.94}
                   onPress={() => {
                     Clipboard.setString(formatDeleteSpecBatch([item]));
-                    showToast('已复制该条删帖参数');
+                    showToast(t('已复制该条删帖参数'));
                   }}
                   style={[styles.itemBtn, { backgroundColor: palette.tintSoft }]}
                 >
-                  <Text style={[styles.itemBtnText, { color: palette.tint }]}>复制</Text>
+                  <Text style={[styles.itemBtnText, { color: palette.tint }]}>{t('复制')}</Text>
                 </ScalePressable>
               ) : item.status === 'deleted' ? (
-                <LiquidGlassBadge label="已删" size="xs" tone="success" />
+                <LiquidGlassBadge label={t('已删')} size="xs" tone="success" />
               ) : (
                 <ScalePressable
                   pressedScale={0.94}
@@ -1813,7 +1909,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
                       },
                     ]}
                   >
-                    {item.status === 'deleting' ? '删除中' : t('删除')}
+                    {item.status === 'deleting' ? t('删除中') : t('删除')}
                   </Text>
                 </ScalePressable>
               )}
@@ -1853,12 +1949,16 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         {batchSpecs.length > 1 ? (
           <View style={[styles.resultBox, { backgroundColor: palette.tintSoft }]}>
             <Text style={[styles.resultText, { color: palette.tint }]}>
-              已识别 {batchSpecs.length} 条删帖参数，点击下方按钮将逐条尝试删除。
+              {t('已识别 {count} 条删帖参数，点击下方按钮将逐条尝试删除。', {
+                count: batchSpecs.length,
+              })}
             </Text>
           </View>
         ) : null}
 
-        <Text style={[styles.fieldLabel, { color: palette.labelSecondary }]}>房间 channelId</Text>
+        <Text style={[styles.fieldLabel, { color: palette.labelSecondary }]}>
+          {t('房间 channelId')}
+        </Text>
         <View style={[styles.inputBox, { backgroundColor: fieldBg, borderColor: fieldBorder }]}>
           <TextInput
             value={directChannelId}
@@ -1866,7 +1966,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
               setDirectChannelId(v);
               setBatchSpecs([]);
             }}
-            placeholder="例如：12345678"
+            placeholder={t('例如：12345678')}
             placeholderTextColor={palette.labelTertiary}
             style={[styles.textInput, { color: palette.label }]}
             keyboardType="number-pad"
@@ -1874,7 +1974,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         </View>
 
         <Text style={[styles.fieldLabel, { color: palette.labelSecondary }]}>
-          消息 ID（msgIdClient）
+          {t('消息 ID（msgIdClient）')}
         </Text>
         <View style={[styles.inputBox, { backgroundColor: fieldBg, borderColor: fieldBorder }]}>
           <TextInput
@@ -1883,7 +1983,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
               setDirectMsgId(v);
               setBatchSpecs([]);
             }}
-            placeholder="转发消息的 msgidClient / uuid"
+            placeholder={t('转发消息的 msgidClient / uuid')}
             placeholderTextColor={palette.labelTertiary}
             style={[styles.textInput, { color: palette.label }]}
             autoCapitalize="none"
@@ -1892,7 +1992,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
         </View>
 
         <Text style={[styles.fieldLabel, { color: palette.labelSecondary }]}>
-          消息时间（毫秒时间戳或 YYYY-MM-DD HH:mm:ss）
+          {t('消息时间（毫秒时间戳或 YYYY-MM-DD HH:mm:ss）')}
         </Text>
         <View style={[styles.inputBox, { backgroundColor: fieldBg, borderColor: fieldBorder }]}>
           <TextInput
@@ -1901,7 +2001,7 @@ export default function RoomShareCleanupModal({ visible, onClose }: Props) {
               setDirectMsgTime(v);
               setBatchSpecs([]);
             }}
-            placeholder="例如：1797504057000"
+            placeholder={t('例如：1797504057000')}
             placeholderTextColor={palette.labelTertiary}
             style={[styles.textInput, { color: palette.label }]}
             autoCapitalize="none"

@@ -45,12 +45,12 @@ import {
   peekFollowedIdsShared,
   subscribeFollowedIds,
 } from '../services/pocketSharedData';
-import { pocketApi } from '../api/pocket48';
 import { externalApi } from '../api/external';
 import bilibiliApi, { isBiliRoomPubliclyLive } from '../api/bilibili';
 import { BilibiliLiveRoom } from '../types';
 import { normalizeUrl, pickText, unwrapList } from '../utils/data';
-import { resolvePrivateUnreadCount } from '../utils/privateUnread';
+import { syncPmUnreadNow } from '../services/pmUnreadSync';
+import { syncFlipUnreadNow } from '../services/flipUnread';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { resolveHomeModules } from './home/modules';
 import { resolveCustomAppName } from '../utils/appBrand';
@@ -290,7 +290,6 @@ export default function HomeScreen() {
   const lastGongyanAtRef = useRef(0);
   const lastFollowedIdsAtRef = useRef(0);
   const lastLivesAtRef = useRef(0);
-  const lastUnreadAtRef = useRef(0);
   const settings = useSettingsStore((state) => state.settings);
 
   const order = resolveHomeModules(settings.home_modules_order, settings.home_modules_hidden);
@@ -325,7 +324,7 @@ export default function HomeScreen() {
   const discoveredLives = useDiscoveredLivesStore((s) => s.items);
 
   const pmUnread = useUiStore((state) => state.pmUnread);
-  const setPmUnread = useUiStore((state) => state.setPmUnread);
+  const flipUnread = useUiStore((state) => state.flipUnread);
   const showToast = useUiStore((state) => state.showToast);
   const hasUpdate = useUpdateStore((state) => state.hasUpdate);
   const latestVersion = useUpdateStore((state) => state.latestVersion);
@@ -333,7 +332,6 @@ export default function HomeScreen() {
   const releaseNotes = useUpdateStore((state) => state.releaseNotes);
   const [updateVisible, setUpdateVisible] = useState(false);
   const [updateCardDismissed, setUpdateCardDismissed] = useState(false);
-  const pmUnreadTokenRef = useRef('');
   const fetchedRef = useRef(false);
   const mountedRef = useRef(true);
   useEffect(
@@ -818,9 +816,20 @@ export default function HomeScreen() {
         const rawList = (res?.content ?? res?.data ?? res)?.liveList;
         if (!Array.isArray(rawList)) throw new Error('live list empty shell');
         const allLives = normalizeLiveList(res);
-        allLivesRef.current = allLives;
+        const discoveredNow = useDiscoveredLivesStore.getState().items;
+        const seenLiveIds = new Set(allLives.map((it) => String(it.liveId)));
+        const extraLives: LiveCardItem[] = discoveredNow
+          .filter((it) => it.liveId && !seenLiveIds.has(String(it.liveId)))
+          .map((it) => ({
+            liveId: String(it.liveId),
+            title: it.title || it.nickname || '',
+            nickname: it.nickname || '',
+            cover: it.liveCover || it.coverPath || '',
+            userId: String(it.userId || ''),
+          }));
+        const mergedAllLives = extraLives.length ? [...allLives, ...extraLives] : allLives;
         const list = sortLivesByPreference(
-          allLives,
+          mergedAllLives,
           followedIdsRef.current,
           pinnedIdsRef.current,
           followedNamesRef.current,
@@ -838,6 +847,9 @@ export default function HomeScreen() {
         setLivesOk(true);
         setLivesError('');
         livesRetryRef.current = 0;
+        if (decision.action !== 'keep') {
+          allLivesRef.current = allLives;
+        }
         if (decision.action === 'replace') {
           setLives(list);
           AsyncStorage.setItem(LIVES_CACHE_KEY, JSON.stringify(list)).catch(() => {});
@@ -1067,57 +1079,20 @@ export default function HomeScreen() {
             ? t('下午好')
             : t('晚上好');
 
-  const quick = useMemo(() => QUICK.map((i) => ({ ...i, title: t(i.title) })), [t]);
-
-  const pmUnreadFetchingRef = useRef(false);
-  const refreshPmUnread = useCallback(async () => {
-    if (!token || settings.yaya_pm_unread_badge === false) {
-      pmUnreadTokenRef.current = '';
-      lastUnreadAtRef.current = 0;
-      setPmUnread(0);
-      return;
-    }
-    if (pmUnreadFetchingRef.current || !focusedRef.current || !isAppForeground()) return;
-    pmUnreadFetchingRef.current = true;
-    const requestToken = token;
-    try {
-      const settled = await withTimeout(
-        Promise.allSettled([
-          pocketApi.getPrivateMessageList(Date.now()),
-          pocketApi.getUnreadMessageCount(),
-        ]),
-        10000,
-      );
-      if (!settled || !mountedRef.current || pmUnreadTokenRef.current !== requestToken) return;
-      const [listSettled, numSettled] = settled;
-      const nextUnread = resolvePrivateUnreadCount(
-        listSettled.status === 'fulfilled' ? listSettled.value : null,
-        numSettled.status === 'fulfilled' ? numSettled.value : null,
-      );
-      if (nextUnread !== null) {
-        lastUnreadAtRef.current = Date.now();
-        setPmUnread(nextUnread);
-      }
-    } catch {
-    } finally {
-      pmUnreadFetchingRef.current = false;
-    }
-  }, [setPmUnread, settings.yaya_pm_unread_badge, token]);
+  const showFlipUnreadBadge = settings.yaya_pm_unread_badge !== false && flipUnread > 0;
+  const quick = useMemo(
+    () =>
+      QUICK.map((i) => ({
+        ...i,
+        title: t(i.title),
+        ...(i.route === 'FlipScreen' ? { badge: showFlipUnreadBadge ? flipUnread : false } : null),
+      })),
+    [flipUnread, showFlipUnreadBadge, t],
+  );
 
   useEffect(() => {
-    if (!token || settings.yaya_pm_unread_badge === false) {
-      pmUnreadTokenRef.current = '';
-      lastUnreadAtRef.current = 0;
-      setPmUnread(0);
-      return;
-    }
-    if (pmUnreadTokenRef.current !== token) {
-      pmUnreadTokenRef.current = token;
-      lastUnreadAtRef.current = 0;
-      setPmUnread(0);
-    }
+    if (!token || settings.yaya_pm_unread_badge === false) return;
     let alive = true;
-    let timer: ReturnType<typeof setInterval> | null = null;
     let deferTimer: ReturnType<typeof setTimeout> | null = null;
     const cancelDefer = () => {
       if (deferTimer) {
@@ -1125,51 +1100,40 @@ export default function HomeScreen() {
         deferTimer = null;
       }
     };
-    const scheduleUnread = () => {
-      if (Date.now() - lastUnreadAtRef.current < HOME_FOCUS_COOLDOWN_MS) return;
+    const scheduleUnreadSync = () => {
       cancelDefer();
       deferTimer = setTimeout(() => {
         deferTimer = null;
-        if (alive) void refreshPmUnread();
-      }, 320);
-    };
-    const startPolling = () => {
-      if (!alive || timer) return;
-      timer = setInterval(() => {
-        if (alive) void refreshPmUnread();
-      }, 60000);
-    };
-    const stopPolling = () => {
-      cancelDefer();
-      if (!timer) return;
-      clearInterval(timer);
-      timer = null;
+        if (alive && focusedRef.current && isAppForeground()) {
+          void syncPmUnreadNow();
+          void syncFlipUnreadNow();
+        }
+      }, 250);
     };
     if (navigation.isFocused() && isAppForeground()) {
-      void refreshPmUnread();
-      startPolling();
+      focusedRef.current = true;
+      scheduleUnreadSync();
     }
     const offFocus = navigation.addListener('focus', () => {
-      scheduleUnread();
-      startPolling();
+      focusedRef.current = true;
+      scheduleUnreadSync();
     });
-    const offBlur = navigation.addListener('blur', stopPolling);
+    const offBlur = navigation.addListener('blur', cancelDefer);
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active' && focusedRef.current) {
-        scheduleUnread();
-        startPolling();
+        scheduleUnreadSync();
       } else {
-        stopPolling();
+        cancelDefer();
       }
     });
     return () => {
       alive = false;
-      stopPolling();
+      cancelDefer();
       offFocus();
       offBlur();
       sub.remove();
     };
-  }, [navigation, refreshPmUnread, token, settings.yaya_pm_unread_badge, setPmUnread]);
+  }, [navigation, token, settings.yaya_pm_unread_badge]);
   const toolChips = useMemo(() => {
     const base = TOOL_CHIPS.map((i) => ({ ...i, title: t(i.title) }));
     if (ALLOW_PRESENCE_PROBE) {
@@ -1299,13 +1263,17 @@ export default function HomeScreen() {
   const handleHomeRefresh = useCallback(async () => {
     if (homeRefreshing) return;
     setHomeRefreshing(true);
-    void Promise.allSettled([refreshPmUnread(), refreshFollowedIds(true)]).catch(() => {});
+    void Promise.allSettled([
+      syncPmUnreadNow({ force: true }),
+      syncFlipUnreadNow({ force: true }),
+      refreshFollowedIds(true),
+    ]).catch(() => {});
     try {
       await Promise.allSettled([fetchLives({ authoritative: true }), fetchGongyanStatus()]);
     } finally {
       if (mountedRef.current) setHomeRefreshing(false);
     }
-  }, [fetchGongyanStatus, fetchLives, homeRefreshing, refreshFollowedIds, refreshPmUnread]);
+  }, [fetchGongyanStatus, fetchLives, homeRefreshing, refreshFollowedIds]);
 
   return (
     <View style={[styles.outer, { backgroundColor: getPageBackground() }]}>

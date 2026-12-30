@@ -132,6 +132,7 @@ async function syncSingleFollowedRoom(
   const cleanSid = String(serverId || '').trim();
 
   let sorted: RoomMessage[] = [];
+  const deletedIdsFound = new Set<string>();
   let freshNextTime = 0;
   let usedQChat = false;
   let sourceTruncated = false;
@@ -141,82 +142,9 @@ async function syncSingleFollowedRoom(
   if (queueGeneration !== startGen || readCurrentToken() !== token) return;
   const cachedContiguousMs = Number(existingSnapshot?.contiguousNewestMs || 0);
 
-  if (isValidQChatIdPair(cleanSid, channelId)) {
-    try {
-      const rawList = await fetchQChatRoomHistory({
-        serverId: cleanSid,
-        channelId,
-        beginTime: 0,
-        endTime: 0,
-        limit: 40,
-        reverse: false,
-      });
-      if (queueGeneration !== startGen || readCurrentToken() !== token) return;
-      usedQChat = true;
-      if (!rawList.length) return;
-      const mapped = rawList.map((raw) => qchatToRoomMessage(raw)) as RoomMessage[];
-      const { visible } = filterVisibleRoomMessages(mapped);
-
-      const ownerIds = new Set<string>();
-      if (cleanMid) ownerIds.add(cleanMid);
-      const allMemberIds = new Set<string>();
-      let matchedRoom: Member | undefined;
-      let fallbackByMid: Member | undefined;
-      for (const m of members) {
-        const ids = [m.id, m.userId, m.memberId, m.accId, m.account]
-          .map((v) => String(v || '').trim())
-          .filter((v) => v && v !== '0');
-        for (const id of ids) allMemberIds.add(id);
-        if (
-          !matchedRoom &&
-          (String(m.channelId || '').trim() === channelId ||
-            String(m.yklzId || '').trim() === channelId)
-        ) {
-          matchedRoom = m;
-        } else if (!fallbackByMid && cleanMid && ids.includes(cleanMid)) {
-          fallbackByMid = m;
-        }
-      }
-      if (!matchedRoom) matchedRoom = fallbackByMid;
-      if (matchedRoom) {
-        const matchedIds = [
-          matchedRoom.id,
-          matchedRoom.userId,
-          matchedRoom.memberId,
-          matchedRoom.accId,
-          matchedRoom.account,
-        ]
-          .map((v) => String(v || '').trim())
-          .filter((v) => v && v !== '0');
-        for (const id of matchedIds) ownerIds.add(id);
-      }
-      const fallbackRoom = matchedRoom || ({} as Member);
-      const memberOnly = visible.filter((m) =>
-        isQChatMemberMessage(m as RoomMessageWire, ownerIds, allMemberIds, fallbackRoom),
-      );
-      const oldest = rawList[rawList.length - 1];
-      const oldestTs =
-        Number(oldest?.time || 0) || getMessageTime(memberOnly[memberOnly.length - 1]);
-      const qchatTruncated = rawList.length >= 40 && oldestTs > 0;
-      const sparseOrUnbridged =
-        qchatTruncated &&
-        (memberOnly.length < 12 || (cachedContiguousMs > 0 && oldestTs > cachedContiguousMs));
-      if (!memberOnly.length || sparseOrUnbridged) {
-        // 40 条原始 QChat 消息被粉丝刷满截断且成员消息稀疏或未衔接旧连续水位时，回退口袋官方房主接口避免吞中间消息
-        usedQChat = false;
-      } else {
-        sorted = tagChannel(sortMessagesNewestFirst(memberOnly), channelId);
-        rawWindowOldestMs = oldestTs;
-        freshNextTime = qchatTruncated ? oldestTs : 0;
-        sourceTruncated = qchatTruncated;
-      }
-    } catch {
-      // QChat 不可用时回退 HTTP
-      usedQChat = false;
-    }
-  }
-
-  if (!usedQChat) {
+  // 后台缓存固定只缓存成员本人消息（scope='idol'），优先走口袋官方 /homeowner 服务端直滤接口，
+  // 彻底避免热闹大房 QChat 40 条原始窗被粉丝消息刷满截断；仅在 HTTP 不可用时降级 QChat。
+  try {
     const res = await pocketApi.getRoomMessages({
       channelId,
       serverId: cleanSid,
@@ -236,24 +164,108 @@ async function syncSingleFollowedRoom(
       'messages',
       'list',
     ]);
-    const { visible } = filterVisibleRoomMessages(list.filter(Boolean) as RoomMessage[]);
-    if (!visible.length) return;
-
-    sorted = tagChannel(sortMessagesNewestFirst(visible), channelId);
-    freshNextTime = getNextTime(res, sorted);
-    sourceTruncated = freshNextTime > 0;
-    rawWindowOldestMs = 0;
+    const { visible, deletedIdsFound: httpDeleted } = filterVisibleRoomMessages(
+      list.filter(Boolean) as RoomMessage[],
+    );
+    for (const did of httpDeleted) deletedIdsFound.add(did);
+    if (visible.length) {
+      sorted = tagChannel(sortMessagesNewestFirst(visible), channelId);
+      freshNextTime = getNextTime(res, sorted);
+      sourceTruncated = freshNextTime > 0;
+      rawWindowOldestMs = 0;
+    }
+  } catch {
+    // HTTP 不可用时降级 QChat
   }
+
+  if (!sorted.length && isValidQChatIdPair(cleanSid, channelId)) {
+    try {
+      const rawList = await fetchQChatRoomHistory({
+        serverId: cleanSid,
+        channelId,
+        beginTime: 0,
+        endTime: 0,
+        limit: 40,
+        reverse: false,
+      });
+      if (queueGeneration !== startGen || readCurrentToken() !== token) return;
+      if (!rawList.length) {
+        if (!deletedIdsFound.size) return;
+      } else {
+        const mapped = rawList.map((raw) => qchatToRoomMessage(raw)) as RoomMessage[];
+        const { visible, deletedIdsFound: qchatDeleted } = filterVisibleRoomMessages(mapped);
+        for (const did of qchatDeleted) deletedIdsFound.add(did);
+
+        const ownerIds = new Set<string>();
+        if (cleanMid) ownerIds.add(cleanMid);
+        const allMemberIds = new Set<string>();
+        let matchedRoom: Member | undefined;
+        let fallbackByMid: Member | undefined;
+        for (const m of members) {
+          const ids = [m.id, m.userId, m.memberId, m.accId, m.account]
+            .map((v) => String(v || '').trim())
+            .filter((v) => v && v !== '0');
+          for (const id of ids) allMemberIds.add(id);
+          if (
+            !matchedRoom &&
+            (String(m.channelId || '').trim() === channelId ||
+              String(m.yklzId || '').trim() === channelId)
+          ) {
+            matchedRoom = m;
+          } else if (!fallbackByMid && cleanMid && ids.includes(cleanMid)) {
+            fallbackByMid = m;
+          }
+        }
+        if (!matchedRoom) matchedRoom = fallbackByMid;
+        if (matchedRoom) {
+          const matchedIds = [
+            matchedRoom.id,
+            matchedRoom.userId,
+            matchedRoom.memberId,
+            matchedRoom.accId,
+            matchedRoom.account,
+          ]
+            .map((v) => String(v || '').trim())
+            .filter((v) => v && v !== '0');
+          for (const id of matchedIds) ownerIds.add(id);
+        }
+        const fallbackRoom = matchedRoom || ({} as Member);
+        const memberOnly = visible.filter((m) =>
+          isQChatMemberMessage(m as RoomMessageWire, ownerIds, allMemberIds, fallbackRoom),
+        );
+        if (memberOnly.length) {
+          const oldest = rawList[rawList.length - 1];
+          const oldestTs =
+            Number(oldest?.time || 0) || getMessageTime(memberOnly[memberOnly.length - 1]);
+          const qchatTruncated = rawList.length >= 40 && oldestTs > 0;
+          if (qchatTruncated && cachedContiguousMs > 0 && oldestTs > cachedContiguousMs) {
+            // 降级 QChat 仍被截断且未触达旧水位，标记为截断交由 mergeIncrementalRoomMessages 处理
+          }
+          usedQChat = true;
+          sorted = tagChannel(sortMessagesNewestFirst(memberOnly), channelId);
+          rawWindowOldestMs = oldestTs;
+          freshNextTime = qchatTruncated ? oldestTs : 0;
+          sourceTruncated = qchatTruncated;
+        }
+      }
+    } catch {
+      if (!deletedIdsFound.size) return;
+    }
+  }
+
+  if (!sorted.length && !deletedIdsFound.size) return;
 
   if (queueGeneration !== startGen || readCurrentToken() !== token) return;
   const fetchedNewestMs = sorted.length ? getMessageTime(sorted[0]) : 0;
   await mutateCachedRoomMessages(token, channelId, 'idol', limitMb, (existing) => {
     const existingMsgs = (existing?.messages || []) as RoomMessageWire[];
+    if (!existingMsgs.length && !sorted.length) return null;
     const { messages: merged, hasGap } = mergeIncrementalRoomMessages(
       existingMsgs,
       sorted as unknown as RoomMessageWire[],
       {
-        isTopRefresh: true,
+        deletedIds: deletedIdsFound,
+        isTopRefresh: sorted.length > 0,
         pageLimit: usedQChat ? 40 : 20,
         sourceTruncated,
         incomingWindowOldestMs: usedQChat && rawWindowOldestMs > 0 ? rawWindowOldestMs : undefined,
@@ -261,15 +273,23 @@ async function syncSingleFollowedRoom(
         maxPerRoom: 400,
       },
     );
-    if (!merged.length) return null;
-    const nextTime =
-      !hasGap && existing?.nextTime && existing.nextTime > 0 ? existing.nextTime : freshNextTime;
-    const hasMore =
-      !hasGap && existing && typeof existing.hasMore === 'boolean'
+    if (!merged.length && !deletedIdsFound.size) return null;
+    const nextTime = !sorted.length
+      ? Number(existing?.nextTime || 0)
+      : !hasGap && existing?.nextTime && existing.nextTime > 0
+        ? existing.nextTime
+        : freshNextTime;
+    const hasMore = !sorted.length
+      ? Boolean(existing?.hasMore)
+      : !hasGap && existing && typeof existing.hasMore === 'boolean'
         ? existing.hasMore
         : freshNextTime > 0;
     const prevContig = Number(existing?.contiguousNewestMs || 0);
-    const contiguousNewestMs = hasGap ? fetchedNewestMs : Math.max(prevContig, fetchedNewestMs);
+    const contiguousNewestMs = !sorted.length
+      ? prevContig
+      : hasGap
+        ? fetchedNewestMs
+        : Math.max(prevContig, fetchedNewestMs);
     return {
       memberId: memberId || existing?.memberId,
       nextTime,
@@ -283,14 +303,16 @@ async function syncSingleFollowedRoom(
 
   if (queueGeneration !== startGen || readCurrentToken() !== token) return;
   lastSyncedAt.set(cacheJobKey(token, channelId), Date.now());
-  emitRoomCached({
-    token,
-    channelId,
-    serverId,
-    memberId,
-    latestMsg: sorted[0] as unknown as RoomMessageWire,
-    count: sorted.length,
-  });
+  if (sorted.length > 0) {
+    emitRoomCached({
+      token,
+      channelId,
+      serverId,
+      memberId,
+      latestMsg: sorted[0] as unknown as RoomMessageWire,
+      count: sorted.length,
+    });
+  }
 
   // Remember newly discovered small room yklzId on the matched member
   if (members.length > 0 && channelId && channelId !== '0') {

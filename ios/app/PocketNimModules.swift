@@ -613,12 +613,14 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       let oldConnectRej = slot.connectReject
       let res = slot.switchResolve
       let timer = slot.switchTimer
+      let pendingSends = Array(slot.sendCallbacks.values)
       slot.pendingClient = nil
       slot.connectResolve = nil
       slot.connectReject = nil
       slot.switchResolve = nil
       slot.switchReject = nil
       slot.switchTimer = nil
+      slot.sendCallbacks.removeAll()
       slot.client = pendingOwner
       slot.roomId = slot.pendingRoomId
       slot.pendingRoomId = ""
@@ -630,6 +632,7 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
 
       timer?.cancel()
       oldConnectRej?("E_CANCELLED", "已切换到新房间", nil)
+      for (_, rej) in pendingSends { rej("E_CANCELLED", "已切换到新房间", nil) }
       stopAsync(prev)
       emitSlotStatus(key, roomId: rid, state: "connected", detail: "")
       res?(true)
@@ -1016,12 +1019,20 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
       return
     }
     var registeredId: String?
+    var staleClient = false
     do {
       _ = try active.sendText(text, customJson: customJson) { id in
-        registeredId = id
         self.lock.lock()
-        slot.sendCallbacks[id] = (resolve, reject)
+        if slot.client === active {
+          registeredId = id
+          slot.sendCallbacks[id] = (resolve, reject)
+        } else {
+          staleClient = true
+        }
         self.lock.unlock()
+      }
+      if staleClient {
+        reject("E_CANCELLED", "聊天室连接已变更", nil)
       }
     } catch {
       var shouldReject = true
@@ -1031,7 +1042,11 @@ final class PocketNimChatroomModule: RCTEventEmitter, NimChatroomClientListener 
         lock.unlock()
       }
       if shouldReject {
-        reject("E_SEND", error.localizedDescription, error)
+        if staleClient {
+          reject("E_CANCELLED", "聊天室连接已变更", nil)
+        } else {
+          reject("E_SEND", error.localizedDescription, error)
+        }
       }
     }
   }

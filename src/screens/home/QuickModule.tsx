@@ -17,6 +17,35 @@ export interface QuickModuleProps {
   onPressItem: (item: NavItem) => void;
 }
 
+const ICON_WRAP_STYLE = { position: 'relative' as const };
+const BADGE_PILL_STYLE = {
+  position: 'absolute' as const,
+  top: -5,
+  right: -8,
+  minWidth: 16,
+  height: 16,
+  paddingHorizontal: 4,
+  borderRadius: 8,
+  alignItems: 'center' as const,
+  justifyContent: 'center' as const,
+};
+const BADGE_DOT_STYLE = {
+  position: 'absolute' as const,
+  top: -2,
+  right: -2,
+  width: 8,
+  height: 8,
+  borderRadius: 4,
+  borderWidth: 1.5,
+};
+const BADGE_TEXT_STYLE = {
+  fontSize: 10,
+  fontWeight: '700' as const,
+  lineHeight: 12,
+  color: '#FFFFFF',
+  includeFontPadding: false,
+};
+
 export default React.memo(function QuickModule({
   quick,
   quickCellW,
@@ -33,6 +62,13 @@ export default React.memo(function QuickModule({
       <SectionTitle icon="view-grid-outline" title={t('快捷入口')} compact={compact} />
       <View style={[styles.quickRow, isTwoCol && styles.quickRowWrap]}>
         {quick.map((item) => {
+          const badgeCount =
+            typeof item.badge === 'number' && Number.isFinite(item.badge) && item.badge > 0
+              ? Math.floor(item.badge)
+              : 0;
+          const badgeText = badgeCount > 99 ? '99+' : badgeCount > 0 ? String(badgeCount) : '';
+          const showDot = !badgeText && item.badge === true;
+
           if (Platform.OS === 'ios') {
             return (
               <View key={item.title} style={[styles.quickCell, { width: quickCellW }]}>
@@ -51,12 +87,35 @@ export default React.memo(function QuickModule({
                     frostedOnly
                     style={isTwoCol ? styles.iosLiquidChipWide : styles.iosLiquidChip}
                   >
-                    <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
-                      <MaterialCommunityIcons
-                        name={item.icon}
-                        color={palette.tint}
-                        size={isTwoCol ? 18 : 17}
-                      />
+                    <View style={ICON_WRAP_STYLE}>
+                      <View style={[styles.chipIcon, { backgroundColor: palette.tintSoft }]}>
+                        <MaterialCommunityIcons
+                          name={item.icon}
+                          color={palette.tint}
+                          size={isTwoCol ? 18 : 17}
+                        />
+                      </View>
+                      {badgeText ? (
+                        <View
+                          pointerEvents="none"
+                          style={[BADGE_PILL_STYLE, { backgroundColor: palette.danger }]}
+                        >
+                          <Text allowFontScaling={false} style={BADGE_TEXT_STYLE} numberOfLines={1}>
+                            {badgeText}
+                          </Text>
+                        </View>
+                      ) : showDot ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            BADGE_DOT_STYLE,
+                            {
+                              backgroundColor: palette.danger,
+                              borderColor: palette.surfaceElevated,
+                            },
+                          ]}
+                        />
+                      ) : null}
                     </View>
                     <Text
                       style={[
@@ -97,8 +156,31 @@ export default React.memo(function QuickModule({
                   },
                 ]}
               >
-                <View style={[styles.quickTileIcon, { backgroundColor: palette.tintSoft }]}>
-                  <MaterialCommunityIcons name={item.icon} color={palette.tint} size={19} />
+                <View style={ICON_WRAP_STYLE}>
+                  <View style={[styles.quickTileIcon, { backgroundColor: palette.tintSoft }]}>
+                    <MaterialCommunityIcons name={item.icon} color={palette.tint} size={19} />
+                  </View>
+                  {badgeText ? (
+                    <View
+                      pointerEvents="none"
+                      style={[BADGE_PILL_STYLE, { backgroundColor: palette.danger }]}
+                    >
+                      <Text allowFontScaling={false} style={BADGE_TEXT_STYLE} numberOfLines={1}>
+                        {badgeText}
+                      </Text>
+                    </View>
+                  ) : showDot ? (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        BADGE_DOT_STYLE,
+                        {
+                          backgroundColor: palette.danger,
+                          borderColor: palette.surfaceElevated,
+                        },
+                      ]}
+                    />
+                  ) : null}
                 </View>
                 <Text
                   style={[styles.quickTileText, { color: palette.label }]}

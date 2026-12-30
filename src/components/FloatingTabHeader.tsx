@@ -211,6 +211,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
         {badgeText ? (
           <View style={[styles.badgePill, { backgroundColor: palette.danger }]}>
             <Text
+              allowFontScaling={false}
               style={[
                 styles.badgeText,
                 { color: palette.name === 'dark' ? palette.onTint : '#FFFFFF' },
@@ -315,6 +316,7 @@ export const FloatingHeaderAction = React.memo(function FloatingHeaderAction({
       {badgeText ? (
         <View style={[styles.badgePill, { backgroundColor: palette.danger }]}>
           <Text
+            allowFontScaling={false}
             style={[
               styles.badgeText,
               { color: palette.name === 'dark' ? palette.onTint : '#FFFFFF' },

@@ -94,6 +94,7 @@ import {
   clearFlipCache,
   type FlipCacheSnapshot,
 } from '../services/flipCache';
+import { consumeUnseenFlipIds, extractAnsweredFlipId } from '../services/flipUnread';
 import {
   peekFlipRecentTargets,
   readFlipRecentTargets,
@@ -240,6 +241,11 @@ function statusLabel(status: any): string {
   if (num === 3 || num === 4) return '已退款';
   if (num === 5) return '翻牌中';
   return '状态未知';
+}
+
+function isPendingFlipItem(item: any): boolean {
+  const num = Number(item?.status);
+  return num === 1 || num === 5;
 }
 
 function questionText(item: any): string {
@@ -502,6 +508,9 @@ export default function FlipScreen() {
     [showToast, t],
   );
   const mode = route.params?.mode || 'view';
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const focusedRef = useRef(false);
   const [posterData, setPosterData] = useState<FlipPosterData | null>(null);
   const asrTranscripts = useVoiceAsrStore((s) => s.transcriptsByUrl);
 
@@ -555,6 +564,8 @@ export default function FlipScreen() {
   const [balance, setBalance] = useState('');
   const [memberFilter, setMemberFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState<0 | 1 | 2 | 3>(0);
+  const [unansweredOnly, setUnansweredOnly] = useState(false);
+  const [newReplyIds, setNewReplyIds] = useState<Set<string>>(() => new Set());
   const [rankExpanded, setRankExpanded] = useState(false);
   const [funReportOpen, setFunReportOpen] = useState(false);
   const [loadingAllFlips, setLoadingAllFlips] = useState(false);
@@ -648,11 +659,42 @@ export default function FlipScreen() {
     };
   }, [stopInlineMedia]);
 
+  const viewFocusEpochRef = useRef(0);
+
+  const markViewFlipsSeen = useCallback((tok: string, items: any[]) => {
+    const cleanTok = String(tok || '').trim();
+    if (!cleanTok) return;
+    const focusEpoch = viewFocusEpochRef.current;
+    const topItems = Array.isArray(items) ? items.slice(0, FLIP_PAGE_SIZE) : [];
+    void consumeUnseenFlipIds(cleanTok, topItems).then((unseen) => {
+      if (
+        !mountedRef.current ||
+        !focusedRef.current ||
+        focusEpoch !== viewFocusEpochRef.current ||
+        !unseen.length
+      ) {
+        return;
+      }
+      if (String(tokenRef.current || '').trim() !== cleanTok) return;
+      setNewReplyIds((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const id of unseen) {
+          if (!next.has(id)) {
+            next.add(id);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+  }, []);
+
   useEffect(() => {
     setPlayingAnswerKey((prev) => (prev ? '' : prev));
     setPlayingVideoAspect(null);
     openedInlineUrlRef.current = '';
-  }, [typeFilter, memberFilter]);
+  }, [typeFilter, memberFilter, unansweredOnly]);
 
   useEffect(() => {
     let alive = true;
@@ -738,6 +780,9 @@ export default function FlipScreen() {
           setFlips(filteredItems);
           setHasMore(merged.hasMore);
           setStatus('');
+          if (startToken && focusedRef.current && mode === 'view') {
+            markViewFlipsSeen(startToken, filteredItems);
+          }
           if (startToken) {
             if (filteredItems.length > 0) {
               void writeFlipCache(startToken, {
@@ -813,7 +858,7 @@ export default function FlipScreen() {
         }
       }
     },
-    [mode, t],
+    [markViewFlipsSeen, mode, t],
   );
 
   const loadSendRecentFlips = useCallback(async () => {
@@ -895,21 +940,31 @@ export default function FlipScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      focusedRef.current = true;
+      const trimmed = String(tokenRef.current || '').trim();
       if (mode === 'send') {
-        const trimmed = String(tokenRef.current || '').trim();
         if (trimmed) {
           void loadSendRecentFlips();
           void fetchFollowedIdsShared(trimmed).catch(() => {});
         }
         return () => {
+          focusedRef.current = false;
           stopInlineMedia();
         };
       }
+      viewFocusEpochRef.current += 1;
+      setNewReplyIds((prev) => (prev.size > 0 ? new Set() : prev));
+      if (trimmed && flipsRef.current.length > 0) {
+        markViewFlipsSeen(trimmed, flipsRef.current);
+      }
       void loadFlips(1, true);
       return () => {
+        focusedRef.current = false;
+        viewFocusEpochRef.current += 1;
+        setNewReplyIds((prev) => (prev.size > 0 ? new Set() : prev));
         stopInlineMedia();
       };
-    }, [loadFlips, loadSendRecentFlips, mode, stopInlineMedia]),
+    }, [loadFlips, loadSendRecentFlips, markViewFlipsSeen, mode, stopInlineMedia]),
   );
 
   useEffect(() => {
@@ -945,6 +1000,8 @@ export default function FlipScreen() {
       setSelectedMember(null);
       setMemberFilter('');
       setTypeFilter(0);
+      setUnansweredOnly(false);
+      setNewReplyIds((prev) => (prev.size > 0 ? new Set() : prev));
       setRankExpanded(false);
       setFunReportOpen(false);
       setPrices([]);
@@ -1022,6 +1079,9 @@ export default function FlipScreen() {
           loadedTokenRef.current = trimmed;
           setFlips(filteredItems);
           setHasMore(cached.hasMore);
+          if (focusedRef.current && modeRef.current === 'view') {
+            markViewFlipsSeen(trimmed, filteredItems);
+          }
         }
         return { ...cached, items: filteredItems };
       },
@@ -1031,7 +1091,7 @@ export default function FlipScreen() {
       alive = false;
       offSync();
     };
-  }, [p48Token]);
+  }, [markViewFlipsSeen, p48Token]);
 
   useEffect(() => {
     const trimmed = String(p48Token || '').trim();
@@ -1273,9 +1333,17 @@ export default function FlipScreen() {
 
   const pageStyle = styles.container;
 
+  const statusScopedFlips = useMemo(
+    () => (unansweredOnly ? flips.filter(isPendingFlipItem) : flips),
+    [flips, unansweredOnly],
+  );
+
   const typeScopedFlips = useMemo(
-    () => (typeFilter ? flips.filter((f: any) => Number(f?.answerType) === typeFilter) : flips),
-    [flips, typeFilter],
+    () =>
+      typeFilter
+        ? statusScopedFlips.filter((f: any) => Number(f?.answerType) === typeFilter)
+        : statusScopedFlips,
+    [statusScopedFlips, typeFilter],
   );
 
   const flipMemberCounts = useMemo(() => {
@@ -1407,12 +1475,22 @@ export default function FlipScreen() {
       return !q || name.toLowerCase().includes(q);
     });
   }, [flipMemberNames, memberSheetQuery]);
-  const memberScopedFlips = useMemo(
+  const memberBaseFlips = useMemo(
     () =>
       !memberFilter || memberFilter === '全部成员'
         ? flips
         : flips.filter((f: any) => memberName(f, t('成员')) === memberFilter),
     [flips, memberFilter, t],
+  );
+
+  const unansweredCount = useMemo(
+    () => memberBaseFlips.filter(isPendingFlipItem).length,
+    [memberBaseFlips],
+  );
+
+  const memberScopedFlips = useMemo(
+    () => (unansweredOnly ? memberBaseFlips.filter(isPendingFlipItem) : memberBaseFlips),
+    [memberBaseFlips, unansweredOnly],
   );
 
   const filteredFlips = useMemo(
@@ -2031,10 +2109,104 @@ export default function FlipScreen() {
       ) : null}
 
       <View style={styles.sectionHeaderRow}>
-        <Text style={[styles.detailSectionTitle, { color: palette.label }]}>{t('翻牌明细')}</Text>
-        <Text style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}>
-          {t('共 {count} 条', { count: flipStatsView.totalCount })}
-        </Text>
+        <View style={styles.sectionHeaderLeft}>
+          <Text style={[styles.detailSectionTitle, { color: palette.label }]} numberOfLines={1}>
+            {t('翻牌明细')}
+          </Text>
+          <Text
+            style={[styles.sectionCountBadgeText, { color: palette.labelSecondary }]}
+            numberOfLines={1}
+          >
+            {t('共 {count} 条', { count: flipStatsView.totalCount })}
+          </Text>
+        </View>
+        {flips.length > 0 ? (() => {
+          const isDarkTheme = palette.name === 'dark';
+          const amberColor = unansweredOnly
+            ? isDarkTheme
+              ? '#FFB340'
+              : '#B45309'
+            : '#FF9500';
+          const labelColor = unansweredOnly
+            ? isDarkTheme
+              ? '#FFB340'
+              : '#B45309'
+            : palette.label;
+          const countColor = unansweredOnly
+            ? isDarkTheme
+              ? '#FFB340'
+              : '#B45309'
+            : palette.labelSecondary;
+          const chipInner = (
+            <>
+              <View style={[styles.statusFilterDot, { backgroundColor: amberColor }]} />
+              <Text style={[styles.memberFilterBtnText, { color: labelColor }]} numberOfLines={1}>
+                {t('未翻牌')}
+              </Text>
+              <Text style={[styles.statusFilterCount, { color: countColor }]}>
+                {unansweredCount}
+              </Text>
+            </>
+          );
+          if (Platform.OS === 'ios') {
+            return (
+              <ScalePressable
+                pressedScale={0.95}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: unansweredOnly }}
+                accessibilityLabel={`${t('未翻牌')} ${unansweredCount}`}
+                onPress={() => setUnansweredOnly((prev) => !prev)}
+                style={!unansweredOnly && unansweredCount === 0 ? { opacity: 0.72 } : undefined}
+              >
+                <LiquidGlassView
+                  variant="regular"
+                  interactive
+                  borderRadius={16}
+                  tintColor={
+                    unansweredOnly
+                      ? isDarkTheme
+                        ? 'rgba(255,159,10,0.34)'
+                        : 'rgba(255,149,0,0.22)'
+                      : undefined
+                  }
+                  style={[styles.statusFilterPill, styles.statusFilterPillIos]}
+                >
+                  {chipInner}
+                </LiquidGlassView>
+              </ScalePressable>
+            );
+          }
+          return (
+            <ScalePressable
+              pressedScale={0.95}
+              activeOpacity={0.85}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: unansweredOnly }}
+              accessibilityLabel={`${t('未翻牌')} ${unansweredCount}`}
+              onPress={() => setUnansweredOnly((prev) => !prev)}
+              style={[
+                styles.statusFilterPill,
+                {
+                  backgroundColor: unansweredOnly
+                    ? isDarkTheme
+                      ? 'rgba(255,159,10,0.22)'
+                      : 'rgba(255,149,0,0.16)'
+                    : palette.surfaceGlassStrong,
+                  borderColor: unansweredOnly
+                    ? isDarkTheme
+                      ? '#FF9F0A'
+                      : '#C96A00'
+                    : palette.innerStroke,
+                  opacity: !unansweredOnly && unansweredCount === 0 ? 0.72 : 1,
+                },
+              ]}
+            >
+              {chipInner}
+            </ScalePressable>
+          );
+        })() : null}
       </View>
 
       {flips.length > 0 || flipMemberNames.length > 2 || memberFilter ? (
@@ -2980,11 +3152,35 @@ export default function FlipScreen() {
                                 ? palette.danger
                                 : palette.labelSecondary;
                       return (
-                        <View style={[styles.typeTag, { backgroundColor: statusBg }]}>
-                          <Text style={[styles.typeTagText, { color: statusColor }]}>
-                            {t(statusLabel(flip.status))}
-                          </Text>
-                        </View>
+                        <>
+                          <View style={[styles.typeTag, { backgroundColor: statusBg }]}>
+                            <Text style={[styles.typeTagText, { color: statusColor }]}>
+                              {t(statusLabel(flip.status))}
+                            </Text>
+                          </View>
+                          {statusNum === 2 && newReplyIds.has(extractAnsweredFlipId(flip)) ? (
+                            <View
+                              style={[
+                                styles.newReplyBadge,
+                                {
+                                  backgroundColor: isDark
+                                    ? 'rgba(255,59,48,0.20)'
+                                    : 'rgba(255,59,48,0.12)',
+                                },
+                              ]}
+                            >
+                              <View
+                                style={[styles.newReplyDot, { backgroundColor: palette.danger }]}
+                              />
+                              <Text
+                                style={[styles.newReplyBadgeText, { color: palette.danger }]}
+                                numberOfLines={1}
+                              >
+                                {t('新回复')}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </>
                       );
                     })()}
                   </View>
@@ -3608,7 +3804,7 @@ export default function FlipScreen() {
                   void loadFlips(1, true);
                 }}
               />
-            ) : flips.length > 0 && (!!memberFilter || typeFilter > 0) ? (
+            ) : flips.length > 0 && (!!memberFilter || typeFilter > 0 || unansweredOnly) ? (
               <EmptyState
                 icon="filter-off-outline"
                 title={t('当前筛选暂无翻牌记录')}
@@ -3617,6 +3813,7 @@ export default function FlipScreen() {
                 onAction={() => {
                   setMemberFilter('');
                   setTypeFilter(0);
+                  setUnansweredOnly(false);
                 }}
               />
             ) : (
@@ -4121,12 +4318,47 @@ const styles = StyleSheet.create({
   rankBarFill: { height: '100%', borderRadius: 2, borderCurve: 'continuous' },
   sectionHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'flex-start',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
     marginHorizontal: 16,
     marginTop: 12,
     marginBottom: 8,
+  },
+  sectionHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  statusFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: radii.pill,
+    borderCurve: 'continuous',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  statusFilterPillIos: {
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    overflow: 'visible',
+  },
+  statusFilterDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    borderCurve: 'continuous',
+  },
+  statusFilterCount: {
+    fontSize: 11,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   detailSectionTitle: {
     fontSize: 25,
@@ -4328,6 +4560,27 @@ const styles = StyleSheet.create({
     borderCurve: 'continuous',
   },
   privacyTagText: { fontSize: 11, fontFamily: fontFamily.system, fontWeight: '700' },
+  newReplyBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radii.xs,
+    borderCurve: 'continuous',
+  },
+  newReplyDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    borderCurve: 'continuous',
+  },
+  newReplyBadgeText: {
+    fontSize: 11,
+    fontFamily: fontFamily.system,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
   cardMemberRow: {
     flexDirection: 'row',
     alignItems: 'center',

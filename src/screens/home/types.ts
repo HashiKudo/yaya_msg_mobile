@@ -4,6 +4,7 @@ export interface NavItem {
   route: string;
   params?: any;
   icon: string;
+  badge?: number | boolean;
 }
 
 export interface LiveCardItem {

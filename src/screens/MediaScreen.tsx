@@ -1344,7 +1344,11 @@ export default function MediaScreen() {
         if (seq !== fetchSeqRef.current) return;
 
         const shellList = (res?.content ?? res?.data ?? res)?.liveList;
-        if (!Array.isArray(shellList)) throw new Error('直播列表参数错误：缺少 liveList');
+        if (!Array.isArray(shellList)) {
+          const paramErr = new Error(tRef.current('直播列表加载失败'));
+          paramErr.name = 'LiveListParamError';
+          throw paramErr;
+        }
         const next = normalizeLiveList(res);
         if (cursor === 0 && !hasMemberId) {
           lastFocusFetchAtRef.current.set(mode, Date.now());
@@ -1370,7 +1374,9 @@ export default function MediaScreen() {
       } catch (err) {
         if (seq !== fetchSeqRef.current) return;
         const message = errorMessage(err);
-        const isParamErr = /参数|param|invalid|illegal|400|422|缺少|必填/i.test(message);
+        const isParamErr =
+          (err instanceof Error && err.name === 'LiveListParamError') ||
+          /参数|param|invalid|illegal|400|422|缺少|必填/i.test(message);
         if (isParamErr) {
           liveParamErrorStreakRef.current += 1;
 

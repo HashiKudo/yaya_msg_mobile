@@ -150,7 +150,7 @@ export default function AboutScreen() {
 
   const feedbackBody = () => {
     const head = feedbackKind === 'bug' ? '[问题]' : '[建议]';
-    return `${head} ${feedbackText.trim()}\n\n---\n应用版本：${APP_VERSION}\n平台：android`;
+    return `${head} ${feedbackText.trim()}\n\n---\n应用版本：${APP_VERSION}\n平台：${Platform.OS}`;
   };
 
   const copyFeedback = () => {

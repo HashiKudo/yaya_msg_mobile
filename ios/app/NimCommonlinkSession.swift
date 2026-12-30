@@ -170,6 +170,7 @@ final class NimCommonlinkSession {
   private static let maxFrameSize = 4 * 1024 * 1024
   private static let maxBufferSize = 8 * 1024 * 1024
   private static let defaultHeartbeatIntervalMs: Int64 = 15_000
+  private static let minHeartbeatTimeoutMs: Int64 = 90_000
 
   private struct PendingKey: Hashable {
     let serviceId: UInt8
@@ -637,7 +638,7 @@ final class NimCommonlinkSession {
     while !isStopped() {
       let now = NimProtocol.nowMs()
       let hbInterval = currentHeartbeatIntervalMs()
-      let hbTimeoutMs = Int64(Double(hbInterval) * 2.5)
+      let hbTimeoutMs = max(hbInterval * 3, Self.minHeartbeatTimeoutMs)
       lock.lock()
       let isLoggedIn = loggedIn
       let rxAt = lastRxAtMs

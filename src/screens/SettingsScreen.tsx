@@ -48,7 +48,7 @@ import { IS_PLUS_BUILD } from '../constants/channel';
 import { isApkUpdaterAvailable } from '../native/ApkUpdater';
 import { getMemberDataMeta, MemberDataMeta, updateMemberData } from '../services/memberData';
 import { fontFamily, usePalette, getPageBackground } from '../theme';
-import { useI18n, LANGUAGE_OPTIONS } from '../i18n';
+import { useI18n, LANGUAGE_OPTIONS, normalizeLanguageSetting } from '../i18n';
 import { GlassSurface } from '../components/GlassSurface';
 import { GlassToggle } from '../components/GlassToggle';
 import { SquircleView } from '../components/SquircleView';
@@ -438,7 +438,7 @@ export default function SettingsScreen() {
   };
 
   const languageLabel = (() => {
-    const cur = settings.language || 'system';
+    const cur = normalizeLanguageSetting(settings.language);
     const item = LANGUAGE_OPTIONS.find((o) => o.value === cur);
     return item ? (cur === 'system' ? t(item.label) : item.label) : t('跟随系统');
   })();
@@ -786,7 +786,7 @@ export default function SettingsScreen() {
               fallbackWidth={224}
               accessibilityLabel={t('语言')}
               items={LANGUAGE_OPTIONS.map((o) => {
-                const selected = (settings.language || 'system') === o.value;
+                const selected = normalizeLanguageSetting(settings.language) === o.value;
                 const label = o.value === 'system' ? t(o.label) : o.label;
                 return {
                   key: o.value,

@@ -223,15 +223,19 @@ export function MiniPlayer() {
       });
       return;
     }
-    (navigation as any).navigate('Media', {
-      mode: target.mode,
-      playUrl: target.playUrl,
-      playLiveId: target.playLiveId,
-      playTitle: target.playTitle,
-      playCover: target.playCover,
-      playNonce: ++navNonceRef.current,
+    (navigation as any).navigate('Main', {
+      screen: 'Media',
+      params: {
+        mode: target.mode,
+        playUrl: target.playUrl,
+        playLiveId: target.playLiveId,
+        playTitle: target.playTitle,
+        playCover: target.playCover,
+        ...(target.playItem ? { playItem: target.playItem } : {}),
+        playNonce: ++navNonceRef.current,
 
-      ...(target.mode !== 'live' ? { playPosition } : {}),
+        ...(target.mode !== 'live' ? { playPosition } : {}),
+      },
     });
   }, [close, navigation]);
 

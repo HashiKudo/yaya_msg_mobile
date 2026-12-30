@@ -1518,11 +1518,15 @@ export const pocketApi = {
     );
   },
 
-  async getPrivateMessageList(lastTime?: number) {
+  async getPrivateMessageList(lastTime = 0, limit = 20) {
+    const parsedLastTime = Number(lastTime);
+    const parsedLimit = Number(limit);
     return pocketPost(
       `${BASE}/message/api/v1/user/message/list`,
       {
-        lastTime: Number(lastTime) || Date.now(),
+        lastTime:
+          Number.isFinite(parsedLastTime) && parsedLastTime > 0 ? Math.floor(parsedLastTime) : 0,
+        limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 20,
       },
       { modern: true, fallback: '获取私信列表失败' },
     );
@@ -1539,11 +1543,15 @@ export const pocketApi = {
     );
   },
 
-  async getPrivateMessageDetail(targetUserId: string, lastTime = 0) {
+  async getPrivateMessageDetail(targetUserId: string, lastTime = 0, limit = 20) {
+    const parsedLastTime = Number(lastTime);
+    const parsedLimit = Number(limit);
     return pocketPost(
       `${BASE}/message/api/v1/user/message/info`,
       {
-        lastTime: Number(lastTime) || 0,
+        lastTime:
+          Number.isFinite(parsedLastTime) && parsedLastTime > 0 ? Math.floor(parsedLastTime) : 0,
+        limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 20,
         targetUserId: String(targetUserId),
       },
       { modern: true, fallback: '获取私信详情失败' },
@@ -1689,18 +1697,21 @@ export const pocketApi = {
     const id = String(liveId || '').trim();
     if (!id) throw new Error('缺少公演 ID');
     const protocol = streamProtocol || (isIosRuntime() ? 'HLS' : 'FLV');
-    return pocketPost(
-      `${BASE}/live/api/v1/live/getlivestream`,
-      {
-        liveId: id,
-        streamType: Number(streamType),
-        streamProtocol: protocol,
-      },
-      {
-        token: tokenFromStore(),
-        tokenRequired: false,
-        fallback: '获取公演直播流失败',
-      },
+    return tryPocketPost(
+      [
+        {
+          url: `${BASE}/live/api/v1/live/getlivestream`,
+          payload: {
+            liveId: id,
+            streamType: Number(streamType),
+            streamProtocol: protocol,
+          },
+          tokenRequired: false,
+          label: 'open live stream',
+        },
+      ],
+      '获取公演直播流失败',
+      { withViewerSession: true },
     );
   },
 

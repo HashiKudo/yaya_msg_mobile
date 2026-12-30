@@ -579,10 +579,13 @@ function findSemanticDuplicateKey(
     }
     const existingBody = normalizeFeedDedupBody(existing.msg, existing.msgType);
     if (existingBody === bodyKey) return key;
+    const isPlaceholderOrEmpty = (body: string) =>
+      !body || /^__type:\d+$/.test(body) || /^\[[^\]]+\]$/.test(body);
     if (
       candidate.msgType === existing.msgType &&
       candidate.msgType > 0 &&
-      Math.abs(existing.time - candidate.time) <= 2_000
+      Math.abs(existing.time - candidate.time) <= 2_000 &&
+      (isPlaceholderOrEmpty(existingBody) || isPlaceholderOrEmpty(bodyKey))
     ) {
       return key;
     }
@@ -725,7 +728,7 @@ function getFetchQChatRoomHistory(): FetchQChatRoomHistoryFn | null {
 }
 
 const QCHAT_HIDDEN_CONTROL_TYPE_RE =
-  /ESSENCE_OPERATE|DELETE|RECALL|WITHDRAW|MUTE|UNMUTE|BAN|KICK|SYSTEM|NOTIFICATION|TIP|NOTICE|RED_?PACKET/i;
+  /PERSONAL_VOICE|TEAM_VOICE|ESSENCE_OPERATE|DELETE|RECALL|WITHDRAW|MUTE|UNMUTE|BAN|KICK|SYSTEM|NOTIFICATION|TIP|NOTICE|RED_?PACKET|HALLOWEEN_CANDY_FALL|CHRISTMAS_PROGRESS/i;
 
 function qchatMsgToGlobalFeedItem(
   raw: Record<string, any>,
@@ -1018,6 +1021,7 @@ export async function loadMoreGlobalRoomFeedHistory(): Promise<number> {
 
   let anchorTime = 0;
   for (const it of items) {
+    if (String(it.id || '').startsWith('qchat:')) continue;
     if (it.time > 0 && (anchorTime === 0 || it.time < anchorTime)) {
       anchorTime = it.time;
     }
@@ -1214,6 +1218,9 @@ export async function refreshGlobalRoomFeed(): Promise<void> {
     }
     return;
   }
+  connectSeq += 1;
+  clearSeedRetryTimer();
+  connectInFlight = null;
   chatroomDisconnectChannel(GLOBAL_FEED_CHANNEL_KEY);
   status = 'idle';
   errorMessage = '';

@@ -128,6 +128,8 @@ import {
   startFollowedRoomAutoCache,
   triggerFollowedRoomAutoCacheSync,
 } from '../services/followedRoomAutoCache';
+import { startGlobalPmUnreadSync } from '../services/pmUnreadSync';
+import { startGlobalFlipUnreadSync } from '../services/flipUnread';
 
 // WWDC24 10145 fluid, interruptible critically-damped spring transitions on iOS
 // (velocity-preserving, zero opacity flash so Liquid Glass stays crisp throughout).
@@ -547,10 +549,17 @@ function MainTabBar({
   const { t } = useI18n();
   const dockOwnerId = useId();
   const hasUpdate = useUpdateStore((s) => s.hasUpdate);
+  const pmUnread = useUiStore((s) => s.pmUnread);
+  const flipUnread = useUiStore((s) => s.flipUnread);
+  const pmUnreadBadgeEnabled = useSettingsStore((s) => s.settings.yaya_pm_unread_badge !== false);
   const stateRef = useRef(state);
   stateRef.current = state;
   const descriptorsRef = useRef(descriptors);
   descriptorsRef.current = descriptors;
+
+  const activeKey = state.routes[state.index]?.name || 'Home';
+  const showHomeBadgeDot =
+    pmUnreadBadgeEnabled && (pmUnread > 0 || flipUnread > 0) && activeKey !== 'Home';
 
   const items = useMemo(
     () =>
@@ -567,10 +576,12 @@ function MainTabBar({
           key: route.name,
           icon: fallback.icon,
           label: fallback.label,
-          badgeDot: route.name === 'Settings' && hasUpdate && !IS_PLUS_BUILD,
+          badgeDot:
+            (route.name === 'Settings' && hasUpdate && !IS_PLUS_BUILD) ||
+            (route.name === 'Home' && showHomeBadgeDot),
         };
       }),
-    [hasUpdate, state.routes, t],
+    [hasUpdate, showHomeBadgeDot, state.routes, t],
   );
 
   const handleSelect = useCallback(
@@ -602,8 +613,6 @@ function MainTabBar({
     },
     [navigation],
   );
-
-  const activeKey = state.routes[state.index]?.name || 'Home';
 
   useLayoutEffect(() => {
     setBottomDockState({ items, activeKey, onSelect: handleSelect, hidden }, dockOwnerId);
@@ -867,6 +876,15 @@ export default function AppNavigator() {
     },
     [navRef],
   );
+
+  useEffect(() => {
+    const offPmUnread = startGlobalPmUnreadSync();
+    const offFlipUnread = startGlobalFlipUnreadSync();
+    return () => {
+      offPmUnread();
+      offFlipUnread();
+    };
+  }, []);
 
   useEffect(() => {
     const offAutoCache = startFollowedRoomAutoCache();
